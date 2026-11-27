@@ -420,6 +420,16 @@ final class AppState {
     private(set) var cursorYoloReadsInFlight: Set<String> = []
     @ObservationIgnored
     private(set) var nativeAppTurnReadsInFlight: Set<String> = []
+    /// Per Google Antigravity card: the tool calls a `PreToolUse` opened and
+    /// no hook has closed, by step index; the step its permission prompt is
+    /// about while the card waits on one; and the cards whose conversation
+    /// store is being read. See AppState+AntigravityToolCalls.
+    @ObservationIgnored
+    var antigravityOpenToolCalls: [String: [Int: AntigravityOpenToolCall]] = [:]
+    @ObservationIgnored
+    var antigravityPromptSteps: [String: Int] = [:]
+    @ObservationIgnored
+    var antigravityStepReadsInFlight: Set<String> = []
     /// The reads of the agents' own stores made for a known card, run off
     /// the main actor (see `SessionStoreReaders`). Inert in a test process;
     /// tests install their own.
@@ -609,6 +619,7 @@ final class AppState {
             }
         }
         settleCoworkCards()
+        checkAntigravityOpenToolCalls()
 
         // 2b. Some CLIs keep their parent process alive across requests, so a missed Stop hook
         // can leave the UI stuck in bare "thinking" forever after an interrupt. If we've had no
@@ -968,6 +979,8 @@ final class AppState {
         detachTranscriptTailer(sessionId: sessionId)
         exitingSessions.removeValue(forKey: sessionId)
         modelReadRetryAt.removeValue(forKey: sessionId)
+        antigravityOpenToolCalls.removeValue(forKey: sessionId)
+        antigravityPromptSteps.removeValue(forKey: sessionId)
         subagentModelObservations.removeValue(forKey: sessionId)
         subagentModelReads.removeValue(forKey: sessionId)
         hermesStoreReads.removeValue(forKey: sessionId)
@@ -1766,6 +1779,7 @@ final class AppState {
 
         let reduction = reduceHookEvent(sessions: &sessions, event: event, maxHistory: maxHistory,
                                         replyCompletePlaceholder: L10n.shared["reply_complete_placeholder"])
+        noteAntigravityToolCall(event, normalizedEventName: normalizedEventName, sessionId: sessionId)
         // Whose turn this was is read off the session as the event left it,
         // before the Cursor fold below can rebrand, fold or drop the card.
         let attentionSubject = AttentionSubject(sessions[sessionId])
@@ -1819,7 +1833,8 @@ final class AppState {
         // was on screen and denied it ("Permission denied by hook").
         if wasWaiting {
             let keepWaiting: Set<String> = ["Notification", "SessionStart", "SessionEnd", "PreCompact"]
-            if !keepWaiting.contains(normalizedEventName) {
+            if !keepWaiting.contains(normalizedEventName),
+               !antigravityPromptOutlives(event, normalizedEventName: normalizedEventName, sessionId: sessionId) {
                 drainQuestions(
                     forSession: sessionId,
                     reason: "wasWaiting-blanket-drain-event=\(normalizedEventName)",
