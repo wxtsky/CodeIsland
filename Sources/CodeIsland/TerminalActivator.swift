@@ -15,6 +15,7 @@ struct TerminalActivator {
         ("WezTerm", "com.github.wez.wezterm"),
         ("Kaku", "fun.tw93.kaku"),
         ("kitty", "net.kovidgoyal.kitty"),
+        ("Tern", "so.stencil.tern"),
         ("Alacritty", "org.alacritty"),
         ("Terax", "app.crynta.terax"),
         ("Warp", "dev.warp.Warp-Stable"),
@@ -375,6 +376,16 @@ struct TerminalActivator {
 
         if lower.contains("kitty") {
             activateKitty(windowId: session.kittyWindowId, cwd: session.cwd, source: session.source)
+            return
+        }
+
+        // --- Tern (CLI: tern focus <block>) ---
+        // Tern sets TERM_PROGRAM=tern but leaves __CFBundleIdentifier empty, so it matched no
+        // branch and fell through to the generic fallback — which, when no known terminal was
+        // running, launched Terminal.app instead of the terminal the session lives in. TERN_PANE
+        // carries the exact block id `tern focus` takes; TERN_WINDOW_KEY disambiguates windows.
+        if session.termBundleId == ternBundleId || lower == "tern" || session.ternPaneId != nil {
+            activateTern(paneId: session.ternPaneId, windowKey: session.ternWindowKey)
             return
         }
 
@@ -1035,6 +1046,35 @@ struct TerminalActivator {
             if runProcess(bin, args: ["@", "focus-tab", "--match", "cwd:\(cwd)"]) == nil {
                 _ = runProcess(bin, args: ["@", "focus-tab", "--match", "title:\(source)"])
             }
+        }
+    }
+
+    // MARK: - Tern (CLI: tern focus <block>)
+
+    static let ternBundleId = "so.stencil.tern"
+
+    /// Raise Tern and, when the hook carried TERN_PANE, switch its UI to that block.
+    /// Tern's CLI lives inside the app bundle as well as on PATH (its installer links
+    /// `~/.local/bin/tern`), so both are checked before the usual Homebrew locations.
+    private static func activateTern(paneId: String?, windowKey: String?) {
+        bringToFront("Tern")
+
+        guard let paneId = paneId, !paneId.isEmpty,
+              let bin = findBinary("tern", extraPaths: [
+                  "/Applications/Tern.app/Contents/MacOS/tern",
+                  NSHomeDirectory() + "/Applications/Tern.app/Contents/MacOS/tern",
+                  NSHomeDirectory() + "/.local/bin/tern",
+              ]) else { return }
+
+        var args = ["focus"]
+        // The first Tern window has an empty key; passing --window "" works but is noise.
+        if let windowKey = windowKey, !windowKey.isEmpty {
+            args += ["--window", windowKey]
+        }
+        args.append(paneId)
+
+        DispatchQueue.global(qos: .userInitiated).async {
+            _ = runProcess(bin, args: args)
         }
     }
 

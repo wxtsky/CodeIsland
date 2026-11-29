@@ -217,6 +217,9 @@ struct TerminalVisibilityDetector {
         if bid.contains("kitty") {
             return isKittyWindowActive(session)
         }
+        if bid == "so.stencil.tern" {
+            return isTernPaneActive(session)
+        }
         if bid == "dev.warp.warp-stable" {
             return isWarpSessionTabActive(session)
         }
@@ -231,6 +234,7 @@ struct TerminalVisibilityDetector {
             if lower == "kaku" { return isKakuTabActive(session) }
             if lower.contains("wezterm") || lower.contains("wez") { return isWezTermTabActive(session) }
             if lower.contains("kitty") { return isKittyWindowActive(session) }
+            if lower == "tern" { return isTernPaneActive(session) }
             // Don't match "terminal" here — Warp sets TERM_PROGRAM=Apple_Terminal
         }
 
@@ -505,6 +509,32 @@ struct TerminalVisibilityDetector {
                        "\(winId)" == wid { return true }
 
                     return false
+                }
+            }
+        }
+        return false
+    }
+
+    /// Check if the Tern block running this session is the focused one. `tern ls --json`
+    /// lists every block with a `focused` flag; the id is the TERN_PANE the hook carried.
+    /// Tern leaves __CFBundleIdentifier empty, so TERM_PROGRAM=tern is the only route in.
+    private static func isTernPaneActive(_ session: SessionSnapshot) -> Bool {
+        guard let paneId = session.ternPaneId, !paneId.isEmpty,
+              let bin = findBinary("tern", extraPaths: [
+                  "/Applications/Tern.app/Contents/MacOS/tern",
+                  NSHomeDirectory() + "/Applications/Tern.app/Contents/MacOS/tern",
+                  NSHomeDirectory() + "/.local/bin/tern",
+              ]),
+              let data = runProcess(bin, args: ["ls", "--json"]),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let ternSessions = root["sessions"] as? [[String: Any]] else { return false }
+
+        for sessionNode in ternSessions {
+            guard let tabs = sessionNode["tabs"] as? [[String: Any]] else { continue }
+            for tab in tabs {
+                guard let blocks = tab["blocks"] as? [[String: Any]] else { continue }
+                for block in blocks where "\(block["id"] ?? "")" == paneId {
+                    return (block["focused"] as? Bool) == true
                 }
             }
         }

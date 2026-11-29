@@ -3397,6 +3397,8 @@ final class AppState {
             snapshot.zellijPaneId = p.zellijPaneId
             snapshot.zellijSessionName = p.zellijSessionName
             snapshot.weztermPaneId = p.weztermPaneId
+            snapshot.ternPaneId = p.ternPaneId
+            snapshot.ternWindowKey = p.ternWindowKey
             snapshot.herdrPaneId = p.herdrPaneId
             snapshot.herdrSocketPath = p.herdrSocketPath
             snapshot.herdrBinaryPath = p.herdrBinaryPath
