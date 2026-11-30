@@ -151,6 +151,8 @@ It works with **30+ AI coding tools**, installs its hooks for you, and keeps eve
 
 **Approvals & questions** can be answered from the island for tools whose hooks wait for a decision — Claude Code, Codex, Gemini CLI, Qoder, Qwen Code, Trae CLI Next, ZCode, OpenCode, MiMo Code / Xiaomi MiMo, Pi / Oh My Pi, DeepSeek Harness and others; MiniMax Code CLI for the 10 seconds mcode lets a hook wait. Tools whose hooks can't carry a decision (Google Antigravity, AiWork) are shown read-only, and approvals stay in their own UI.
 
+On Pi, the `ask_user_question` tool from `@juicesharp/rpiv-ask-user-question` is answered on the island too: pick options, tick several, or type your own answer there, and the terminal dialog closes. Its option previews stay in the terminal.
+
 <details>
 <summary><b>Where each integration is installed</b></summary>
 
@@ -335,7 +337,7 @@ CodeIsland installs lightweight hooks into each tool's own config. When the tool
 | Page | What's there |
 |------|--------------|
 | **General** | Language, launch at login, display selection |
-| **Behavior** | Auto-expand (approvals and questions separately), hover delay, smart suppress, completion style, follow-up reminders, session cleanup, silence rules, auto-approve, push notifications, webhook |
+| **Behavior** | Auto-expand (approvals and questions separately), hover delay, smart suppress, completion style, follow-up reminders, session cleanup, keep Mac awake while an agent is working, silence rules, auto-approve, push notifications, webhook |
 | **Appearance** | Panel size, notch width, font size, reply lines, open/close speed, project name, git branch, task progress, session recap, model label, usage stats, plan limits |
 | **Mascots** | Preview every character and its animations |
 | **Sound** | 8-bit sounds per event, volume, quiet hours, mute while away |

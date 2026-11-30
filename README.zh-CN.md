@@ -151,6 +151,8 @@
 
 **审批与提问：** hook 会等待决定的工具，都能直接在刘海上批准或回答——Claude Code、Codex、Gemini CLI、Qoder、Qwen Code、Trae CLI Next、ZCode、OpenCode、MiMo Code / Xiaomi MiMo、Pi / Oh My Pi、DeepSeek Harness 等；MiniMax Code CLI 限 mcode 允许 hook 等待的 10 秒内。hook 无法回传决定的工具（Google Antigravity、AiWork）以只读方式显示，审批仍在它们自己的界面里完成。
 
+Pi 上安装 `@juicesharp/rpiv-ask-user-question` 后，它的 `ask_user_question` 问卷也能在刘海上回答：选选项、多选或自己输入，终端里的对话框随之关闭。选项的预览内容仍只在终端显示。
+
 <details>
 <summary><b>各集成安装在哪里</b></summary>
 
@@ -335,7 +337,7 @@ CodeIsland 往每个工具自己的配置里装一个轻量 hook。工具触发�
 | 页面 | 内容 |
 |------|------|
 | **通用** | 语言、开机启动、显示器选择 |
-| **行为** | 自动展开（审批与提问分开设置）、悬停展开延迟、智能抑制、完成提示方式、跟进提醒、会话清理、静默规则、自动放行、推送通知、Webhook |
+| **行为** | 自动展开（审批与提问分开设置）、悬停展开延迟、智能抑制、完成提示方式、跟进提醒、会话清理、Agent 工作时保持唤醒、静默规则、自动放行、推送通知、Webhook |
 | **外观** | 面板尺寸、刘海宽度、字号、回复行数、展开 / 收起速度、项目名、Git 分支、任务进度、会话回顾、模型标签、用量统计、套餐额度 |
 | **角色** | 预览所有像素角色和它们的动画 |
 | **声音** | 按事件的 8-bit 音效、音量、静默时段、离开时自动静音 |

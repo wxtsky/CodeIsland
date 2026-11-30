@@ -1579,6 +1579,9 @@ final class AppState {
         }
         ESP32StatePublisher.shared.notifyDirty()
         AppleCompanionPublisher.shared.notifyDirty()
+        KeepAwakeAssertionController.shared.update(
+            working: KeepAwakePolicy.isAgentWorking(sessions: sessions)
+        )
     }
 
     private func refreshProviderTitle(for trackedSessionId: String, providerSessionId: String? = nil) {
