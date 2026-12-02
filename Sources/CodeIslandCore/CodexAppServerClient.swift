@@ -274,24 +274,41 @@ public final class CodexAppServerClient: @unchecked Sendable {
         }
     }
 
-    static func trustedDaemonSocket(path: String) -> String? {
-        let controlDirectory = (path as NSString).deletingLastPathComponent
-        guard isPrivateDirectory(controlDirectory) else { return nil }
-        if SocketPath.holder(of: path) == .thisUser { return path }
+    /// Codex's per-user folder for daemon sockets
+    /// (`codex_uds::shared_daemon_socket_directory`).
+    static var sharedDaemonSocketDirectory: String { "/private/tmp/codex-daemon-\(getuid())" }
 
-        // Codex shortens the control socket path on macOS with an alias into
-        // its private per-user temp directory. Connect to the verified target.
-        let daemonDirectory = "/private/tmp/codex-daemon-\(getuid())"
+    /// The socket to connect to for the daemon Codex advertises at `path`
+    /// (`$CODEX_HOME/app-server-control/app-server-control.sock`), or nil.
+    ///
+    /// The daemon binds its socket in `daemonDirectory`, a folder of this
+    /// user's that no one else may enter, and publishes `path` as a symlink
+    /// to it. That is all this accepts: a symlink this user owns, straight
+    /// into that folder, at a socket this user owns, which no other user can
+    /// have put there. A socket bound at `path` itself is refused, as
+    /// Codex's own clients refuse it (`verified_local_daemon_socket`): it is
+    /// what an SSH-forwarded daemon looks like, and another machine's
+    /// threads, with their paths, must not pass for this Mac's.
+    static func trustedDaemonSocket(path: String, daemonDirectory: String = sharedDaemonSocketDirectory) -> String? {
         guard let alias = SocketPath.lstat(path), alias.st_uid == getuid(), alias.st_mode & S_IFMT == S_IFLNK,
               let destination = try? FileManager.default.destinationOfSymbolicLink(atPath: path),
               (destination as NSString).deletingLastPathComponent == daemonDirectory,
-              isPrivateDirectory(daemonDirectory), SocketPath.holder(of: destination) == .thisUser else { return nil }
+              fitsSocketAddress(destination),
+              isPrivateDirectory(daemonDirectory),
+              SocketPath.holder(of: destination) == .thisUser else { return nil }
         return destination
     }
 
+    /// Whether `path` fits a Unix socket address (`sun_path`, with its
+    /// terminator). Network.framework traps on a longer one.
+    static func fitsSocketAddress(_ path: String) -> Bool {
+        path.utf8.count < MemoryLayout.size(ofValue: sockaddr_un().sun_path)
+    }
+
+    /// A folder this user owns and no one else may enter, as Codex makes it.
     private static func isPrivateDirectory(_ path: String) -> Bool {
         guard let directory = SocketPath.lstat(path) else { return false }
-        return directory.st_uid == getuid() && directory.st_mode & S_IFMT == S_IFDIR && directory.st_mode & 0o077 == 0
+        return directory.st_uid == getuid() && directory.st_mode & S_IFMT == S_IFDIR && directory.st_mode & 0o777 == 0o700
     }
 
     private func receiveDaemonMessage(from socket: NWConnection) {
