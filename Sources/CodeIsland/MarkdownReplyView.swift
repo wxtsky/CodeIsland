@@ -293,25 +293,25 @@ extension EnvironmentValues {
 
 // MARK: - Style
 
-/// Markdown on the island's black surface. Extends the palette the session
-/// cards already use — white at graded opacities plus the green accent —
-/// instead of the system's light-mode-first Markdown colours.
+/// Markdown on the island's panel. Extends the palette the session cards
+/// already use — the theme's ink at graded opacities plus the green accent
+/// (`Palette`) — instead of the system's light-mode-first Markdown colours.
 enum IslandMarkdownStyle {
-    static let body = Color.white.opacity(0.85)
-    static let strong = Color.white.opacity(0.95)
-    static let muted = Color.white.opacity(0.5)
-    static let ordinal = Color.white.opacity(0.55)
-    static let hairline = Color.white.opacity(0.14)
-    static let quoteBar = Color.white.opacity(0.25)
-    static let codeSurface = Color.white.opacity(0.06)
-    static let headerSurface = Color.white.opacity(0.08)
-    static let stripeSurface = Color.white.opacity(0.03)
+    static var body: Color { Palette.ink(0.85) }
+    static var strong: Color { Palette.ink(0.95) }
+    static var muted: Color { Palette.ink(0.5) }
+    static var ordinal: Color { Palette.ink(0.55) }
+    static var hairline: Color { Palette.ink(0.14) }
+    static var quoteBar: Color { Palette.ink(0.25) }
+    static var codeSurface: Color { Palette.ink(0.06) }
+    static var headerSurface: Color { Palette.ink(0.08) }
+    static var stripeSurface: Color { Palette.ink(0.03) }
     /// Opaque, so a code line scrolled under the language tag doesn't show through.
-    static let badgeSurface = Color(white: 0.13)
-    static let link = Color(red: 0.45, green: 0.72, blue: 1.0)
+    static var badgeSurface: Color { Palette.current.raisedSurface }
+    static var link: Color { Palette.current.link }
     static let inlineCode = Color(red: 0.96, green: 0.74, blue: 0.54)
-    static let inlineCodeSurface = Color.white.opacity(0.08)
-    static let checked = Color(red: 0.3, green: 0.85, blue: 0.4)
+    static var inlineCodeSurface: Color { Palette.ink(0.08) }
+    static var checked: Color { Palette.current.working }
 
     /// Code and tables sit one point under the prose — the same step the
     /// session card uses for its secondary lines (approval summary, hints).
@@ -355,23 +355,39 @@ enum IslandMarkdownInline {
     private static var truncatingTextCache = TextRenderCache<String, AttributedString>(countLimit: cacheLimit)
     private static var previewCache = TextRenderCache<String, AttributedString>(countLimit: cacheLimit)
     private static var singleLinePreviewCache = TextRenderCache<String, AttributedString>(countLimit: cacheLimit)
+    /// The theme the cached strings were styled in: a code span's background
+    /// is the theme's ink, so a theme change starts the caches over.
+    private static var cachedTheme = IslandTheme.current
+
+    private static func dropCachesIfThemeChanged() {
+        let theme = IslandTheme.current
+        guard theme != cachedTheme else { return }
+        cachedTheme = theme
+        textCache = TextRenderCache(countLimit: cacheLimit)
+        truncatingTextCache = TextRenderCache(countLimit: cacheLimit)
+        previewCache = TextRenderCache(countLimit: cacheLimit)
+        singleLinePreviewCache = TextRenderCache(countLimit: cacheLimit)
+    }
 
     /// Wrapping text (paragraphs, headings, list items).
     static func text(_ source: String) -> AttributedString {
-        textCache.value(for: source) {
+        dropCachesIfThemeChanged()
+        return textCache.value(for: source) {
             styled(ChatMessageTextFormatter.inlineSpans(source), truncates: false)
         }
     }
 
     /// Single-line text that may be cut with an ellipsis (table cells).
     static func truncatingText(_ source: String) -> AttributedString {
-        truncatingTextCache.value(for: source) {
+        dropCachesIfThemeChanged()
+        return truncatingTextCache.value(for: source) {
             styled(ChatMessageTextFormatter.inlineSpans(source), truncates: true)
         }
     }
 
     /// Keyed by the head a preview is built from, not the whole reply.
     static func preview(_ source: String, singleLine: Bool) -> AttributedString {
+        dropCachesIfThemeChanged()
         let head = MarkdownPreviewText.previewSource(source)
         if singleLine {
             return singleLinePreviewCache.value(for: head) {
