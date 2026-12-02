@@ -351,6 +351,42 @@ final class SessionPersistenceTests: XCTestCase {
         )
     }
 
+    /// A Code-tab card whose title came from the Claude app is written so
+    /// CodeIsland 1.0.41 and older can still read it after a downgrade. Their
+    /// title sources stop at claudeAiTitle, and the one entry an older build
+    /// cannot decode costs that card (testDecodeDropsOnlyTheEntryThatCannotBeRead).
+    /// The title itself is kept, and restore looks its source up again.
+    func testACodeTabTitleFromTheClaudeAppStaysReadableByOlderBuilds() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("persist-title-\(UUID().uuidString)").path
+        defer { try? FileManager.default.removeItem(atPath: directory) }
+        var codeTab = SessionSnapshot()
+        codeTab.source = "claude"
+        codeTab.claudeDesktopSessionId = "local_abc-123"
+        codeTab.sessionTitle = "Fix the build"
+        codeTab.sessionTitleSource = .claudeDesktopTitle
+        var terminal = SessionSnapshot()
+        terminal.source = "claude"
+        terminal.sessionTitle = "Refactor"
+        terminal.sessionTitleSource = .claudeAiTitle
+
+        SessionPersistence.save(["code-tab": codeTab, "terminal": terminal], directory: directory)
+
+        let data = try Data(contentsOf: URL(fileURLWithPath: directory + "/sessions.json"))
+        let entries = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [[String: Any]])
+        // The title sources CodeIsland 1.0.41 can decode.
+        let readableBefore: Set<String> = ["codexThreadName", "claudeCustomTitle", "claudeAiTitle"]
+        for entry in entries {
+            guard let source = entry["sessionTitleSource"] as? String else { continue }
+            XCTAssertTrue(readableBefore.contains(source),
+                          "\(source): 1.0.41 cannot decode it and drops the whole card")
+        }
+        let loaded = Dictionary(uniqueKeysWithValues: SessionPersistence.load(directory: directory).map { ($0.sessionId, $0) })
+        XCTAssertEqual(loaded["code-tab"]?.sessionTitle, "Fix the build")
+        XCTAssertEqual(loaded["code-tab"]?.claudeDesktopSessionId, "local_abc-123")
+        XCTAssertEqual(loaded["terminal"]?.sessionTitleSource, .claudeAiTitle, "older sources are written as they are")
+    }
+
     func testDecodeOfAFileThatIsNotAListYieldsNothing() {
         XCTAssertTrue(SessionPersistence.decode(Data("{}".utf8)).isEmpty)
         XCTAssertTrue(SessionPersistence.decode(Data("garbage".utf8)).isEmpty)

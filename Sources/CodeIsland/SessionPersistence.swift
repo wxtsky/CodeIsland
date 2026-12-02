@@ -110,6 +110,16 @@ enum SessionPersistence {
         !session.isRemote && !sessionId.hasPrefix(AppState.coworkSessionPrefix)
     }
 
+    /// The title source as the file keeps it: one CodeIsland 1.0.41 and
+    /// older can read too. Theirs stop at `claudeAiTitle`, and an entry
+    /// with a source they don't know is one they can't decode, so a
+    /// downgrade dropped every Code-tab card titled by the Claude app. None
+    /// is written for that one: the title itself is kept, and restore looks
+    /// its source up again with the title (`refreshProviderTitle`).
+    static func persistedTitleSource(_ source: SessionTitleSource?) -> SessionTitleSource? {
+        source == .claudeDesktopTitle ? nil : source
+    }
+
     /// The most of a prompt or reply the file keeps: plenty for the card it
     /// brings back, where keeping all of a pasted 9 MB log made every save
     /// (on the main thread, every couple of seconds) encode it again.
@@ -133,7 +143,7 @@ enum SessionPersistence {
                 source: s.source,
                 model: s.model,
                 sessionTitle: s.sessionTitle,
-                sessionTitleSource: s.sessionTitleSource,
+                sessionTitleSource: persistedTitleSource(s.sessionTitleSource),
                 providerSessionId: s.providerSessionId,
                 lastUserPrompt: kept(s.lastUserPrompt),
                 lastAssistantMessage: kept(s.lastAssistantMessage),
