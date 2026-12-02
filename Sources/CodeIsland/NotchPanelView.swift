@@ -284,6 +284,7 @@ struct NotchPanelView: View {
                     onlySessionId: nil,
                     reservedHeight: pending == nil ? 0 : removalBannerHeight
                 )
+                .equatable()
             }
             .animation(reduceMotion ? nil : NotchAnimation.micro, value: appState.pendingIdleSessionRemoval != nil)
         }
@@ -2974,7 +2975,7 @@ enum SessionListMetrics {
     }
 }
 
-private struct SessionListView: View {
+private struct SessionListView: View, Equatable {
     var appState: AppState
     /// When set, only show this session (auto-expand on completion)
     var onlySessionId: String? = nil
@@ -3008,6 +3009,13 @@ private struct SessionListView: View {
     }
 
     private var isHidden: Bool { visibility?.isVisible == false }
+
+    /// The panel redraws on every session update; the list itself follows
+    /// what it reads (nothing, while hidden), not the panel redrawing.
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.appState === rhs.appState && lhs.onlySessionId == rhs.onlySessionId
+            && lhs.reservedHeight == rhs.reservedHeight
+    }
 
     private var liveMarkedForRemoval: Set<String> {
         onlySessionId == nil ? appState.pendingIdleSessionRemoval?.sessionIDs ?? [] : []
