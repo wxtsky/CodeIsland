@@ -61,6 +61,38 @@ struct BranchFloorLayout: Layout {
     }
 }
 
+/// A proposal as a dictionary key: what the caching layouts below remember
+/// a measurement by.
+struct LayoutOffer: Hashable {
+    let width: CGFloat?
+    let height: CGFloat?
+
+    init(_ proposal: ProposedViewSize) {
+        width = proposal.width
+        height = proposal.height
+    }
+}
+
+/// Lays its one subview out as it is, and remembers what it measured at each
+/// offer until the subview changes: for a view its parent measures at more
+/// offers than SwiftUI keeps sizes for, every time the parent is laid out (a
+/// `ViewThatFits` inside a `FairShareHStack`).
+struct SizeCachingLayout: Layout {
+    func makeCache(subviews: Subviews) -> [LayoutOffer: CGSize] { [:] }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout [LayoutOffer: CGSize]) -> CGSize {
+        guard let subview = subviews.first else { return .zero }
+        if let size = cache[LayoutOffer(proposal)] { return size }
+        let size = subview.sizeThatFits(proposal)
+        cache[LayoutOffer(proposal)] = size
+        return size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout [LayoutOffer: CGSize]) {
+        subviews.first?.place(at: bounds.origin, anchor: .topLeading, proposal: proposal)
+    }
+}
+
 extension View {
     /// See `HuggingTextLayout`.
     func huggingWidth(upTo cap: CGFloat, hugsWhenUnconstrained: Bool = false) -> some View {
@@ -82,17 +114,38 @@ extension View {
 struct FairShareHStack: Layout {
     var spacing: CGFloat
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let shares = shares(of: proposal.width, subviews)
-        let height = zip(subviews, shares).map { subview, share in
+    /// What the subviews measured, kept until one of them changes. A card's
+    /// row is laid out again whenever any card in the list changes size, and
+    /// each time it asked every label for its minimum, its maximum and a size
+    /// per offer — in each of `SessionIdentityLine`'s three candidates. With
+    /// a dozen sessions updating, most of the list's frame went to measuring
+    /// rows that had not changed.
+    struct Cache {
+        var minimum: [CGFloat]
+        var maximum: [CGFloat]
+        var shares: [CGFloat?: [(offer: CGFloat?, width: CGFloat)]] = [:]
+        var heights: [LayoutOffer: CGFloat] = [:]
+    }
+
+    func makeCache(subviews: Subviews) -> Cache {
+        Cache(
+            minimum: subviews.map { $0.sizeThatFits(ProposedViewSize(width: 0, height: nil)).width },
+            maximum: subviews.map { $0.sizeThatFits(ProposedViewSize(width: .infinity, height: nil)).width }
+        )
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
+        let shares = shares(of: proposal.width, subviews, &cache)
+        let height = cache.heights[LayoutOffer(proposal)] ?? zip(subviews, shares).map { subview, share in
             subview.sizeThatFits(ProposedViewSize(width: share.offer, height: proposal.height)).height
         }.max() ?? 0
+        cache.heights[LayoutOffer(proposal)] = height
         return CGSize(width: shares.reduce(0) { $0 + $1.width } + gaps(subviews), height: height)
     }
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
         var x = bounds.minX
-        for (subview, share) in zip(subviews, shares(of: proposal.width, subviews)) {
+        for (subview, share) in zip(subviews, shares(of: proposal.width, subviews, &cache)) {
             // Offered what it was measured with, as HStack does: offered just
             // the width it took, a row of tags shares it out again and cuts one.
             subview.place(
@@ -109,10 +162,14 @@ struct FairShareHStack: Layout {
     }
 
     /// The width each view is offered (nil: its ideal) and the width it takes.
-    private func shares(of proposed: CGFloat?, _ subviews: Subviews) -> [(offer: CGFloat?, width: CGFloat)] {
-        guard let proposed else { return subviews.map { (nil, $0.sizeThatFits(.unspecified).width) } }
-        let minimum = subviews.map { $0.sizeThatFits(ProposedViewSize(width: 0, height: nil)).width }
-        let maximum = subviews.map { $0.sizeThatFits(ProposedViewSize(width: .infinity, height: nil)).width }
+    private func shares(of proposed: CGFloat?, _ subviews: Subviews, _ cache: inout Cache) -> [(offer: CGFloat?, width: CGFloat)] {
+        if let known = cache.shares[proposed] { return known }
+        guard let proposed else {
+            let ideal = subviews.map { (offer: CGFloat?.none, width: $0.sizeThatFits(.unspecified).width) }
+            cache.shares[nil] = ideal
+            return ideal
+        }
+        let minimum = cache.minimum, maximum = cache.maximum
         let order = subviews.indices.sorted { a, b in
             let flexA = maximum[a] - minimum[a], flexB = maximum[b] - minimum[b]
             return flexA == flexB ? a < b : flexA < flexB
@@ -128,6 +185,7 @@ struct FairShareHStack: Layout {
             shares[index] = (offer, width)
             remaining -= width
         }
+        cache.shares[proposed] = shares
         return shares
     }
 }

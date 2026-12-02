@@ -1,4 +1,5 @@
 import AppKit
+import Observation
 import SwiftUI
 import XCTest
 @testable import CodeIsland
@@ -149,6 +150,88 @@ final class LabelLayoutTests: XCTestCase {
         }
     }
 
+    // MARK: - Measuring an unchanged row again
+
+    func testFairShareFollowsALabelThatChangesInsideIt() {
+        // The row keeps what its labels measured until one of them changes —
+        // here a label whose own view redraws, with the row left as it was.
+        func titleWidth(in slot: CGFloat, startingWith first: String, then second: String?) -> CGFloat {
+            let model = LabelModel()
+            model.text = first
+            let widths = WidthLog()
+            let row = FairShareHStack(spacing: 4) {
+                Text("feature/onboarding").lineLimit(1)
+                ObservedLabel(model: model)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { widths.values[0] = $0 }
+            }
+            let host = NSHostingView(rootView: row.frame(width: slot, alignment: .leading))
+            host.frame = NSRect(x: 0, y: 0, width: slot, height: 40)
+            host.layoutSubtreeIfNeeded()
+            if let second {
+                model.text = second
+                host.layoutSubtreeIfNeeded()
+            }
+            return widths.values[0] ?? 0
+        }
+        let long = "#a-much-longer-session-title"
+        for slot in [CGFloat(600), 170] {
+            XCTAssertEqual(
+                titleWidth(in: slot, startingWith: "#short", then: long),
+                titleWidth(in: slot, startingWith: long, then: nil),
+                "in \(slot)pt the row kept the label's old width"
+            )
+        }
+    }
+
+    func testAnUnchangedRowIsNotMeasuredAgain() {
+        // A card's identity line beside a list that keeps changing: SwiftUI
+        // lays the row out again with the list, and it used to measure every
+        // label each time (the list's cost on every session update).
+        let model = LabelModel()
+        let count = MeasureCount()
+        // A card's header as SessionCard lays it out: status, the identity
+        // line (three ways over, ViewThatFits) and its tags.
+        func identity(_ shortId: Bool) -> some View {
+            FairShareHStack(spacing: 4) {
+                Text("very-long-project-name-for-the-test").lineLimit(1)
+                CountingLayout(count: count) { Text("feature/onboarding-flow").lineLimit(1) }
+                if shortId { Text("#4f2a").fixedSize() }
+            }
+        }
+        let header = FairShareHStack(spacing: 6) {
+            Text("Working").fixedSize()
+            ViewThatFits(in: .horizontal) {
+                identity(true)
+                identity(false)
+                identity(true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            FairShareHStack(spacing: 4) {
+                Text("opus").lineLimit(1)
+                Text("YOLO").lineLimit(1)
+            }
+        }
+        let list = ScrollView {
+            VStack(spacing: 0) {
+                ObservedLabel(model: model)
+                header
+            }
+        }
+        let host = NSHostingView(rootView: list.frame(width: 260))
+        host.frame = NSRect(x: 0, y: 0, width: 260, height: 200)
+        func cycle() {
+            // One to three lines: the stack offers the row a new height each time.
+            for index in 0..<9 {
+                model.text = String(repeating: "line\n", count: index % 3 + 1)
+                host.layoutSubtreeIfNeeded()
+            }
+        }
+        cycle()
+        count.value = 0
+        cycle()
+        XCTAssertEqual(count.value, 0, "the row measured its unchanged labels again")
+    }
+
     // MARK: - Fixtures
 
     /// The issue's card: long project and branch names beside a CJK title.
@@ -198,6 +281,37 @@ private final class SizeProbe {
 
 private final class WidthLog {
     var values: [Int: CGFloat] = [:]
+}
+
+@Observable
+private final class LabelModel {
+    var text = ""
+}
+
+/// A label that redraws on its own when the model changes.
+private struct ObservedLabel: View {
+    let model: LabelModel
+    var body: some View {
+        Text(model.text)
+    }
+}
+
+private final class MeasureCount {
+    var value = 0
+}
+
+/// Counts how often its one subview is measured.
+private struct CountingLayout: Layout {
+    let count: MeasureCount
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        count.value += 1
+        return subviews[0].sizeThatFits(proposal)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews[0].place(at: bounds.origin, proposal: proposal)
+    }
 }
 
 /// Offers its one subview `width` and records the size it takes.

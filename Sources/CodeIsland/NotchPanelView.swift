@@ -159,7 +159,7 @@ struct NotchPanelView: View {
     /// Measured width of the collapsed right wing (0 until first laid out).
     @State private var rightWingWidth: CGFloat = 0
 
-    private var isActive: Bool { !appState.sessions.isEmpty }
+    private var isActive: Bool { appState.hasSessions }
     /// First launch / no-session state should still render a visible marker so the app
     /// doesn't disappear completely behind the physical notch.
     private var showIdleIndicator: Bool {
@@ -677,7 +677,9 @@ private struct CompactLeftWing: View {
         return appState.primarySource
     }
     private var displayStatus: AgentStatus { displaySession?.status ?? .idle }
-    private var liveTool: String? { displaySession?.currentTool }
+    /// Open, the bar shows no tool, and reading the shown session here
+    /// redrew the header on every update of that session.
+    private var liveTool: String? { expanded ? nil : displaySession?.currentTool }
     /// The Pixel critter's done / error poses (`MascotOutcome.collapsed`):
     /// error while the shown session sits idle after a failed turn, done
     /// while the completion glance shows and nothing is running or waiting.
@@ -697,7 +699,7 @@ private struct CompactLeftWing: View {
         HStack(spacing: 6) {
             if expanded {
                 AppLogoView(size: 36, showBackground: false)
-                if appState.sessions.count > 1 {
+                if appState.sessionCount > 1 {
                     SessionGroupingTabs(mode: $groupingMode)
                 }
             } else {
@@ -748,6 +750,14 @@ private struct CompactLeftWing: View {
                     }
                 }
             }
+        }
+        // Closing: the bar shows the running tool as it was before it opened.
+        .onChange(of: expanded) { _, open in
+            guard !open else { return }
+            lingerTimer?.invalidate()
+            var transaction = Transaction(animation: nil)
+            transaction.disablesAnimations = true
+            withTransaction(transaction) { shownTool = liveTool }
         }
         // Session rotation: immediately sync tool to avoid stale linger from previous session
         .onChange(of: appState.rotatingSessionId) { _, _ in
@@ -1218,7 +1228,7 @@ private struct ExpandedHeaderControls: View {
     /// question why. It leads the row, so coming and going moves nothing else.
     /// (The banner's cards are a subset of these, so it never outlives the button.)
     private var showsRemoveIdle: Bool {
-        appState.surface == .sessionList && !appState.idleSessionRemovalSelection.isEmpty
+        appState.surface == .sessionList && appState.hasRemovableIdleSessions
     }
 
     var body: some View {
@@ -3000,6 +3010,12 @@ enum SessionListMetrics {
         CGFloat(maxVisibleSessions) * heightPerSession
     }
 
+    /// The cards' height as far as `needsScroll` can tell heights apart:
+    /// any height past the budget scrolls, whatever the room.
+    static func countedContentHeight(_ height: CGFloat, maxVisibleSessions: Int) -> CGFloat {
+        min(height, scrollHeight(maxVisibleSessions: maxVisibleSessions) + 1)
+    }
+
     /// Scroll once there are more sessions than the setting shows — or fewer,
     /// but taller than the room budgeted for them: cards with a task list, an
     /// approval row or a recap run well past 90pt each, and four of them used
@@ -3070,6 +3086,7 @@ private struct SessionListView: View, Equatable {
     private struct HiddenSnapshot {
         let groups: [(header: String, source: String?, ids: [String])]
         let sessions: [String: SessionSnapshot]
+        let entries: [String: SessionListEntry]
         let markedForRemoval: Set<String>
     }
 
@@ -3116,7 +3133,8 @@ private struct SessionListView: View, Equatable {
     /// Needs-you first, then working, then the rest by recent activity —
     /// held in place while the pointer is over the list.
     private var orderedSessionIds: [String] {
-        orderFreeze.apply(appState.sessionListOrder(desktopOnly: desktopOnly))
+        let order = appState.liveSessionOrder
+        return orderFreeze.apply(desktopOnly ? order.desktopOnly : order.all)
     }
 
     private var groupedSessions: [(header: String, source: String?, ids: [String])] {
@@ -3125,7 +3143,7 @@ private struct SessionListView: View, Equatable {
             // watchers drop sessions without moving the surface). Falling
             // through would render every session as a completion card, and
             // their replies size against each other without settling (#357).
-            return appState.sessions[only] != nil ? [("", nil, [only])] : []
+            return appState.sessionListEntries[only] != nil ? [("", nil, [only])] : []
         }
 
         let sorted = orderedSessionIds
@@ -3135,20 +3153,21 @@ private struct SessionListView: View, Equatable {
             // What waits on you heads the list here too (SessionListGrouping);
             // while the order is held, so is each card's section.
             let freeze = orderFreeze
-            let sessions = appState.sessions
+            let entries = appState.sessionListEntries
             return SessionListGrouping.byStatus(sorted) { id in
-                freeze.status(of: id, live: sessions[id]?.status)
+                freeze.status(of: id, live: entries[id]?.status)
             }.map { group in
                 ("\(L10n.shared[group.labelKey]) (\(group.ids.count))", nil, group.ids)
             }
 
         case "cli":
             let cliOrder = SessionListGrouping.cliSections
+            let entries = appState.sessionListEntries
             var result: [(String, String?, [String])] = []
             var seen = Set<String>()
             for cli in cliOrder {
                 let ids = sorted.filter { id in
-                    guard let source = appState.sessions[id]?.source else { return false }
+                    guard let source = entries[id]?.source else { return false }
                     if source == cli.source { return true }
                     // Bundle promoted -cli variants with their IDE group (#248).
                     if cli.source == "cursor", source == "cursor-cli" { return true }
@@ -3176,9 +3195,8 @@ private struct SessionListView: View, Equatable {
         let snapshot = isHidden ? hiddenSnapshot : nil
         // Compute once per render — groupedSessions, totalCount, needsScroll
         let groups = snapshot?.groups ?? groupedSessions
-        // Observe the dictionary once. Each card can then compare its own
-        // snapshot when another session sends a tool or transcript update.
-        let sessions = snapshot?.sessions ?? appState.sessions
+        // Each card follows its own session (SessionCardSlot): the list
+        // itself redraws when the cards move, not when one of them updates.
         let totalSessionCount = groups.reduce(0) { $0 + $1.ids.count }
         let density = self.density
         // A second footer line comes out of the list's room, like the banner.
@@ -3197,9 +3215,12 @@ private struct SessionListView: View, Equatable {
         let compactColumns: (project: CGFloat, status: CGFloat) = density == .compact
             ? (
                 CompactSessionRowMetrics.projectColumnWidth(
-                    names: groups.flatMap(\.ids).compactMap {
-                        sessions[$0]?.headline(showProjectName: showProjectName).text
-                    },
+                    names: {
+                        let entries = snapshot?.entries ?? appState.sessionListEntries
+                        return groups.flatMap(\.ids).compactMap {
+                            entries[$0].map { showProjectName ? $0.projectHeadline : $0.titleHeadline }
+                        }
+                    }(),
                     fontSize: fontSize,
                     cap: CompactSessionRowMetrics.projectColumnCap(fontSize: fontSize)
                 ),
@@ -3228,22 +3249,21 @@ private struct SessionListView: View, Equatable {
                 }
 
                 ForEach(group.ids, id: \.self) { sessionId in
-                    if let session = sessions[sessionId] {
-                        let marked = markedForRemoval.contains(sessionId)
-                        SessionCard(
-                            appState: appState,
-                            sessionId: sessionId,
-                            session: session,
-                            isCompletion: onlySessionId != nil,
-                            density: density,
-                            compactProjectWidth: compactColumns.project,
-                            compactStatusWidth: compactColumns.status,
-                            markedForRemoval: marked
-                        )
-                        .equatable()
-                        .opacity(marked ? 0.6 : 1)
-                        .accessibilityHint(marked ? Text(L10n.shared["remove_idle_sessions_marked"]) : Text(""))
-                    }
+                    let marked = markedForRemoval.contains(sessionId)
+                    SessionCardSlot(
+                        appState: appState,
+                        sessionId: sessionId,
+                        row: appState.sessionRow(for: sessionId),
+                        held: snapshot?.sessions[sessionId],
+                        isCompletion: onlySessionId != nil,
+                        density: density,
+                        compactProjectWidth: compactColumns.project,
+                        compactStatusWidth: compactColumns.status,
+                        markedForRemoval: marked
+                    )
+                    .equatable()
+                    .opacity(marked ? 0.6 : 1)
+                    .accessibilityHint(marked ? Text(L10n.shared["remove_idle_sessions_marked"]) : Text(""))
                 }
             }
 
@@ -3264,7 +3284,11 @@ private struct SessionListView: View, Equatable {
         .padding(.vertical, 4)
         // The same in both branches: inside the scroll view the content still
         // lays out at its natural height, so switching never flips it back.
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+        // Past the budget, a card growing or shrinking changes nothing the
+        // list decides: it isn't handed the new height to redraw over.
+        .onGeometryChange(for: CGFloat.self) {
+            SessionListMetrics.countedContentHeight($0.size.height, maxVisibleSessions: maxVisibleSessions)
+        } action: { contentHeight = $0 }
         // Cards needing you sort to the top — but not while the pointer is on
         // the list, where a card moving would put another under the cursor
         // just as it clicks. The list re-sorts once the pointer leaves. The
@@ -3323,8 +3347,52 @@ private struct SessionListView: View, Equatable {
         }
         .onChange(of: isHidden, initial: true) { _, hidden in
             hiddenSnapshot = hidden
-                ? HiddenSnapshot(groups: groupedSessions, sessions: appState.sessions, markedForRemoval: liveMarkedForRemoval)
+                ? HiddenSnapshot(
+                    groups: groupedSessions,
+                    sessions: appState.sessions,
+                    entries: appState.sessionListEntries,
+                    markedForRemoval: liveMarkedForRemoval
+                )
                 : nil
+        }
+    }
+}
+
+/// A card in the session list, reading its session from the session's own
+/// row: an update of another session leaves it alone. A hidden list hands it
+/// the session it showed as it closed (`held`), and it reads nothing live.
+private struct SessionCardSlot: View, Equatable {
+    var appState: AppState
+    let sessionId: String
+    let row: SessionRow?
+    let held: SessionSnapshot?
+    let isCompletion: Bool
+    let density: SessionListDensity
+    let compactProjectWidth: CGFloat
+    let compactStatusWidth: CGFloat
+    let markedForRemoval: Bool
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.appState === rhs.appState && lhs.sessionId == rhs.sessionId
+            && lhs.row === rhs.row && lhs.held == rhs.held
+            && lhs.isCompletion == rhs.isCompletion && lhs.density == rhs.density
+            && lhs.compactProjectWidth == rhs.compactProjectWidth && lhs.compactStatusWidth == rhs.compactStatusWidth
+            && lhs.markedForRemoval == rhs.markedForRemoval
+    }
+
+    var body: some View {
+        if let session = held ?? row?.snapshot {
+            SessionCard(
+                appState: appState,
+                sessionId: sessionId,
+                session: session,
+                isCompletion: isCompletion,
+                density: density,
+                compactProjectWidth: compactProjectWidth,
+                compactStatusWidth: compactStatusWidth,
+                markedForRemoval: markedForRemoval
+            )
+            .equatable()
         }
     }
 }
@@ -4284,7 +4352,7 @@ enum BranchLabelMetrics {
     }
 }
 
-struct SessionIdentityLine: View {
+struct SessionIdentityLine: View, Equatable {
     let session: SessionSnapshot
     let sessionId: String
     let projectFontSize: CGFloat
@@ -4297,14 +4365,50 @@ struct SessionIdentityLine: View {
 
     private var displaySessionId: String { session.displaySessionId(sessionId: sessionId) }
 
+    /// The card redraws on each update of its session, a new tool or a new
+    /// reply; the line, laid out up to three times over (ViewThatFits), is
+    /// left as it was unless something it shows changed.
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.sessionId == rhs.sessionId
+            && lhs.projectFontSize == rhs.projectFontSize && lhs.projectColor == rhs.projectColor
+            && lhs.sessionFontSize == rhs.sessionFontSize && lhs.sessionColor == rhs.sessionColor
+            && lhs.dividerColor == rhs.dividerColor
+            && Shown(lhs.session, sessionId: lhs.sessionId) == Shown(rhs.session, sessionId: rhs.sessionId)
+    }
+
+    /// What the line shows of its session, whichever way the settings read.
+    private struct Shown: Equatable {
+        let project: SessionHeadline
+        let title: SessionHeadline
+        let cwd: String?
+        let isRemote: Bool
+        let gitBranch: String?
+        let gitIsWorktree: Bool
+        let displaySessionId: String
+
+        nonisolated init(_ session: SessionSnapshot, sessionId: String) {
+            project = session.headline(showProjectName: true)
+            title = session.headline(showProjectName: false)
+            cwd = session.cwd
+            isRemote = session.isRemote
+            gitBranch = session.gitBranch
+            gitIsWorktree = session.gitIsWorktree
+            displaySessionId = session.displaySessionId(sessionId: sessionId)
+        }
+    }
+
     var body: some View {
         // With the status chip beside it the row can run out of room at large
         // text sizes. The short id goes first then: a name read whole beats an
         // id. A name too long either way keeps the id and truncates, as before.
-        ViewThatFits(in: .horizontal) {
-            line(showsShortId: true)
-            line(showsShortId: false)
-            line(showsShortId: true)
+        // Measured once per offer while the line stays as it is: the card's
+        // header measures it again whenever its session updates.
+        SizeCachingLayout {
+            ViewThatFits(in: .horizontal) {
+                line(showsShortId: true)
+                line(showsShortId: false)
+                line(showsShortId: true)
+            }
         }
     }
 
@@ -4860,6 +4964,7 @@ private struct SessionCard: View, Equatable {
                 sessionColor: Palette.ink(0.76),
                 dividerColor: Palette.ink(0.28)
             )
+            .equatable()
             // The line itself fills the gap up to the tags: a Spacer here took
             // a share of the row and truncated a short name beside blank space.
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -4910,6 +5015,7 @@ private struct SessionCard: View, Equatable {
                         isCompletionReply: msg.id == fullReplyId,
                         pinsHeight: isCompletion
                     )
+                    .equatable()
                 }
 
                 // What the agent is doing right now.

@@ -36,6 +36,29 @@ final class PanelFitLayoutTests: XCTestCase {
         XCTAssertFalse(SessionListMetrics.needsScroll(isCompletionCard: true, sessionCount: 6, contentHeight: 900, maxVisibleSessions: 5))
     }
 
+    func testTheListDecidesTheSameOnTheHeightItIsHanded() {
+        // The list hears of its cards' height only up to the budget, so a
+        // card growing in a list that scrolls anyway redraws nothing else.
+        for maxVisible in [1, 3, 5, 99] {
+            for density in [SessionListDensity.comfortable, .compact] {
+                for room in [CGFloat.infinity, 800, 300, 120] {
+                    for count in [1, 4, 12] {
+                        for height in stride(from: CGFloat(0), through: 1_400, by: 7.5) {
+                            func decides(_ contentHeight: CGFloat) -> Bool {
+                                SessionListMetrics.needsScroll(
+                                    isCompletionCard: false, sessionCount: count, contentHeight: contentHeight,
+                                    maxVisibleSessions: maxVisible, density: density, room: room
+                                )
+                            }
+                            let counted = SessionListMetrics.countedContentHeight(height, maxVisibleSessions: maxVisible)
+                            XCTAssertEqual(decides(counted), decides(height), "\(height)pt, \(maxVisible) visible, room \(room)")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     func testFewTallSessionsStayInsideTheWindow() throws {
         // Four sessions — under the five the window is sized for — but with
         // a task list, an approval row and a recap they ran ~150pt past the

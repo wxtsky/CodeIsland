@@ -30,6 +30,64 @@ final class SessionCardEquatableTests: XCTestCase {
         XCTAssertNotEqual(try panel.pixels(), before, "the card kept its old tool")
     }
 
+    func testTheIdentityLineRedrawsOnlyForWhatItShows() {
+        // A card redraws on every update of its session; its identity line,
+        // laid out three ways over, only when its name, branch or id change.
+        func line(_ change: (inout SessionSnapshot) -> Void) -> SessionIdentityLine {
+            var session = SessionSnapshot(startTime: Date(timeIntervalSinceReferenceDate: 0))
+            session.source = "claude"
+            session.cwd = "/Users/dev/code/project"
+            session.gitBranch = "main"
+            session.status = .running
+            session.currentTool = "Read"
+            change(&session)
+            return SessionIdentityLine(
+                session: session, sessionId: "s1", projectFontSize: 13, projectColor: .white,
+                sessionFontSize: 11, sessionColor: .white, dividerColor: .white
+            )
+        }
+        let base = line { _ in }
+        XCTAssertEqual(line { $0.currentTool = "Bash"; $0.toolDescription = "swift test" }, base)
+        XCTAssertEqual(line { $0.status = .processing; $0.lastActivity = Date() }, base)
+        XCTAssertNotEqual(line { $0.gitBranch = "feature/x" }, base)
+        XCTAssertNotEqual(line { $0.gitIsWorktree = true }, base)
+        XCTAssertNotEqual(line { $0.cwd = "/Users/dev/code/other" }, base)
+        XCTAssertNotEqual(line { $0.sessionTitle = "Fix the login" }, base)
+        XCTAssertNotEqual(line { $0.providerSessionId = "abc123" }, base)
+    }
+
+    func testTheCollapsedBarShowsTheRunningToolAgainAfterOpening() throws {
+        // Open, the header no longer follows the session's tool; closed, the
+        // bar shows the tool running then, as it did before it opened.
+        let panel = try IsolatedPanel(sessions: 1)
+        defer { panel.close() }
+        panel.state.surface = .collapsed
+        panel.settle()
+        panel.state.sessions["s0"]?.currentTool = "Bash"
+        panel.settle()
+        let bash = try panel.barPixels()
+
+        panel.state.surface = .sessionList
+        panel.settle()
+        panel.state.sessions["s0"]?.currentTool = "Edit"
+        panel.settle()
+        panel.state.sessions["s0"]?.currentTool = "Bash"
+        panel.settle()
+        panel.state.surface = .collapsed
+        panel.settle()
+        panel.settle()
+        XCTAssertEqual(try panel.barPixels(), bash, "the bar doesn't show the running tool after the panel opened")
+
+        panel.state.surface = .sessionList
+        panel.settle()
+        panel.state.sessions["s0"]?.currentTool = "Edit"
+        panel.settle()
+        panel.state.surface = .collapsed
+        panel.settle()
+        panel.settle()
+        XCTAssertNotEqual(try panel.barPixels(), bash, "the bar kept the tool from before the panel opened")
+    }
+
     func testUnchangedCardsTakeUpANewFontSize() throws {
         let panel = try IsolatedPanel(sessions: 3)
         defer { panel.close() }
@@ -118,6 +176,14 @@ final class SessionCardEquatableTests: XCTestCase {
                 host.layoutSubtreeIfNeeded()
                 RunLoop.main.run(until: Date().addingTimeInterval(0.08))
             }
+        }
+
+        /// The collapsed bar: the window's top rows.
+        func barPixels() throws -> Data {
+            let rect = NSRect(x: 0, y: host.isFlipped ? 0 : host.bounds.height - 40, width: host.bounds.width, height: 40)
+            let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: rect))
+            host.cacheDisplay(in: rect, to: rep)
+            return try XCTUnwrap(rep.representation(using: .png, properties: [:]))
         }
 
         func pixels() throws -> Data {

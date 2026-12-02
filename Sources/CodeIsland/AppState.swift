@@ -46,10 +46,83 @@ final class AppState {
         let promptPreview: String?
     }
 
-    var sessions: [String: SessionSnapshot] = [:]
+    var sessions: [String: SessionSnapshot] = [:] {
+        didSet { sessionsDidChange() }
+    }
+    /// One observable row per session (`SessionRow`).
+    @ObservationIgnored private var sessionRows: [String: SessionRow] = [:]
+    /// What the open list arranges its cards by: their order, and what
+    /// places each one in a section or a compact column.
+    private(set) var liveSessionOrder = LiveSessionOrder()
+    private(set) var sessionListEntries: [String: SessionListEntry] = [:]
+    /// `!sessions.isEmpty` and `sessions.count`, for the panel around the
+    /// list: read from `sessions`, it redrew on every update of every session.
+    private(set) var hasSessions = false
+    private(set) var sessionCount = 0
+    /// `!idleSessionRemovalSelection.isEmpty`, for the header's button.
+    private(set) var hasRemovableIdleSessions = false
+
+    /// The row that follows `sessionId`, nil once the session is gone.
+    /// Looking it up observes nothing.
+    func sessionRow(for sessionId: String) -> SessionRow? {
+        sessionRows[sessionId]
+    }
+
+    /// Brings the rows, the list's order and entries and the panel's
+    /// session counts up to date after `sessions` changed. Each is written
+    /// only when it differs, so a view reading one redraws only when what it
+    /// reads did.
+    private func sessionsDidChange() {
+        var changed: [String] = []
+        for (id, snapshot) in sessions {
+            if let row = sessionRows[id] {
+                guard row.snapshot != snapshot else { continue }
+                row.snapshot = snapshot
+            } else {
+                sessionRows[id] = SessionRow(snapshot)
+            }
+            changed.append(id)
+        }
+        let removed = sessionRows.count > sessions.count
+        if removed {
+            sessionRows = sessionRows.filter { sessions[$0.key] != nil }
+        }
+
+        if hasSessions == sessions.isEmpty { hasSessions = !sessions.isEmpty }
+        if sessionCount != sessions.count { sessionCount = sessions.count }
+
+        guard removed || !changed.isEmpty else { return }
+        var entries = sessionListEntries
+        if removed {
+            entries = entries.filter { sessions[$0.key] != nil }
+        }
+        for id in changed {
+            if let session = sessions[id] { entries[id] = SessionListEntry(session) }
+        }
+        let entriesChanged = entries != sessionListEntries
+        if entriesChanged { sessionListEntries = entries }
+        sessionListArrangementDidChange(entriesChanged: entriesChanged)
+    }
+
+    /// Re-orders the list after a session or a request queue changed.
+    /// Whether idle cards can be removed turns on the entries and the
+    /// queues: with the entries as they were, a session's update leaves it.
+    private func sessionListArrangementDidChange(entriesChanged: Bool = true) {
+        // The order compares two sessions at a time, so the desktop list's
+        // order is the whole list's with the others left out.
+        let all = sessionListOrder(desktopOnly: false)
+        let listed = listedSessionIds(desktopOnly: true)
+        let order = LiveSessionOrder(all: all, desktopOnly: all.filter(listed.contains))
+        if liveSessionOrder != order { liveSessionOrder = order }
+        guard entriesChanged else { return }
+        let removable = !idleSessionRemovalSelection.isEmpty
+        if hasRemovableIdleSessions != removable { hasRemovableIdleSessions = removable }
+    }
+
     var activeSessionId: String?
     var permissionQueue: [PermissionRequest] = [] {
         didSet {
+            sessionListArrangementDidChange()
             followUps.waitingChanged()
             PushNotifier.shared.requestsChanged()
         }
@@ -69,6 +142,7 @@ final class AppState {
                 let queued = Set(questionQueue.map(\.id))
                 questionDrafts = questionDrafts.filter { queued.contains($0.key) }
             }
+            sessionListArrangementDidChange()
             followUps.waitingChanged()
             PushNotifier.shared.requestsChanged()
         }
