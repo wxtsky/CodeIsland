@@ -38,6 +38,20 @@ final class PixelCritterTests: XCTestCase {
         }
     }
 
+    func testTheCollapsedOutcomeIsOnlyForASessionAtRest() {
+        // The completion glance lasts until the island is opened: a session
+        // that starts working or asks something meanwhile keeps its own pose.
+        for status in [MascotAgentStatus.processing, .running, .waitingApproval, .waitingQuestion] {
+            XCTAssertNil(MascotOutcome.collapsed(status: status, lastTurnFailed: false, completionGlance: true), "\(status)")
+            XCTAssertNil(MascotOutcome.collapsed(status: status, lastTurnFailed: true, completionGlance: true), "\(status)")
+        }
+        XCTAssertEqual(MascotOutcome.collapsed(status: .idle, lastTurnFailed: false, completionGlance: true), .done)
+        XCTAssertEqual(MascotOutcome.collapsed(status: .idle, lastTurnFailed: true, completionGlance: false), .error)
+        // A failed turn is not celebrated, glance or not.
+        XCTAssertEqual(MascotOutcome.collapsed(status: .idle, lastTurnFailed: true, completionGlance: true), .error)
+        XCTAssertNil(MascotOutcome.collapsed(status: .idle, lastTurnFailed: false, completionGlance: false))
+    }
+
     func testClassicIsTheDefaultAndDrawsNoCritter() {
         XCTAssertEqual(MascotStyle(setting: SettingsDefaults.mascotStyle), .classic)
         XCTAssertEqual(MascotStyle(setting: "something-else"), .classic)

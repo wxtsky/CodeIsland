@@ -636,14 +636,17 @@ private struct CompactLeftWing: View {
     }
     private var displayStatus: AgentStatus { displaySession?.status ?? .idle }
     private var liveTool: String? { displaySession?.currentTool }
-    /// The Pixel critter's done / error poses: done while the completion
-    /// glance shows, error while a session whose last turn failed sits idle.
+    /// The Pixel critter's done / error poses (`MascotOutcome.collapsed`):
+    /// error while the shown session sits idle after a failed turn, done
+    /// while the completion glance shows and nothing is running or waiting.
     /// Classic reads neither, so it doesn't redraw on them.
     private var displayOutcome: MascotOutcome? {
         guard MascotStyle(setting: mascotStyle) == .critter else { return nil }
-        if appState.glanceCompletionActive { return .done }
-        if displayStatus == .idle, displaySession?.lastTurnFailed == true { return .error }
-        return nil
+        return MascotOutcome.collapsed(
+            status: displayStatus,
+            lastTurnFailed: displaySession?.lastTurnFailed == true,
+            completionGlance: appState.glanceCompletionActive
+        )
     }
     @State private var shownTool: String?
     @State private var lingerTimer: Timer?

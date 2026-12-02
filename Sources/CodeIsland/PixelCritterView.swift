@@ -26,6 +26,18 @@ enum MascotStyle: String, CaseIterable {
 /// reads it; classic and other mascots ignore it.
 enum MascotOutcome: Equatable {
     case done, error
+
+    /// The outcome the collapsed island's mascot shows. Only for a session
+    /// at rest: an outcome wins over the status in `PixelCritterView.pose`,
+    /// so a session that is working or waiting on the user has to keep its
+    /// own pose — the completion glance lasts until the island is opened,
+    /// and a question that arrives meanwhile must still raise the "?".
+    /// A failed turn reads as an error even while the glance is lit.
+    static func collapsed(status: MascotAgentStatus, lastTurnFailed: Bool, completionGlance: Bool) -> MascotOutcome? {
+        guard status == .idle else { return nil }
+        if lastTurnFailed { return .error }
+        return completionGlance ? .done : nil
+    }
 }
 
 /// What tells the critters apart: body colour, the keyboard's lit-key colour
