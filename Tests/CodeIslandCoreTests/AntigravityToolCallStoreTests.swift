@@ -11,23 +11,38 @@ final class AntigravityToolCallStoreTests: XCTestCase {
 
     func testDatabaseSitsBesideTheBrainDirectoryOfTheSameDataDirectory() {
         XCTAssertEqual(
-            Store.databasePath(transcriptPath:
-                "/Users/u/.gemini/antigravity-cli/brain/d05be0b6-dfba/.system_generated/logs/transcript.jsonl"),
+            Store.databasePath(
+                transcriptPath: "/Users/u/.gemini/antigravity-cli/brain/d05be0b6-dfba/.system_generated/logs/transcript.jsonl",
+                conversationId: "d05be0b6-dfba"
+            ),
             "/Users/u/.gemini/antigravity-cli/conversations/d05be0b6-dfba.db"
         )
         XCTAssertEqual(
-            Store.databasePath(transcriptPath:
-                "/Users/u/.gemini/antigravity/brain/92c061b3/.system_generated/logs/transcript_full.jsonl"),
+            Store.databasePath(
+                transcriptPath: "/Users/u/.gemini/antigravity/brain/92c061b3/.system_generated/logs/transcript_full.jsonl",
+                conversationId: "92c061b3"
+            ),
             "/Users/u/.gemini/antigravity/conversations/92c061b3.db"
         )
     }
 
     func testATranscriptThatIsNotAntigravitysHasNoDatabase() {
-        XCTAssertNil(Store.databasePath(transcriptPath: nil))
-        XCTAssertNil(Store.databasePath(transcriptPath: ""))
-        XCTAssertNil(Store.databasePath(transcriptPath: "/Users/u/.claude/projects/p/s.jsonl"))
-        XCTAssertNil(Store.databasePath(transcriptPath: "/Users/u/.gemini/antigravity-cli/brain"))
-        XCTAssertNil(Store.databasePath(transcriptPath: "/tmp/project/brain/cache/log.jsonl"))
+        XCTAssertNil(Store.databasePath(transcriptPath: nil, conversationId: "s"))
+        XCTAssertNil(Store.databasePath(transcriptPath: "", conversationId: "s"))
+        XCTAssertNil(Store.databasePath(transcriptPath: "/Users/u/.claude/projects/p/s.jsonl", conversationId: "s"))
+        XCTAssertNil(Store.databasePath(transcriptPath: "/Users/u/.gemini/antigravity-cli/brain", conversationId: "brain"))
+        XCTAssertNil(Store.databasePath(transcriptPath: "/tmp/project/brain/cache/log.jsonl", conversationId: "cache"))
+    }
+
+    func testAnotherConversationsTranscriptHasNoDatabaseForThisOne() {
+        // Its steps are another trajectory's: this card's `stepIdx` means nothing there.
+        let transcript = "/Users/u/.gemini/antigravity-cli/brain/aaaa-1111/.system_generated/logs/transcript.jsonl"
+        XCTAssertNil(Store.databasePath(transcriptPath: transcript, conversationId: "bbbb-2222"))
+        XCTAssertNil(Store.databasePath(transcriptPath: transcript, conversationId: ""))
+        XCTAssertEqual(
+            Store.databasePath(transcriptPath: transcript, conversationId: "aaaa-1111"),
+            "/Users/u/.gemini/antigravity-cli/conversations/aaaa-1111.db"
+        )
     }
 
     // MARK: - Reading the open calls

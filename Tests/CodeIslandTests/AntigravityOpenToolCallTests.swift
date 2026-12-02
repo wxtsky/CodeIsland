@@ -271,6 +271,26 @@ final class AntigravityOpenToolCallTests: XCTestCase {
         XCTAssertEqual(appState.sessions[sessionId]?.status, .running)
     }
 
+    func testACardWhoseTranscriptIsAnotherConversationsIsNotAskedAbout() async throws {
+        let appState = appStateReadingNothing()
+        let probe = StepReadProbe()
+        appState.storeReaders.antigravitySteps = { path, steps in
+            probe.record(path: path, steps: steps)
+            return .init(statuses: [6: 7], lastStepIndex: 6)
+        }
+        // Another conversation's step 6 says nothing about this card's.
+        appState.handleEvent(try agyEvent("PreToolUse", step: 6, extra: [
+            "transcript_path": dir.path
+                + "/antigravity-cli/brain/0b1e2c3d-other/.system_generated/logs/transcript.jsonl",
+        ]))
+        appState.sessions[sessionId]?.lastActivity = Date().addingTimeInterval(-10)
+
+        appState.checkAntigravityOpenToolCalls()
+        XCTAssertFalse(appState.antigravityStepReadsInFlight.contains(sessionId), "no read was started")
+        XCTAssertEqual(probe.calls, 0)
+        XCTAssertEqual(appState.sessions[sessionId]?.status, .running)
+    }
+
     func testAnotherAgentsToolCallsAreNotTracked() throws {
         let appState = appStateReadingNothing()
         appState.handleEvent(try agyEvent("PreToolUse", step: 6, source: "claude"))

@@ -64,18 +64,21 @@ public enum AntigravityToolCallStore {
         case unknown
     }
 
-    /// The conversation database for the conversation whose transcript is at
+    /// The database of conversation `conversationId`, by its transcript at
     /// `transcriptPath` — `<data dir>/brain/<conversationId>/.system_generated/
     /// logs/transcript.jsonl`, with `<data dir>` one of `~/.gemini/antigravity`
     /// (the app), `~/.gemini/antigravity-cli` and `~/.gemini/antigravity-ide`.
-    public static func databasePath(transcriptPath: String?) -> String? {
-        guard let transcriptPath, !transcriptPath.isEmpty else { return nil }
+    ///
+    /// nil when the transcript is not that conversation's: a hook's `stepIdx`
+    /// only means something in its own conversation's `steps`, and the card
+    /// is keyed by the hook's `conversationId`.
+    public static func databasePath(transcriptPath: String?, conversationId: String) -> String? {
+        guard let transcriptPath, !transcriptPath.isEmpty, !conversationId.isEmpty else { return nil }
         let components = (transcriptPath as NSString).pathComponents
         guard let brain = components.lastIndex(of: "brain"),
               brain > 0, brain + 2 < components.count,
+              components[brain + 1] == conversationId,
               components[brain + 2] == ".system_generated" else { return nil }
-        let conversationId = components[brain + 1]
-        guard !conversationId.isEmpty, conversationId != "/" else { return nil }
         let dataDirectory = NSString.path(withComponents: Array(components[..<brain]))
         return (dataDirectory as NSString)
             .appendingPathComponent("conversations")

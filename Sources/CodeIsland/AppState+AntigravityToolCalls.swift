@@ -91,7 +91,10 @@ extension AppState {
         session: SessionSnapshot,
         openCalls: [Int: AntigravityOpenToolCall]
     ) {
-        guard let databasePath = AntigravityToolCallStore.databasePath(transcriptPath: session.transcriptPath),
+        guard let databasePath = AntigravityToolCallStore.databasePath(
+                transcriptPath: session.transcriptPath,
+                conversationId: sessionId
+              ),
               antigravityStepReadsInFlight.insert(sessionId).inserted else { return }
         let read = storeReaders.antigravitySteps
         let openSteps = Set(openCalls.keys)
