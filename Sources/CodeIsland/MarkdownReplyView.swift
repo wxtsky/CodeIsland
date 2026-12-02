@@ -332,16 +332,10 @@ enum IslandMarkdownStyle {
 
     static func blockSpacing(_ fontSize: CGFloat) -> CGFloat { max(3, (fontSize * 0.4).rounded()) }
 
-    private static var lineHeights: [CGFloat: CGFloat] = [:]
-
     /// Line height of the monospaced system font, to size a scroll area before
     /// SwiftUI has laid its content out.
     static func lineHeight(_ size: CGFloat) -> CGFloat {
-        if let cached = lineHeights[size] { return cached }
-        let font = NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
-        let height = ceil(NSLayoutManager().defaultLineHeight(for: font))
-        lineHeights[size] = height
-        return height
+        MonospacedTextMetrics.lineHeight(size)
     }
 }
 

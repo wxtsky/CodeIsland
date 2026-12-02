@@ -41,8 +41,7 @@ final class CollapsedBarTests: XCTestCase {
     /// and an AI title can run to dozens of characters.
     func testLongSessionTitleIsCappedSoTheToolDescriptionKeepsItsRoom() {
         let title = "Refactor the authentication middleware so session tokens rotate on every request"
-        XCTAssertEqual(CompactContextLabel.width(for: title), CompactContextLabel.maxWidth)
-        XCTAssertLessThanOrEqual(fittingWidth(CompactContextLabel(text: title)), CompactContextLabel.maxWidth)
+        XCTAssertEqual(fittingWidth(CompactContextLabel(text: title)), CompactContextLabel.maxWidth)
 
         // Beside a long tool description in the bar's centre, the title
         // leaves the description the rest of the row instead of splitting it.
@@ -61,9 +60,16 @@ final class CollapsedBarTests: XCTestCase {
     }
 
     func testShortLabelHugsItsText() {
-        let width = CompactContextLabel.width(for: "web-app")
-        XCTAssertLessThan(width, CompactContextLabel.maxWidth)
-        XCTAssertEqual(fittingWidth(CompactContextLabel(text: "web-app")), width, accuracy: 1)
+        // Its text and a point of slack, however much room the bar has.
+        let text = fittingWidth(Text("web-app").font(.system(size: CompactContextLabel.fontSize, weight: .medium, design: .monospaced)))
+        let label = WidthBox()
+        layOut(HStack(spacing: 0) {
+            CompactContextLabel(text: "web-app")
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { label.value = $0 }
+            Spacer(minLength: 0)
+        }, width: 300)
+        XCTAssertEqual(label.value, text.rounded(.up) + 1)
+        XCTAssertLessThan(label.value, CompactContextLabel.maxWidth)
     }
 
     private func fittingWidth<V: View>(_ view: V) -> CGFloat {

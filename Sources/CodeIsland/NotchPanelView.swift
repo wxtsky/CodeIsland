@@ -1029,29 +1029,21 @@ enum SessionLiveOutputDisplay {
 /// session title when "Show project name" is off. Capped in width — an
 /// AI-generated title runs to dozens of characters and would otherwise push
 /// the tool and its description out of the bar. A short label still hugs its
-/// text.
+/// text, and gives way when the bar is narrower still.
 struct CompactContextLabel: View {
     let text: String
 
     static let fontSize: CGFloat = 11
     static let maxWidth: CGFloat = 120
 
-    /// The label's widest extent: its text's width, up to `maxWidth`.
-    static func width(for text: String) -> CGFloat {
-        let font = NSFont.monospacedSystemFont(ofSize: fontSize, weight: .medium)
-        // A point of slack: Text truncates a label measured to the exact width.
-        let ideal = (text as NSString).size(withAttributes: [.font: font]).width.rounded(.up) + 1
-        return min(ideal, maxWidth)
-    }
-
     var body: some View {
-        Text(text)
-            .font(.system(size: Self.fontSize, weight: .medium, design: .monospaced))
-            .foregroundStyle(Palette.ink(0.8))
-            .lineLimit(1)
-            .truncationMode(.tail)
-            // minWidth 0 keeps it shrinkable when the bar is narrower still.
-            .frame(minWidth: 0, maxWidth: Self.width(for: text), alignment: .leading)
+        HuggingTextLayout(cap: Self.maxWidth) {
+            Text(text)
+                .font(.system(size: Self.fontSize, weight: .medium, design: .monospaced))
+                .foregroundStyle(Palette.ink(0.8))
+                .lineLimit(1)
+                .truncationMode(.tail)
+        }
     }
 }
 
@@ -1282,8 +1274,7 @@ struct QuitConfirmButton: View {
     /// The armed pill's width for its (localized) text — kept short enough
     /// to fit beside the notch (see PanelChromeTests).
     static func pillWidth(for text: String) -> CGFloat {
-        let font = NSFont.monospacedSystemFont(ofSize: pillFontSize, weight: .bold)
-        return (text as NSString).size(withAttributes: [.font: font]).width.rounded(.up) + pillPadding * 2
+        MonospacedTextMetrics.width(of: text, fontSize: pillFontSize).rounded(.up) + pillPadding * 2
     }
 
     init(confirmation: QuitConfirmation) {
@@ -2113,7 +2104,7 @@ private struct NotchCardContextRow: View {
                         .font(.system(size: type.secondary, design: .monospaced))
                         .lineLimit(1)
                         .truncationMode(.middle)
-                        .frame(minWidth: BranchLabelMetrics.minimumWidth(for: branch, fontSize: type.secondary))
+                        .branchFloor(fontSize: type.secondary)
                 }
                 .foregroundStyle(Palette.ink(0.6))
                 .help(branch)
@@ -4241,13 +4232,11 @@ enum BranchLabelMetrics {
     /// and with no floor a long name left the branch an icon and "…".
     static let minimumCharacters = 12
 
-    /// The branch's full width when it is short, else room for
-    /// `minimumCharacters` (middle-truncated).
-    static func minimumWidth(for label: String, fontSize: CGFloat) -> CGFloat {
-        let font = NSFont.monospacedSystemFont(ofSize: fontSize, weight: .medium)
-        let glyph = ("M" as NSString).size(withAttributes: [.font: font]).width
-        let full = (label as NSString).size(withAttributes: [.font: font]).width
-        return (min(full, glyph * CGFloat(minimumCharacters)) + 1).rounded(.up)
+    /// Room for `minimumCharacters` (middle-truncated), plus a point of
+    /// slack: a label given exactly its measured width truncates. A shorter
+    /// branch keeps its whole width instead (`branchFloor(fontSize:)`).
+    static func floorWidth(fontSize: CGFloat) -> CGFloat {
+        (MonospacedTextMetrics.advance(fontSize) * CGFloat(minimumCharacters) + 1).rounded(.up)
     }
 }
 
@@ -4307,7 +4296,7 @@ private struct SessionIdentityLine: View {
                         .font(.system(size: sessionFontSize, weight: .medium, design: .monospaced))
                         .lineLimit(1)
                         .truncationMode(.middle)
-                        .frame(minWidth: BranchLabelMetrics.minimumWidth(for: label, fontSize: sessionFontSize))
+                        .branchFloor(fontSize: sessionFontSize)
                 }
                 .help(label)
                 .foregroundStyle(sessionColor.opacity(0.85))
@@ -5299,8 +5288,7 @@ enum SessionGlyph {
     /// One monospaced character: the glyph column's width. `↻` has no glyph
     /// in SF Mono and falls back to a narrower font.
     static func columnWidth(_ fontSize: CGFloat) -> CGFloat {
-        let font = NSFont.monospacedSystemFont(ofSize: fontSize, weight: .bold)
-        return ("M" as NSString).size(withAttributes: [.font: font]).width.rounded(.up)
+        MonospacedTextMetrics.advance(fontSize).rounded(.up)
     }
 
     /// What VoiceOver says for each glyph instead of its Unicode name.
@@ -5714,7 +5702,7 @@ private struct TerminalBadge: View {
                             .font(.system(size: 9.5, weight: .medium, design: .monospaced))
                             .foregroundStyle(remoteColor)
                             .lineLimit(1)
-                            .hugWidth(of: term, fontSize: 9.5, upTo: Self.labelMaxWidth)
+                            .hugWidth(upTo: Self.labelMaxWidth)
                     }
                     multiplexerChip(fg: remoteColor, bg: remoteColor.opacity(0.16))
                 }
@@ -5736,7 +5724,7 @@ private struct TerminalBadge: View {
                             .font(.system(size: 9.5, weight: .medium, design: .monospaced))
                             .foregroundStyle(Palette.ink(0.5))
                             .lineLimit(1)
-                            .hugWidth(of: term, fontSize: 9.5, upTo: Self.labelMaxWidth)
+                            .hugWidth(upTo: Self.labelMaxWidth)
                     }
                     multiplexerChip(fg: Palette.ink(0.5), bg: Palette.ink(0.1))
                     hostHarnessChip(fg: Palette.ink(0.5), bg: Palette.ink(0.1))
@@ -5988,7 +5976,7 @@ private struct SessionTag: View {
             .font(.system(size: Self.fontSize, weight: .medium, design: .monospaced))
             .foregroundStyle(color)
             .lineLimit(1)
-            .hugWidth(of: text, fontSize: Self.fontSize, upTo: maxWidth.map { $0 - 12 })
+            .hugWidth(upTo: maxWidth.map { $0 - 12 })
             .padding(.horizontal, 6)
             .padding(.vertical, 3)
             .background(
@@ -5999,15 +5987,13 @@ private struct SessionTag: View {
 }
 
 private extension View {
-    /// Monospaced label that hugs its text up to `cap` and truncates below
-    /// that only when its row runs out of room. `.frame(maxWidth:)` alone
-    /// would stretch a short label to the cap.
+    /// Label that hugs its text up to `cap` and truncates below that only
+    /// when its row runs out of room. `.frame(maxWidth:)` alone would
+    /// stretch a short label to the cap.
     @ViewBuilder
-    func hugWidth(of text: String, fontSize: CGFloat, upTo cap: CGFloat?) -> some View {
+    func hugWidth(upTo cap: CGFloat?) -> some View {
         if let cap {
-            let font = NSFont.monospacedSystemFont(ofSize: fontSize, weight: .medium)
-            let width = min(((text as NSString).size(withAttributes: [.font: font]).width + 1).rounded(.up), cap)
-            frame(minWidth: 0, idealWidth: width, maxWidth: width, alignment: .leading)
+            HuggingTextLayout(cap: cap, hugsWhenUnconstrained: true) { self }
         } else {
             self
         }
