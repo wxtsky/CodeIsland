@@ -3978,9 +3978,13 @@ private struct CodexLimitsFooterLine: View {
     /// Another footer line sits above: less space on top.
     let followsLine: Bool
     @ObservedObject private var l10n = L10n.shared
+    @Environment(\.panelContentVisibility) private var visibility
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 60)) { context in
+        // Like Claude's line: once a minute while the list is open, not at all
+        // while it waits under the collapsed island, and on the current
+        // minute as soon as it opens.
+        TimelineView(PanelMinuteSchedule(paused: visibility?.isVisible == false)) { context in
             let now = context.date
             let limits = reading.snapshot(now: now).ordered
             let tooltip = UsageFooterText.codexLimitsTooltip(reading, l10n: l10n, now: now)

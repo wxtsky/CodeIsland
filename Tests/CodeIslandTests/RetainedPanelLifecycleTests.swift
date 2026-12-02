@@ -302,6 +302,63 @@ final class RetainedPanelLifecycleTests: XCTestCase {
                                     "the clock showed a stale minute when the list opened")
     }
 
+    func testCodexLimitsLineWaitsWhileHiddenAndShowsTheCurrentMinuteWhenOpened() throws {
+        // Codex's limits line kept a once-a-minute clock of its own: it ticked
+        // in the list kept under the collapsed island, laying the panel out
+        // for nobody, and opening the list did not wake it, so a countdown
+        // that turned over while the list was closed opened on the old minute.
+        // Off where AppState reads it, so opening reads no Codex logs of this
+        // Mac; the panel reads it from its own store.
+        let sandbox = DefaultsSandbox(keys: [SettingsKey.showCodexLimits])
+        defer { sandbox.restore() }
+        // "3h10m" for the first 2.5 s, "3h09m" after.
+        let resetsAt = Date().addingTimeInterval(11_341 + 2.5)
+        let reading = CodexRateLimits.Reading(limits: [
+            ClaudeQuotaLimit(kind: .session, percent: 33, resetsAt: resetsAt),
+        ], observedAt: Date(), planType: nil)
+        let settings: [String: Any] = [SettingsKey.showCodexLimits: true]
+        let retained = try RealPanel(sessions: 3, notchHeight: 32, settings: settings)
+        defer { retained.close() }
+        retained.state.codexLimits = reading
+        retained.state.surface = .sessionList
+        retained.settle()
+        let oldMinute = try retained.pixels()
+        withAnimation(NotchAnimation.close) { retained.state.surface = .collapsed }
+        retained.settle(CollapsiblePanelContent<EmptyView>.closingDuration + 0.3)
+        while Date() < resetsAt.addingTimeInterval(-11_341 + 1.2) { retained.settle(0.1) }
+        withAnimation(NotchAnimation.open) { retained.state.surface = .sessionList }
+        retained.settle()
+
+        let fresh = try RealPanel(sessions: 3, notchHeight: 32, settings: settings)
+        defer { fresh.close() }
+        fresh.state.codexLimits = reading
+        fresh.state.surface = .sessionList
+        fresh.settle()
+        let newMinute = try fresh.pixels()
+        XCTAssertGreaterThan(Self.differingPixels(oldMinute, newMinute), 20, "the two minutes draw alike; the test proves nothing")
+        XCTAssertEqual(Self.differingPixels(try retained.pixels(), newMinute), 0,
+                       "the reopened list showed the countdown's old minute")
+    }
+
+    /// Pixels that differ by more than an anti-aliasing shade (the even-pace
+    /// tick moves by a fraction of a point between two renders).
+    private static func differingPixels(_ a: Data, _ b: Data) -> Int {
+        guard a.count == b.count else { return Int.max }
+        var count = 0
+        a.withUnsafeBytes { pa in
+            b.withUnsafeBytes { pb in
+                let x = pa.bindMemory(to: UInt8.self), y = pb.bindMemory(to: UInt8.self)
+                var i = 0
+                while i + 3 < x.count {
+                    if abs(Int(x[i]) - Int(y[i])) > 24 || abs(Int(x[i + 1]) - Int(y[i + 1])) > 24
+                        || abs(Int(x[i + 2]) - Int(y[i + 2])) > 24 { count += 1 }
+                    i += 4
+                }
+            }
+        }
+        return count
+    }
+
     func testAgeTagCountsWholeMinutesFromTheStart() {
         let start = Date(timeIntervalSinceReferenceDate: 5_000)
         XCTAssertEqual(SessionAgeTag.label(since: start, now: start.addingTimeInterval(59)), "<1m")
