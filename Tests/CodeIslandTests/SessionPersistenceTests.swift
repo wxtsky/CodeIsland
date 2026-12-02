@@ -3,8 +3,10 @@ import XCTest
 import CodeIslandCore
 
 final class SessionPersistenceTests: XCTestCase {
+    /// A Gemini Desktop card has no process and no prompt, which restore
+    /// otherwise takes for a finished card with nothing to show.
     @MainActor
-    func testRestoresGeminiConversationCardsAndDropsLegacyPerTurnCards() {
+    func testRestoresGeminiConversationCards() {
         defer { SessionPersistence.clear() }
         var card = SessionSnapshot()
         card.source = "gemini"
@@ -13,14 +15,10 @@ final class SessionPersistenceTests: XCTestCase {
         card.lastAssistantMessage = "Latest answer"
 
         let id = GeminiDesktop.conversationSessionPrefix + "restored"
-        let legacy = "gemini-desktop:" + UUID().uuidString
-        var oldTurn = card
-        oldTurn.lastUserPrompt = "Old question"
-        SessionPersistence.save([id: card, legacy: oldTurn])
+        SessionPersistence.save([id: card])
 
         let state = AppState()
         state.restoreSessions()
-        XCTAssertNil(state.sessions[legacy])
         XCTAssertEqual(state.sessions[id]?.lastAssistantMessage, "Latest answer")
         XCTAssertEqual(state.geminiConversationIDsByTitle, ["Research": id])
         state.sessions[GeminiDesktop.conversationSessionPrefix + "another"] = card

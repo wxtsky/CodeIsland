@@ -596,7 +596,7 @@ final class AppState {
             && session.status != .idle
             && !session.isRemote
             && !key.hasPrefix(Self.coworkSessionPrefix)
-            && !key.hasPrefix("gemini-desktop:") {
+            && !key.hasPrefix(GeminiDesktop.sessionPrefix) {
             let elapsed = -session.lastActivity.timeIntervalSinceNow
             let threshold: TimeInterval
             switch session.status {
@@ -3378,9 +3378,6 @@ final class AppState {
             guard let source = SessionSnapshot.normalizedSupportedSource(p.source) else { continue }
             let isGeminiConversation = source == "gemini" && p.termBundleId == GeminiDesktop.bundleID
                 && p.sessionId.hasPrefix(GeminiDesktop.conversationSessionPrefix)
-            // Older builds persisted a new UUID per turn. It cannot identify a
-            // conversation. The monitor rediscovers any currently running turn.
-            if source == "gemini", p.sessionId.hasPrefix("gemini-desktop:"), !isGeminiConversation { continue }
             let restoredSessionId = CodexDiscovery.canonicalRestoredCodexSessionId(
                 sessionId: p.sessionId,
                 source: source,

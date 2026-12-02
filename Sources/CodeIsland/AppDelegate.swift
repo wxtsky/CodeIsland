@@ -259,7 +259,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         geminiMonitor = nil
         guard UserDefaults.standard.bool(forKey: SettingsKey.trackGeminiDesktop),
               !RuntimeEnvironment.isIsolated, !RuntimeEnvironment.isRunningTests else {
-            for id in appState.sessions.keys where id.hasPrefix("gemini-desktop:") {
+            for id in appState.sessions.keys where id.hasPrefix(GeminiDesktop.sessionPrefix) {
                 appState.removeSession(id)
             }
             return

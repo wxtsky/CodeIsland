@@ -6,7 +6,9 @@ import ApplicationServices
 enum GeminiDesktop {
     static let bundleID = "com.google.GeminiMacOS"
 
-    static let conversationSessionPrefix = "gemini-desktop:chat:"
+    /// Every Gemini Desktop card's id starts with this.
+    static let sessionPrefix = "gemini-desktop:"
+    static let conversationSessionPrefix = sessionPrefix + "chat:"
 
     enum Phase { case working, ready, attention }
     struct Chat {
