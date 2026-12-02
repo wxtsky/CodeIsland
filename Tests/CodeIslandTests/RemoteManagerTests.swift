@@ -160,6 +160,8 @@ final class RemoteManagerTests: XCTestCase {
     private func makeManager(
         sockets: FakeHookSockets? = nil,
         installs: Installs? = nil,
+        probe: ((RemoteHost) async -> Result<String, RemoteSocketCheckFailure>)? = nil,
+        install: ((RemoteHost, String) async -> RemoteInstallResult)? = nil,
         _ configure: (inout RemoteReconnectPolicy.Config) -> Void = { _ in }
     ) -> (RemoteManager, ProbeGate, Tunnels) {
         var config = RemoteReconnectPolicy.Config()
@@ -174,10 +176,59 @@ final class RemoteManagerTests: XCTestCase {
             reconnectPolicy: RemoteReconnectPolicy(config: config),
             hookSockets: sockets ?? FakeHookSockets(),
             makeTunnel: { tunnels.make() },
-            probeSocketPath: { _ in await gate.probe() },
-            installRemoteHooks: { await installs.install($0, $1) }
+            probeSocketPath: probe ?? { _ in await gate.probe() },
+            installRemoteHooks: install ?? { await installs.install($0, $1) }
         )
         return (manager, gate, tunnels)
+    }
+
+    /// Installs that each wait for the test to finish them, one by one, with
+    /// the result it chooses.
+    @MainActor
+    private final class ScriptedInstalls {
+        private(set) var started = 0
+        private var held: [Int: CheckedContinuation<RemoteInstallResult, Never>] = [:]
+
+        func install(_ host: RemoteHost, _ path: String) async -> RemoteInstallResult {
+            let index = started
+            started += 1
+            return await withCheckedContinuation { held[index] = $0 }
+        }
+
+        /// Finishes the `index`th install (0-based) with `result`.
+        func finish(_ index: Int, with result: RemoteInstallResult) {
+            held.removeValue(forKey: index)?.resume(returning: result)
+        }
+
+        func finishAll() {
+            for index in held.keys.sorted() {
+                finish(index, with: RemoteInstallResult(ok: true, message: "installed"))
+            }
+        }
+    }
+
+    /// An install that runs until it is stopped, noting that it was.
+    @MainActor
+    private final class EndlessInstalls {
+        private(set) var started = 0
+        private(set) var stopped = 0
+
+        func install(_ host: RemoteHost, _ path: String) async -> RemoteInstallResult {
+            started += 1
+            do {
+                try await Task.sleep(for: .seconds(300))
+            } catch {
+                stopped += 1
+            }
+            return RemoteInstallResult(ok: false, message: "stopped")
+        }
+    }
+
+    /// A stand-in ssh that notes its pid in `name`'s file and hangs.
+    private func hangingSSH(_ fakes: FakeCommands, _ name: String) throws -> RemoteSSH {
+        var ssh = RemoteSSH(executable: try fakes.script(name, "echo $$ >> '\(fakes.pidFile(name))'; sleep 300"))
+        ssh.runner.terminateGrace = 0.5
+        return ssh
     }
 
     private func addHost(to manager: RemoteManager, autoConnect: Bool = true) -> RemoteHost {
@@ -663,5 +714,109 @@ final class RemoteManagerTests: XCTestCase {
 
         XCTAssertNotEqual(manager.connectionStatus[host.id], .failed("late"))
         XCTAssertEqual(manager.reconnectPhase(id: host.id), .connecting)
+    }
+
+    // MARK: - What a connect leaves running (#394)
+
+    /// Disconnect while the check before the tunnel waits on an ssh that
+    /// hangs: the ssh goes with the connect, and no thread or process is
+    /// left waiting on it.
+    func testDisconnectStopsTheSSHTheProbeIsWaitingOn() async throws {
+        let fakes = try FakeCommands()
+        defer { fakes.tearDown() }
+        let ssh = try hangingSSH(fakes, "probe")
+        let (manager, _, tunnels) = makeManager(probe: { await RemoteInstaller.prepareRemoteSocketPath(host: $0, ssh: ssh) })
+        defer { manager.shutdown() }
+        let host = addHost(to: manager)
+
+        manager.connect(id: host.id)
+        await waitUntil("the probe's ssh never started") { !fakes.pids("probe").isEmpty }
+        manager.disconnect(id: host.id)
+
+        let pid = fakes.pids("probe")[0]
+        await waitUntil("the probe's ssh outlived the disconnect") { !FakeCommands.isRunning(pid) }
+        await waitUntilNoRemoteCommandIsInFlight()
+        XCTAssertEqual(tunnels.connects, 0)
+        XCTAssertEqual(manager.connectionStatus[host.id], .disconnected)
+    }
+
+    /// Reinstall while the install waits on an ssh that hangs: the old
+    /// install's ssh goes, and the new connect installs afresh.
+    func testReinstallStopsTheSSHTheOldInstallIsWaitingOn() async throws {
+        let fakes = try FakeCommands()
+        defer { fakes.tearDown() }
+        let ssh = try hangingSSH(fakes, "install")
+        let (manager, _, tunnels) = makeManager(install: { await RemoteInstaller.installAll(host: $0, remoteSocketPath: $1, ssh: ssh) })
+        defer { manager.shutdown() }
+        let host = addHost(to: manager)
+        await connect(host, on: manager, tunnels: tunnels)
+        tunnels.made[0].report(.connected)
+        await waitUntil("the install's ssh never started") { fakes.pids("install").count == 1 }
+        XCTAssertEqual(manager.installRunning[host.id], true)
+
+        manager.reconnect(id: host.id)
+        XCTAssertEqual(manager.installRunning[host.id], false, "the old install still shows")
+        let old = fakes.pids("install")[0]
+        await waitUntil("the old install's ssh outlived Reinstall") { !FakeCommands.isRunning(old) }
+
+        await waitUntil { tunnels.made.count == 2 && tunnels.made[1].connects == 1 }
+        tunnels.made[1].report(.connected)
+        await waitUntil("the new connect did not install") { fakes.pids("install").count == 2 }
+        XCTAssertEqual(manager.installRunning[host.id], true)
+
+        manager.disconnect(id: host.id)
+        XCTAssertEqual(manager.installRunning[host.id], false)
+        await waitUntilNoRemoteCommandIsInFlight()
+    }
+
+    /// The host shows as installing exactly while its install runs: when
+    /// the tunnel goes, the install it was for stops, and so does the
+    /// spinner.
+    func testTheInstallStopsWhenItsTunnelGoes() async {
+        let installs = EndlessInstalls()
+        let (manager, _, tunnels) = makeManager(install: { await installs.install($0, $1) })
+        defer { manager.shutdown() }
+        let host = addHost(to: manager)
+        await connect(host, on: manager, tunnels: tunnels)
+        tunnels.made[0].report(.connected)
+        await waitUntil { installs.started == 1 }
+        XCTAssertEqual(manager.installRunning[host.id], true)
+
+        tunnels.made[0].report(.failed("ssh exited (255)"))
+        await waitUntil("the install outlived its tunnel") { installs.stopped == 1 }
+        XCTAssertEqual(manager.installRunning[host.id], false)
+        XCTAssertEqual(manager.connectionStatus[host.id], .failed("ssh exited (255)"))
+        XCTAssertEqual(manager.reconnectPhase(id: host.id), .retryPending)
+    }
+
+    /// An install of an older connect that ends late — failed — neither
+    /// fails the newer connect nor ends its install's spinner.
+    func testALateInstallLeavesTheNewerConnectAlone() async {
+        let installs = ScriptedInstalls()
+        let (manager, _, tunnels) = makeManager(install: { await installs.install($0, $1) })
+        defer {
+            installs.finishAll()
+            manager.shutdown()
+        }
+        let host = addHost(to: manager)
+        await connect(host, on: manager, tunnels: tunnels)
+        tunnels.made[0].report(.connected)
+        await waitUntil { installs.started == 1 }
+
+        manager.reconnect(id: host.id)
+        await waitUntil { tunnels.made.count == 2 && tunnels.made[1].connects == 1 }
+        tunnels.made[1].report(.connected)
+        await waitUntil { installs.started == 2 }
+
+        installs.finish(0, with: RemoteInstallResult(ok: false, message: "Upload failed: late"))
+        await settle()
+        XCTAssertEqual(manager.connectionStatus[host.id], .connected, "a late install failed the newer connect")
+        XCTAssertEqual(manager.installRunning[host.id], true, "a late install ended the newer one's spinner")
+        XCTAssertNotEqual(manager.lastMessage[host.id], "Upload failed: late")
+
+        installs.finish(1, with: RemoteInstallResult(ok: true, message: "installed"))
+        await waitUntil { manager.installRunning[host.id] == false }
+        XCTAssertEqual(manager.lastMessage[host.id], "installed")
+        XCTAssertEqual(manager.connectionStatus[host.id], .connected)
     }
 }
