@@ -4240,7 +4240,7 @@ enum BranchLabelMetrics {
     }
 }
 
-private struct SessionIdentityLine: View {
+struct SessionIdentityLine: View {
     let session: SessionSnapshot
     let sessionId: String
     let projectFontSize: CGFloat
@@ -4266,6 +4266,7 @@ private struct SessionIdentityLine: View {
 
     private func line(showsShortId: Bool) -> some View {
         let headline = session.headline(showProjectName: showProjectName)
+        let branch = showGitBranch ? session.gitBranch : nil
         return HStack(spacing: 4) {
             if headline.kind == .project {
                 ProjectNameLink(
@@ -4287,41 +4288,46 @@ private struct SessionIdentityLine: View {
                     .layoutPriority(2)
             }
 
-            if showGitBranch, let branch = session.gitBranch {
-                let label = session.gitIsWorktree ? "\(branch) ⧉" : branch
-                HStack(spacing: 2) {
-                    Image(systemName: "arrow.triangle.branch")
-                        .font(.system(size: max(sessionFontSize - 1, 8), weight: .semibold))
-                    Text(label)
-                        .font(.system(size: sessionFontSize, weight: .medium, design: .monospaced))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .branchFloor(fontSize: sessionFontSize)
+            // The branch and the session title share what the project name
+            // leaves them. As two views of one priority in this HStack they
+            // could take the line past its slot: HStack gave a long title its
+            // half without holding back the dozen characters the branch
+            // keeps, and the card ran ~55pt past the panel (#395).
+            if branch != nil || headline.trailingSessionLabel != nil {
+                FairShareHStack(spacing: 4) {
+                    if let branch {
+                        let label = session.gitIsWorktree ? "\(branch) ⧉" : branch
+                        HStack(spacing: 2) {
+                            Image(systemName: "arrow.triangle.branch")
+                                .font(.system(size: max(sessionFontSize - 1, 8), weight: .semibold))
+                            Text(label)
+                                .font(.system(size: sessionFontSize, weight: .medium, design: .monospaced))
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .branchFloor(fontSize: sessionFontSize)
+                        }
+                        .help(label)
+                        .foregroundStyle(sessionColor.opacity(0.85))
+                    }
+
+                    if let sessionLabel = headline.trailingSessionLabel {
+                        Text("#\(sessionLabel)")
+                            .font(.system(size: sessionFontSize, weight: .medium, design: .monospaced))
+                            .foregroundStyle(sessionColor)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
                 }
-                .help(label)
-                .foregroundStyle(sessionColor.opacity(0.85))
                 .layoutPriority(1)
             }
 
-            if let sessionLabel = headline.trailingSessionLabel {
-                Text("#\(sessionLabel)")
-                    .font(.system(size: sessionFontSize, weight: .medium, design: .monospaced))
-                    .foregroundStyle(sessionColor)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .layoutPriority(1)
-
-                if showsShortId {
+            if showsShortId {
+                if headline.trailingSessionLabel != nil {
                     Text("·")
                         .font(.system(size: sessionFontSize, weight: .semibold, design: .monospaced))
                         .foregroundStyle(dividerColor)
-
-                    Text("#\(shortSessionId(displaySessionId))")
-                        .font(.system(size: sessionFontSize, weight: .medium, design: .monospaced))
-                        .foregroundStyle(sessionColor.opacity(0.6))
-                        .fixedSize()
                 }
-            } else if showsShortId {
+
                 Text("#\(shortSessionId(displaySessionId))")
                     .font(.system(size: sessionFontSize, weight: .medium, design: .monospaced))
                     .foregroundStyle(sessionColor.opacity(0.6))
@@ -4772,10 +4778,13 @@ private struct SessionCard: View, Equatable {
     }
 
     /// Status word, project name + optional session label + short ID, tags.
+    /// Shared out as an HStack shares a row, except that no part is offered
+    /// so much that the rest get less than they need: with long names and
+    /// every tag up, an HStack ran the card past the panel (#395). The
+    /// status word can't shrink, so it is always placed first.
     private var comfortableHeader: some View {
-        HStack(alignment: .center, spacing: 6) {
+        FairShareHStack(spacing: 6) {
             SessionStatusChip(status: cardStatus, fontSize: chipFontSize)
-                .layoutPriority(3)
             SessionIdentityLine(
                 session: session,
                 sessionId: sessionId,
@@ -4789,7 +4798,7 @@ private struct SessionCard: View, Equatable {
             // a share of the row and truncated a short name beside blank space.
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            HStack(spacing: 4) {
+            FairShareHStack(spacing: 4) {
                 if let remote = session.remoteDisplayName {
                     SessionTag("@\(remote)", color: Palette.current.link, maxWidth: 110)
                         .help("@\(remote)")
@@ -5665,6 +5674,9 @@ private struct TerminalBadge: View {
         if let mux = session.multiplexerLabel {
             Text(mux)
                 .font(.system(size: 8, weight: .bold, design: .monospaced))
+                // A squeezed badge cuts its host name, not this word: Text
+                // given less wraps it a letter a line, into a tall sliver.
+                .fixedSize()
                 .foregroundStyle(fg)
                 .padding(.horizontal, 4)
                 .padding(.vertical, 1)
@@ -5681,6 +5693,7 @@ private struct TerminalBadge: View {
         if let harness = session.hostHarnessLabel {
             Text(harness)
                 .font(.system(size: 8, weight: .bold, design: .monospaced))
+                .fixedSize()
                 .foregroundStyle(fg)
                 .padding(.horizontal, 4)
                 .padding(.vertical, 1)

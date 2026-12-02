@@ -5,7 +5,8 @@ import XCTest
 import CodeIslandCore
 
 /// The label layouts that replaced AppKit string measuring (#405) lay out as
-/// the frames they replaced.
+/// the frames they replaced, and the card's identity line stays inside the
+/// width it is offered (#395).
 @MainActor
 final class LabelLayoutTests: XCTestCase {
     private var sandbox: DefaultsSandbox?
@@ -86,7 +87,82 @@ final class LabelLayoutTests: XCTestCase {
         XCTAssertEqual(twelve, BranchLabelMetrics.floorWidth(fontSize: 11))
     }
 
+    // MARK: - #395: the identity line stays inside its slot
+
+    func testFairShareMatchesHStackUntilHStackRunsOver() {
+        // A view that gives way beside one with a floor, as the session
+        // title sits beside the branch.
+        let title = Rectangle().frame(minWidth: 10, idealWidth: 100, maxWidth: 100)
+        let branch = Rectangle().frame(minWidth: 80, idealWidth: 200, maxWidth: 200)
+        for proposal in stride(from: CGFloat(0), through: 340, by: 10) {
+            let hstack = measure(HStack(spacing: 4) { title; branch }, proposal).width
+            let fair = measure(FairShareHStack(spacing: 4) { title; branch }, proposal).width
+            if hstack <= proposal {
+                XCTAssertEqual(fair, hstack, "offered \(proposal)")
+            } else {
+                // HStack ran past what it was offered; the minimums fit.
+                XCTAssertEqual(fair, max(proposal, 94), "offered \(proposal)")
+            }
+        }
+    }
+
+    func testRowOfTagsKeepsEveryTagWholeWhenItHasRoom() {
+        // Placed with only the width it took, a row shares that out again,
+        // least flexible first, and comes up short: the remote badge in the
+        // gallery's header lost a letter beside empty space.
+        let widths = WidthLog()
+        func tag(_ index: Int, _ minimum: CGFloat, _ ideal: CGFloat) -> some View {
+            Rectangle().frame(minWidth: minimum, idealWidth: ideal, maxWidth: ideal)
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { widths.values[index] = $0 }
+        }
+        let header = FairShareHStack(spacing: 6) {
+            Color.clear.frame(maxWidth: .infinity)
+            FairShareHStack(spacing: 4) {
+                tag(0, 12, 24)
+                tag(1, 12, 36)
+                tag(2, 25, 62)
+                tag(3, 12, 55)
+            }
+        }
+        let host = NSHostingView(rootView: header.frame(width: 600))
+        host.frame = NSRect(x: 0, y: 0, width: 600, height: 40)
+        host.layoutSubtreeIfNeeded()
+        XCTAssertEqual((0..<4).map { widths.values[$0] }, [24, 36, 62, 55])
+    }
+
+    func testIdentityLineStaysInsideItsSlot() {
+        // #395: in a 426.5pt slot the line measured 482pt and took the card
+        // ~55pt past the 580pt panel.
+        for fontSize in 10...16 {
+            let size = CGFloat(fontSize)
+            let line = SessionIdentityLine(
+                session: Self.overflowingSession(), sessionId: "cardwidth-overflow",
+                projectFontSize: size + 2, projectColor: .white, sessionFontSize: size,
+                sessionColor: .white, dividerColor: .white
+            )
+            let minimum = measure(line, 0).width
+            let ideal = measure(line, nil).width
+            XCTAssertLessThan(minimum, 260, "at \(fontSize)pt the line can't give way")
+            for slot in stride(from: minimum.rounded(.up), through: ideal + 20, by: 7) {
+                XCTAssertLessThanOrEqual(measure(line, slot).width, slot, "\(fontSize)pt line in a \(slot)pt slot")
+            }
+        }
+    }
+
     // MARK: - Fixtures
+
+    /// The issue's card: long project and branch names beside a CJK title.
+    static func overflowingSession() -> SessionSnapshot {
+        var session = SessionSnapshot(startTime: Date().addingTimeInterval(-120))
+        session.source = "codex"
+        session.status = .idle
+        session.cwd = "/tmp/sample_project_layout_fixture"
+        session.gitBranch = "dev_2_search_very_long_branch"
+        session.sessionTitle = "沟通策略确认完成"
+        session.providerSessionId = "f6d61234-5678-4000-8000-abcdef123456"
+        session.termApp = "Codex"
+        return session
+    }
 
     private func font(_ size: CGFloat, _ weight: NSFont.Weight) throws -> NSFont {
         let key = "\(size)-\(weight.rawValue)"
@@ -118,6 +194,10 @@ final class LabelLayoutTests: XCTestCase {
 
 private final class SizeProbe {
     var size = CGSize.zero
+}
+
+private final class WidthLog {
+    var values: [Int: CGFloat] = [:]
 }
 
 /// Offers its one subview `width` and records the size it takes.
