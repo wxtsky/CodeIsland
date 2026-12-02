@@ -1,5 +1,5 @@
 // CodeIsland OpenClaw plugin
-// version: v2
+// version: v3
 
 /**
  * @fileoverview CodeIsland Integration Plugin for OpenClaw (openclaw.ai).
