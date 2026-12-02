@@ -1037,13 +1037,12 @@ struct CompactContextLabel: View {
     static let maxWidth: CGFloat = 120
 
     var body: some View {
-        HuggingTextLayout(cap: Self.maxWidth) {
-            Text(text)
-                .font(.system(size: Self.fontSize, weight: .medium, design: .monospaced))
-                .foregroundStyle(Palette.ink(0.8))
-                .lineLimit(1)
-                .truncationMode(.tail)
-        }
+        Text(text)
+            .font(.system(size: Self.fontSize, weight: .medium, design: .monospaced))
+            .foregroundStyle(Palette.ink(0.8))
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .huggingWidth(upTo: Self.maxWidth)
     }
 }
 

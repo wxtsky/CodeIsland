@@ -62,6 +62,11 @@ struct BranchFloorLayout: Layout {
 }
 
 extension View {
+    /// See `HuggingTextLayout`.
+    func huggingWidth(upTo cap: CGFloat, hugsWhenUnconstrained: Bool = false) -> some View {
+        HuggingTextLayout(cap: cap, hugsWhenUnconstrained: hugsWhenUnconstrained) { self }
+    }
+
     /// See `BranchFloorLayout`.
     func branchFloor(fontSize: CGFloat) -> some View {
         BranchFloorLayout(floor: BranchLabelMetrics.floorWidth(fontSize: fontSize)) { self }
