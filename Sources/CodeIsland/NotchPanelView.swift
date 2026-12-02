@@ -2662,9 +2662,9 @@ private struct QuestionBar: View {
                         }
                         .padding(.horizontal, 14)
                         .onAppear {
-                            // Same rule as the card's own field (#297): picking
-                            // "Other" is a click, not typing, so the panel is
-                            // usually not key yet and the field waits for a click.
+                            // Same rule as the card's own field (#297). Picking
+                            // "Other" handed the island the keyboard; a card
+                            // rebuilt with "Other" open doesn't take it back.
                             let panelIsKey = (NSApp.delegate as? AppDelegate)?.panelController?.isPanelKeyWindow ?? false
                             if NotchCardFocusPolicy.shouldFocusQuestionFieldOnAppear(panelIsKeyWindow: panelIsKey) {
                                 otherFocused = true
@@ -2708,15 +2708,27 @@ private struct QuestionBar: View {
             MultiSelectRow(index: -1, label: L10n.shared["other"], description: nil,
                            isChecked: wizard.showOtherInput, accent: cyan, type: type) {
                 wizard.showOtherInput.toggle()
-                if !wizard.showOtherInput { wizard.otherText = "" }
+                if wizard.showOtherInput {
+                    takeKeyboardForOther()
+                } else {
+                    wizard.otherText = ""
+                }
             }
         } else {
             OptionRow(index: -1, label: L10n.shared["other"], description: nil,
                       isSelected: wizard.showOtherInput, accent: cyan, type: type) {
                 wizard.showOtherInput = true
                 wizard.selectedIndex = nil
+                takeKeyboardForOther()
             }
         }
+    }
+
+    /// Picking "Other" is asking to type: the island takes the keyboard and
+    /// the field the caret (a field just shown takes it as it appears).
+    private func takeKeyboardForOther() {
+        PanelKeyboard.take()
+        otherFocused = true
     }
 
     // MARK: - Navigation

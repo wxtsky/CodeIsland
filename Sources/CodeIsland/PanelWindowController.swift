@@ -33,12 +33,23 @@ enum PanelKeyPolicy {
     }
 }
 
+/// What a view on the island asks of its window's keyboard.
+@MainActor
+enum PanelKeyboard {
+    /// The user just opened something that reads keys (the "Other" field,
+    /// the remove-idle banner): the island takes the keyboard for it.
+    static func take() {
+        (NSApp.delegate as? AppDelegate)?.panelController?.takeKeyboard()
+    }
+}
+
 /// The island's window (internal for its tests).
 final class KeyablePanel: NSPanel {
-    /// Set by a click into a text field (`PanelKeyPolicy`) and cleared when
-    /// the panel resigns key, so the island never takes focus by itself —
-    /// not on a click elsewhere, and not on AppKit promoting it after a
-    /// window closes.
+    /// Set when the user hands the island the keyboard — a click into a
+    /// text field (`PanelKeyPolicy`), or opening something that reads keys
+    /// (`takeKeyboard`) — and cleared when the panel resigns key, so the
+    /// island never takes focus by itself: not on a click elsewhere, and not
+    /// on AppKit promoting it after a window closes.
     var allowsKeyForTextInput = false
 
     override var canBecomeKey: Bool { allowsKeyForTextInput }
@@ -57,6 +68,16 @@ final class KeyablePanel: NSPanel {
             makeKey()
         }
         super.sendEvent(event)
+    }
+
+    /// The user just opened something on the island that reads keys: the
+    /// "Other" answer field they picked, the remove-idle banner that Esc
+    /// cancels. Like a click into a text field, that hands the island the
+    /// keyboard; nothing the island opens by itself does.
+    func takeKeyboard() {
+        guard !isKeyWindow else { return }
+        allowsKeyForTextInput = true
+        makeKey()
     }
 
     override func resignKey() {
@@ -871,6 +892,13 @@ class PanelWindowController: NSObject, NSWindowDelegate {
     /// (`KeyablePanel.sendEvent`, `PanelKeyPolicy`).
     var isPanelKeyWindow: Bool {
         panel?.isKeyWindow == true
+    }
+
+    /// Hands the island the keyboard for something the user just opened on
+    /// it that reads keys (`KeyablePanel.takeKeyboard`).
+    func takeKeyboard() {
+        guard let panel = panel as? KeyablePanel, panel.isVisible else { return }
+        panel.takeKeyboard()
     }
 
     /// Fast check: is the terminal running the active session the foreground app?

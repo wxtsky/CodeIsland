@@ -110,4 +110,24 @@ final class PanelWindowControllerTests: XCTestCase {
         XCTAssertTrue(panel.allowsKeyForTextInput, "a click into the answer field takes the keyboard")
         XCTAssertFalse(panel.isKeyWindow, "off screen, the test's panel never takes the keyboard for real")
     }
+
+    /// Picking "Other" or opening the remove-idle banner hands the island the
+    /// keyboard. Off screen the panel cannot become key, so the test takes none.
+    @MainActor
+    func testTakingTheKeyboardLetsThePanelBecomeKey() {
+        let panel = KeyablePanel(
+            contentRect: NSRect(x: 0, y: 0, width: 200, height: 80),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        panel.isReleasedWhenClosed = false
+        XCTAssertFalse(panel.canBecomeKey, "the island never takes the keyboard by itself")
+
+        panel.takeKeyboard()
+
+        XCTAssertTrue(panel.canBecomeKey)
+        XCTAssertFalse(panel.canBecomeMain)
+        XCTAssertFalse(panel.isKeyWindow)
+    }
 }
