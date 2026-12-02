@@ -280,6 +280,24 @@ final class AppStateCodexAppServerTests: XCTestCase {
         )
     }
 
+    func testCodexAppServerReconnectBackoffDoublesToItsCap() {
+        XCTAssertEqual(
+            (0...7).map { AppState.codexAppServerReconnectDelay(afterAttempts: $0) / 1_000_000 },
+            [500, 1000, 2000, 4000, 8000, 10000, 10000, 10000]
+        )
+        XCTAssertEqual(AppState.codexAppServerReconnectDelay(afterAttempts: .max), 10_000_000_000)
+    }
+
+    /// A connection that fails soon after it is made (a stale daemon socket
+    /// refuses it, given up after five seconds; a refused upgrade fails at
+    /// once) must not start the backoff over, or it is retried every half
+    /// second for as long as Codex runs.
+    func testOnlyAConnectionThatHeldStartsTheReconnectBackoffOver() {
+        XCTAssertEqual(AppState.codexAppServerReconnectAttempts(after: 4, connectedFor: 0), 4)
+        XCTAssertEqual(AppState.codexAppServerReconnectAttempts(after: 4, connectedFor: 5.2), 4)
+        XCTAssertEqual(AppState.codexAppServerReconnectAttempts(after: 4, connectedFor: 45), 0)
+    }
+
     func testAppServerDisconnectDropsDeadChannelQuestionAndResumesCard() throws {
         let appState = AppState()
         let request = try XCTUnwrap(CodexAppServerClient.parseMessage(Data(
