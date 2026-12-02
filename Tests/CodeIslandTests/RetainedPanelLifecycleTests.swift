@@ -3,6 +3,7 @@ import Observation
 import SwiftUI
 import XCTest
 @testable import CodeIsland
+import CodeIslandCore
 
 @MainActor
 final class RetainedPanelLifecycleTests: XCTestCase {
@@ -121,6 +122,136 @@ final class RetainedPanelLifecycleTests: XCTestCase {
         XCTAssertTrue(writes.dropFirst(beforeReset).allSatisfy { $0 == 0 },
                       "a cancelled shake still animates the retained card")
         XCTAssertEqual(offset.wrappedValue, 0)
+    }
+
+    // MARK: - The real panel
+
+    func testRetainedListStillFitsAWindowShorterThanItsBudget() throws {
+        // A 38pt menu bar leaves the five-card budget (450pt) no room for the
+        // footer in the 510pt window. Held at its natural height, the
+        // retained list ran past the window's bottom edge; laid out in the
+        // room the panel offers, its scroll area gives way, as a fresh one did.
+        let panel = try RealPanel(sessions: 8, notchHeight: 38)
+        defer { panel.close() }
+        panel.state.surface = .sessionList
+        panel.settle()
+        XCTAssertGreaterThan(try panel.gapUnderPanel(), 0, "the session list runs off the bottom of the window")
+    }
+
+    func testRetainedListIsLaidOutOnceWhetherShownOrNot() throws {
+        // Revealing must not lay the cards out again: the scroll area keeps
+        // the height it was given while the panel was closed.
+        let panel = try RealPanel(sessions: 8, notchHeight: 32)
+        defer { panel.close() }
+        panel.settle()
+        let scroll = try XCTUnwrap(panel.scrollView(), "the collapsed list was discarded")
+        let hiddenHeight = scroll.frame.height
+        XCTAssertGreaterThan(hiddenHeight, 100)
+        panel.state.surface = .sessionList
+        panel.settle()
+        XCTAssertTrue(panel.scrollView() === scroll)
+        XCTAssertEqual(scroll.frame.height, hiddenHeight, accuracy: 0.5)
+        panel.state.surface = .collapsed
+        panel.settle()
+        XCTAssertEqual(scroll.frame.height, hiddenHeight, accuracy: 0.5)
+    }
+
+    /// NotchPanelView hosted as PanelWindowController hosts it, on a red
+    /// backdrop, reading its settings from a store of its own: every xctest
+    /// process on the Mac shares UserDefaults.standard, and other runs write
+    /// it while a test looks.
+    @MainActor
+    struct RealPanel {
+        let state = AppState()
+        let host: NSHostingView<AnyView>
+        let window: NSWindow
+        let store: UserDefaults
+        let suiteName = "RetainedPanelLifecycleTests.\(UUID().uuidString)"
+        let height: CGFloat
+
+        init(sessions count: Int, notchHeight: CGFloat, height: CGFloat = 510, settings: [String: Any] = [:]) throws {
+            MascotAnimationGate.shared.setPanelVisible(false)
+            store = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+            for (key, value) in settings { store.set(value, forKey: key) }
+            self.height = height
+            // The footer's token line, as on a Mac with Claude Code in use.
+            var usage = ClaudeUsageTotals()
+            usage.inputTokens = 148_000
+            usage.outputTokens = 96_000
+            usage.messageCount = 131
+            state.claudeUsage = ClaudeUsageScanner.Snapshot(last5h: usage, today: usage, hourlyOutputTokens: [1, 2, 3], scannedAt: Date())
+            for index in 0..<count {
+                var s = SessionSnapshot(startTime: Date().addingTimeInterval(-600 - Double(index) * 60))
+                s.source = index.isMultiple(of: 2) ? "claude" : "codex"
+                s.cwd = "/Users/dev/code/project-\(index)"
+                s.gitBranch = "feat/branch-\(index)"
+                s.status = index < count / 2 ? .running : .idle
+                s.currentTool = index < count / 2 ? "Edit" : nil
+                s.toolDescription = "src/components/Dashboard\(index).tsx"
+                s.lastUserPrompt = "Add filters to the dashboard page"
+                s.addRecentMessage(ChatMessage(isUser: true, text: "Add filters to the dashboard page"))
+                s.addRecentMessage(ChatMessage(isUser: false, text: "Adding a date-range and status filter bar above the orders table."))
+                state.sessions["s\(index)"] = s
+            }
+            state.activeSessionId = "s0"
+            state.refreshDerivedState()
+            state.surface = .collapsed
+            let view = NotchPanelView(appState: state, hasNotch: true, notchHeight: notchHeight, notchW: 185, screenWidth: 1512)
+                .environment(\.mascotStaticTime, 5.2)
+                .defaultAppStorage(store)
+                .background(Color(red: 1, green: 0, blue: 0))
+            host = NSHostingView(rootView: AnyView(view))
+            host.sizingOptions = []
+            host.frame = NSRect(x: 0, y: 0, width: 620, height: height)
+            window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = host
+        }
+
+        func close() {
+            window.orderOut(nil)
+            window.contentView = nil
+            store.removePersistentDomain(forName: suiteName)
+            MascotAnimationGate.shared.setPanelVisible(true)
+        }
+
+        func settle(_ seconds: TimeInterval = 0.8) {
+            let end = Date().addingTimeInterval(seconds)
+            while Date() < end {
+                host.layoutSubtreeIfNeeded()
+                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            }
+        }
+
+        func scrollView() -> NSScrollView? {
+            func find(_ view: NSView) -> NSScrollView? {
+                if let scroll = view as? NSScrollView { return scroll }
+                return view.subviews.lazy.compactMap(find).first
+            }
+            return find(host)
+        }
+
+        /// Points of backdrop under the panel's bottom edge; 0 when the panel
+        /// runs into the window's last row.
+        func gapUnderPanel() throws -> CGFloat {
+            let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: rep)
+            let image = try XCTUnwrap(rep.cgImage)
+            let context = try XCTUnwrap(CGContext(
+                data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: image.width * 4,
+                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ))
+            context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+            let pixels = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+            let x = image.width / 2
+            func isBackdrop(_ row: Int) -> Bool {
+                let pixel = pixels + (row * image.width + x) * 4
+                return pixel[0] > 200 && pixel[1] < 60 && pixel[2] < 60
+            }
+            var row = image.height - 1
+            while row > 0, isBackdrop(row) { row -= 1 }
+            return CGFloat(image.height - 1 - row) * height / CGFloat(image.height)
+        }
     }
 
     private func install<V: View>(_ view: V) -> CountingHost<V> {
