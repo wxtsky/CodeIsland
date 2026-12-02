@@ -3105,12 +3105,16 @@ private struct SessionListView: View {
                 }
             }
 
-            // "Show all sessions" — hover with delay to expand
-            if onlySessionId != nil && appState.sessions.count > 1 {
-                SessionsExpandLink(count: appState.sessions.count) {
-                    withAnimation(NotchAnimation.open) {
-                        appState.surface = .sessionList
-                        appState.cancelCompletionQueue()
+            // "Show all sessions" — hover with delay to expand. It counts
+            // what the list will show ("Only list Claude Desktop sessions").
+            if let only = onlySessionId {
+                let listed = appState.listedSessionIds(desktopOnly: desktopOnly)
+                if !listed.subtracting([only]).isEmpty {
+                    SessionsExpandLink(count: listed.count) {
+                        withAnimation(NotchAnimation.open) {
+                            appState.surface = .sessionList
+                            appState.cancelCompletionQueue()
+                        }
                     }
                 }
             }

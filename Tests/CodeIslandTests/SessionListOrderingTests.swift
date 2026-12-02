@@ -190,6 +190,24 @@ final class SessionListOrderingTests: XCTestCase {
         XCTAssertEqual(Set(state.sessionListOrder(desktopOnly: true)), ["desktop", "desktop-child"])
     }
 
+    /// The remove-idle banner (#385) marks the cards it takes, so with the
+    /// switch on it takes only cards the list shows: an idle terminal
+    /// session left off the list is not removed unseen.
+    func testRemoveIdleTakesOnlyCardsTheListShows() {
+        let defaults = UserDefaults.standard
+        let saved = defaults.object(forKey: SettingsKey.listOnlyClaudeDesktopSessions)
+        defer { defaults.set(saved, forKey: SettingsKey.listOnlyClaudeDesktopSessions) }
+        let state = AppState()
+        var desktop = session(.idle, prompt: "p")
+        desktop.claudeDesktopSessionId = "local_0123"
+        state.sessions = ["desktop": desktop, "cli": session(.idle, prompt: "p")]
+
+        defaults.set(false, forKey: SettingsKey.listOnlyClaudeDesktopSessions)
+        XCTAssertEqual(state.idleSessionRemovalSelection.sessionIDs, ["desktop", "cli"])
+        defaults.set(true, forKey: SettingsKey.listOnlyClaudeDesktopSessions)
+        XCTAssertEqual(state.idleSessionRemovalSelection.sessionIDs, ["desktop"])
+    }
+
     func testAppStateListsOnlyDesktopSessionsWhenOn() {
         let state = AppState()
         let now = Date()
