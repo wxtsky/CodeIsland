@@ -528,10 +528,10 @@ public struct HookIntake {
         if let termBundle = env["__CFBundleIdentifier"], !termBundle.isEmpty {
             json["_term_bundle"] = termBundle
         }
-        // A Desktop hook can inherit no bundle or the Aperitif helper's bundle.
+        // A Desktop hook can inherit no bundle or ChatGPT's helper bundle.
         // Resolve the app-server's owner so its events use the discovery card key.
         let termBundle = Self.nonEmptyString(json["_term_bundle"])
-        if source == "codex", termBundle == nil || termBundle == CLIProcessResolver.codexAperitifBundleIdentifier {
+        if source == "codex", termBundle == nil || termBundle == CLIProcessResolver.codexHelperBundleIdentifier {
             let ancestors = facts.ancestry.map {
                 ProcessAncestor(
                     pid: $0.pid,

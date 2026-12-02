@@ -168,8 +168,9 @@ enum CodexDiscovery {
         )
     }
 
-    /// Upgrade old Desktop hook cards. Misclassified Aperitif hooks may only
-    /// have Desktop provenance in the matching rollout's session metadata.
+    /// Upgrade old Desktop hook cards. Hooks saved before the Node-service
+    /// helper was recognised as Desktop's host (#417) may only have Desktop
+    /// provenance in the matching rollout's session metadata.
     static func canonicalRestoredCodexSessionId(
         sessionId: String,
         source: String,
@@ -182,7 +183,7 @@ enum CodexDiscovery {
         if termBundleId == AppState.codexAppBundleId {
             return AppState.codexAppSessionPrefix + rawId
         }
-        guard termBundleId == nil || termBundleId == CLIProcessResolver.codexAperitifBundleIdentifier,
+        guard termBundleId == nil || termBundleId == CLIProcessResolver.codexHelperBundleIdentifier,
               let transcriptPath,
               codexTranscriptOrigin(path: transcriptPath, matchingSessionId: rawId) == .desktop else { return sessionId }
         return AppState.codexAppSessionPrefix + rawId
