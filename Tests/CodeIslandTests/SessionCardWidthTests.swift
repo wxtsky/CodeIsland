@@ -49,6 +49,29 @@ final class SessionCardWidthTests: XCTestCase {
         }
     }
 
+    func testACompactRowWithNothingToShowYetSpansTheList() throws {
+        // A session that has done nothing yet has no prompt, reply or recap
+        // for the compact row's activity column. Its row shrank to the
+        // mascot, name and status word and sat in the middle of the list.
+        L10n.shared.language = "en"
+        pin(fontSize: SettingsDefaults.contentFontSize, density: .compact)
+        var fresh = SessionSnapshot(startTime: Date().addingTimeInterval(-30))
+        fresh.source = "claude"
+        fresh.status = .idle
+        fresh.cwd = "/Users/dev/code/web-app"
+        let state = AppState()
+        state.sessions = ["fresh": fresh]
+        state.activeSessionId = "fresh"
+        state.surface = .sessionList
+        state.refreshDerivedState()
+        let panel = try render(state)
+        // Through the row, under the bar: its card runs from the list's
+        // leading margin to its trailing one, as every other row's does.
+        let span = try XCTUnwrap(panel.cardSpan(atY: 32 + 4 + CompactSessionRowMetrics.rowHeight / 2), "no row drawn")
+        XCTAssertEqual(span.lowerBound, 6, accuracy: 1, "the row doesn't start at the list's leading edge")
+        XCTAssertEqual(span.upperBound, 580 - 6, accuracy: 1, "the row doesn't reach the list's trailing edge")
+    }
+
     // MARK: - Fixture
 
     /// The issue's two Codex cards; `crowded` adds one whose header carries
@@ -102,9 +125,16 @@ final class SessionCardWidthTests: XCTestCase {
 
     private func assertCardsStayInside(crowded: Bool, fontSize: Int, density: SessionListDensity, _ label: String,
                                        file: StaticString = #filePath, line: UInt = #line) throws {
-        // Every setting the cards read, pinned in this process's argument
-        // domain, which outranks the defaults domain every test process
-        // shares: another one changing a setting can't reach the render.
+        pin(fontSize: fontSize, density: density)
+        if let finding = try render(state(crowded: crowded)).cardAtTheEdge() {
+            XCTFail("\(label): \(finding)", file: file, line: line)
+        }
+    }
+
+    /// Every setting the cards read, pinned in this process's argument
+    /// domain, which outranks the defaults domain every test process shares:
+    /// another one changing a setting can't reach the render.
+    private func pin(fontSize: Int, density: SessionListDensity) {
         let settings: [String: Any] = [
             SettingsKey.contentFontSize: fontSize,
             SettingsKey.sessionListDensity: density.rawValue,
@@ -120,13 +150,10 @@ final class SessionCardWidthTests: XCTestCase {
         ]
         UserDefaults.standard.setVolatileDomain(savedArguments.merging(settings) { _, pinned in pinned },
                                                 forName: UserDefaults.argumentDomain)
-        if let finding = try cardAtThePanelsEdge(state(crowded: crowded)) {
-            XCTFail("\(label): \(finding)", file: file, line: line)
-        }
     }
 
-    /// Where a card reaches into the margin beside the cards, if one does.
-    private func cardAtThePanelsEdge(_ state: AppState) throws -> String? {
+    /// The panel as the app hosts it, 32pt notch, read back as pixels.
+    private func render(_ state: AppState) throws -> RenderedPanel {
         let panel = try PanelHost(state, notchHeight: 32)
         defer { panel.close() }
         panel.settle()
@@ -140,20 +167,57 @@ final class SessionCardWidthTests: XCTestCase {
         ))
         context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
         let pixels = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
-        let scale = CGFloat(height) / panel.height
-        func brightest(_ x: Int, _ y: Int) -> UInt8 {
-            let p = pixels + (y * width + x) * 4
-            return max(p[0], p[1], p[2])
-        }
-        func isBackdrop(_ x: Int, _ y: Int) -> Bool {
-            let p = pixels + (y * width + x) * 4
-            return p[0] > 200 && p[1] < 60 && p[2] < 60
-        }
+        let rendered = RenderedPanel(
+            pixels: Array(UnsafeBufferPointer(start: pixels, count: width * height * 4)),
+            width: width, height: height, scale: CGFloat(height) / panel.height
+        )
         // The panel's edges where the list starts: black on the red backdrop.
+        XCTAssertEqual(CGFloat(rendered.right - rendered.left + 1) / rendered.scale, 580, accuracy: 2,
+                       "the panel isn't 580pt wide")
+        return rendered
+    }
+}
+
+/// A rendered panel's pixels: black on the red backdrop, its cards a shade
+/// lighter than the panel.
+private struct RenderedPanel {
+    let pixels: [UInt8]
+    let width: Int
+    let height: Int
+    let scale: CGFloat
+    /// Where the list starts, 12pt under the 32pt bar.
+    let top: Int
+    /// The panel's edges there, in pixels.
+    let left: Int
+    let right: Int
+
+    init(pixels: [UInt8], width: Int, height: Int, scale: CGFloat) {
         let top = Int((32 + 12) * scale)
-        guard let left = (0..<width).first(where: { !isBackdrop($0, top) }),
-              let right = (0..<width).last(where: { !isBackdrop($0, top) }) else { return "no panel drawn" }
-        XCTAssertEqual(CGFloat(right - left + 1) / scale, 580, accuracy: 2, "the panel isn't 580pt wide")
+        self.pixels = pixels
+        self.width = width
+        self.height = height
+        self.scale = scale
+        self.top = top
+        left = (0..<width).first { !Self.isBackdrop(pixels, width, $0, top) } ?? 0
+        right = (0..<width).last { !Self.isBackdrop(pixels, width, $0, top) } ?? width - 1
+    }
+
+    private static func isBackdrop(_ pixels: [UInt8], _ width: Int, _ x: Int, _ y: Int) -> Bool {
+        let p = (y * width + x) * 4
+        return pixels[p] > 200 && pixels[p + 1] < 60 && pixels[p + 2] < 60
+    }
+
+    private func isBackdrop(_ x: Int, _ y: Int) -> Bool {
+        Self.isBackdrop(pixels, width, x, y)
+    }
+
+    private func brightest(_ x: Int, _ y: Int) -> UInt8 {
+        let p = (y * width + x) * 4
+        return max(pixels[p], pixels[p + 1], pixels[p + 2])
+    }
+
+    /// Where a card reaches into the margin beside the cards, if one does.
+    func cardAtTheEdge() -> String? {
         var bottom = height - 1
         while bottom > 0, isBackdrop(width / 2, bottom) { bottom -= 1 }
         // Cards keep 6pt from the panel's sides; 3pt in, below the bar and
@@ -165,5 +229,16 @@ final class SessionCardWidthTests: XCTestCase {
             }
         }
         return nil
+    }
+
+    /// The card drawn across `y` (points down the panel), in points from
+    /// the panel's leading edge; nil where no card is.
+    func cardSpan(atY y: CGFloat) -> ClosedRange<CGFloat>? {
+        let row = Int(y * scale)
+        // From 3pt inside the panel: its own edge is blended with the backdrop.
+        let inside = (left + Int(3 * scale))...(right - Int(3 * scale))
+        guard let start = inside.first(where: { brightest($0, row) > 6 }),
+              let end = inside.last(where: { brightest($0, row) > 6 }) else { return nil }
+        return CGFloat(start - left) / scale...CGFloat(end - left + 1) / scale
     }
 }

@@ -5058,7 +5058,11 @@ private struct SessionCard: View, Equatable {
                     .foregroundStyle(status.color)
                     .lineLimit(1)
                     .frame(width: compactStatusWidth, alignment: .leading)
-                compactActivity
+                // In a stack of its own: with nothing to show yet (no prompt,
+                // reply or recap) the column was no view at all, its frame
+                // went with it, and the row shrank to its content and sat in
+                // the middle of the list.
+                HStack(spacing: 0) { compactActivity }
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             .frame(minHeight: CompactSessionRowMetrics.rowHeight)
