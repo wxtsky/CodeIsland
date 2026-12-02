@@ -149,10 +149,14 @@ public struct HookIntake {
         "GROK_SESSION_ID", "GROK_HOOK_EVENT", "GROK_WORKSPACE_ROOT", "GROK_HOME",
         "HERMES_HOME",
         "TERM_PROGRAM", "__CFBundleIdentifier", "ITERM_SESSION_ID", "KITTY_WINDOW_ID",
+        // kitty's remote-control socket: the only address a process outside
+        // kitty can drive one instance at. See TerminalActivator.activateKitty.
+        "KITTY_LISTEN_ON",
         "TMUX", "TMUX_PANE",
         "CMUX_SURFACE_ID", "CMUX_WORKSPACE_ID",
         "ZELLIJ", "ZELLIJ_PANE_ID", "ZELLIJ_SESSION_NAME",
         "WEZTERM_PANE",
+        "TERN_PANE", "TERN_WINDOW_KEY",
         "HERDR_ENV", "HERDR_PANE_ID", "HERDR_SOCKET_PATH", "HERDR_BIN_PATH",
         "SUPERSET_WORKSPACE_ID", "SUPERSET_PANE_ID", "SUPERSET_TERMINAL_ID",
         "ORCA_TERMINAL_HANDLE", "ORCA_WORKTREE_ID",
@@ -528,10 +532,10 @@ public struct HookIntake {
         if let termBundle = env["__CFBundleIdentifier"], !termBundle.isEmpty {
             json["_term_bundle"] = termBundle
         }
-        // ChatGPT starts Codex Desktop's app-server without __CFBundleIdentifier.
-        // Without a bundle its hooks were keyed as a CLI thread, a second card next
-        // to the `codexapp:` one discovery makes for the same Desktop thread.
-        if Self.nonEmptyString(json["_term_bundle"]) == nil, source == "codex" {
+        // A Desktop hook can inherit no bundle or ChatGPT's helper bundle.
+        // Resolve the app-server's owner so its events use the discovery card key.
+        let termBundle = Self.nonEmptyString(json["_term_bundle"])
+        if source == "codex", termBundle == nil || termBundle == CLIProcessResolver.codexHelperBundleIdentifier {
             let ancestors = facts.ancestry.map {
                 ProcessAncestor(
                     pid: $0.pid,
@@ -557,6 +561,13 @@ public struct HookIntake {
         // Kitty window
         if let kitty = env["KITTY_WINDOW_ID"], !kitty.isEmpty {
             json["_kitty_window"] = kitty
+        }
+        // kitty's remote-control socket (KITTY_LISTEN_ON), set only when the user
+        // enabled listen_on. `kitten @` without `--to` needs a controlling tty,
+        // which a GUI app does not have, so without this address the jump can
+        // only raise the app instead of switching to the session's tab.
+        if let listenOn = env["KITTY_LISTEN_ON"], !listenOn.isEmpty {
+            json["_kitty_listen_on"] = listenOn
         }
 
         // tmux detection — deep info collection
@@ -600,6 +611,17 @@ public struct HookIntake {
         // WezTerm / Kaku pane id — both forks set WEZTERM_PANE; Kaku is a WezTerm fork (bundle id fun.tw93.kaku)
         if let weztermPane = env["WEZTERM_PANE"], !weztermPane.isEmpty {
             json["_wezterm_pane"] = weztermPane
+        }
+
+        // Tern (so.stencil.tern) exports the id of the block running the hook; that id is
+        // exactly the argument `tern focus <block>` takes, so click-to-jump can reach one
+        // pane. TERN_WINDOW_KEY is empty for the first window and set for the others, which
+        // is what keeps a block id unambiguous when several Tern windows are open.
+        if let ternPane = env["TERN_PANE"], !ternPane.isEmpty {
+            json["_tern_pane"] = ternPane
+            if let windowKey = env["TERN_WINDOW_KEY"], !windowKey.isEmpty {
+                json["_tern_window_key"] = windowKey
+            }
         }
 
         // Herdr injects an exact pane plus owning server socket into every managed pane.
@@ -678,6 +700,11 @@ public struct HookIntake {
         guard waitsForAnswer, !response.isEmpty else { return nil }
         switch answerFormat {
         case .verbatim:
+            // Qoder IDE reads a flat PermissionRequest response. Its hooks
+            // share a source tag with New Qoder, which reads the CLI format.
+            if isPermission, source == "qoder", payload["_term_bundle"] as? String == "com.qoder.ide" {
+                return Self.qoderIDEPermissionResponse(response)
+            }
             return response
         case .geminiDecision:
             if let jsonObj = try? JSONSerialization.jsonObject(with: response) as? [String: Any],
@@ -697,6 +724,23 @@ public struct HookIntake {
             }
             return response
         }
+    }
+
+    private static func qoderIDEPermissionResponse(_ response: Data) -> Data {
+        guard let json = try? JSONSerialization.jsonObject(with: response) as? [String: Any],
+              let output = json["hookSpecificOutput"] as? [String: Any],
+              let decision = output["decision"] as? [String: Any],
+              let behavior = decision["behavior"] as? String,
+              behavior == "allow" || behavior == "deny" else { return response }
+
+        var ideOutput: [String: Any] = ["hookEventName": "PermissionRequest", "permissionDecision": behavior]
+        if behavior == "allow", let input = decision["updatedInput"] as? [String: Any] {
+            ideOutput["updatedInput"] = input
+        }
+        if let reason = decision["message"] as? String {
+            ideOutput["permissionDecisionReason"] = reason
+        }
+        return (try? JSONSerialization.data(withJSONObject: ["hookSpecificOutput": ideOutput])) ?? response
     }
 
     // MARK: - Helpers

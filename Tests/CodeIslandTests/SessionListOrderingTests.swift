@@ -147,6 +147,118 @@ final class SessionListOrderingTests: XCTestCase {
                        "the request the inline buttons can answer comes first")
     }
 
+    // MARK: - Only Claude Desktop sessions
+
+    func testDesktopOnlyKeepsDesktopAppSessionsAndOtherAgents() {
+        var codeTab = session(.idle, prompt: "p")
+        codeTab.claudeDesktopSessionId = "local_0123"
+        var cowork = session(.idle, prompt: "p")
+        cowork.termBundleId = AppState.claudeDesktopBundleId
+        var terminal = session(.idle, prompt: "p")
+        terminal.termBundleId = "com.apple.Terminal"
+        let headless = session(.running)
+        var codex = session(.running)
+        codex.source = "codex"
+
+        for kept in [codeTab, cowork, codex] {
+            XCTAssertTrue(SessionListOrdering.isListed(kept, desktopOnly: true))
+        }
+        for hidden in [terminal, headless] {
+            XCTAssertFalse(SessionListOrdering.isListed(hidden, desktopOnly: true))
+        }
+        for any in [codeTab, cowork, terminal, headless, codex] {
+            XCTAssertTrue(SessionListOrdering.isListed(any, desktopOnly: false), "off lists everything")
+        }
+    }
+
+    /// A child session (#378) goes with the session that spawned it: a
+    /// Code-tab session's child shows with it, a terminal session's child
+    /// stays off the list with it.
+    func testAChildSessionIsListedWithItsParent() {
+        let state = AppState()
+        var desktop = session(.running)
+        desktop.claudeDesktopSessionId = "local_0123"
+        var desktopChild = session(.running)
+        desktopChild.parentSessionId = "desktop"
+        var terminalChild = session(.running)
+        terminalChild.parentSessionId = "cli"
+        state.sessions = [
+            "desktop": desktop, "desktop-child": desktopChild,
+            "cli": session(.running), "cli-child": terminalChild,
+        ]
+
+        XCTAssertEqual(Set(state.sessionListOrder(desktopOnly: true)), ["desktop", "desktop-child"])
+    }
+
+    /// The remove-idle banner (#385) marks the cards it takes, so with the
+    /// switch on it takes only cards the list shows: an idle terminal
+    /// session left off the list is not removed unseen.
+    func testRemoveIdleTakesOnlyCardsTheListShows() {
+        let defaults = UserDefaults.standard
+        let saved = defaults.object(forKey: SettingsKey.listOnlyClaudeDesktopSessions)
+        defer { defaults.set(saved, forKey: SettingsKey.listOnlyClaudeDesktopSessions) }
+        let state = AppState()
+        var desktop = session(.idle, prompt: "p")
+        desktop.claudeDesktopSessionId = "local_0123"
+        state.sessions = ["desktop": desktop, "cli": session(.idle, prompt: "p")]
+
+        defaults.set(false, forKey: SettingsKey.listOnlyClaudeDesktopSessions)
+        XCTAssertEqual(state.idleSessionRemovalSelection.sessionIDs, ["desktop", "cli"])
+        defaults.set(true, forKey: SettingsKey.listOnlyClaudeDesktopSessions)
+        XCTAssertEqual(state.idleSessionRemovalSelection.sessionIDs, ["desktop"])
+    }
+
+    func testAppStateListsOnlyDesktopSessionsWhenOn() {
+        let state = AppState()
+        let now = Date()
+        var desktop = session(.idle, prompt: "p", activity: now)
+        desktop.claudeDesktopSessionId = "local_0123"
+        var codex = session(.idle, prompt: "p", activity: now.addingTimeInterval(-10))
+        codex.source = "codex"
+        state.sessions = [
+            "desktop": desktop,
+            "cli": session(.running, started: now),
+            "codex": codex,
+        ]
+        XCTAssertEqual(state.sessionListOrder(desktopOnly: false), ["cli", "desktop", "codex"])
+        XCTAssertEqual(state.sessionListOrder(desktopOnly: true), ["desktop", "codex"])
+    }
+
+    /// A session the switch leaves out still shows while it needs you: with
+    /// the list open, its approval is answered inline like any other's. It
+    /// must not depend on a card opening by itself: with auto-expand off, a
+    /// hidden session's request had neither a row nor a card.
+    func testAHiddenSessionIsListedWhileItNeedsYou() async throws {
+        let defaults = UserDefaults.standard
+        let keys = [SettingsKey.listOnlyClaudeDesktopSessions, SettingsKey.autoExpandOnPermission, SettingsKey.smartSuppress]
+        let saved = keys.map { defaults.object(forKey: $0) }
+        defer { for (key, value) in zip(keys, saved) { defaults.set(value, forKey: key) } }
+        defaults.set(false, forKey: SettingsKey.autoExpandOnPermission)
+        defaults.set(false, forKey: SettingsKey.smartSuppress)
+        defaults.set(true, forKey: SettingsKey.listOnlyClaudeDesktopSessions)
+
+        let state = AppState()
+        var desktop = session(.idle, prompt: "p")
+        desktop.claudeDesktopSessionId = "local_0123"
+        state.sessions = ["cli": session(.running), "desktop": desktop]
+        XCTAssertEqual(state.sessionListOrder(), ["desktop"], "working, the terminal session stays off the list")
+
+        let release = await DemoRequests.enqueuePermission(state, event: try DemoRequests.hookEvent([
+            "hook_event_name": "PermissionRequest", "session_id": "cli", "tool_name": "Bash",
+            "tool_input": ["command": "ls"],
+        ]))
+        defer { release() }
+
+        XCTAssertEqual(state.sessionListOrder(), ["cli", "desktop"], "waiting on you, it heads the list")
+        state.surface = .sessionList
+        XCTAssertTrue(state.showNextPending())
+        XCTAssertEqual(state.surface, .sessionList, "answered inline, as any listed session's")
+
+        state.sessions["cli"]?.status = .waitingQuestion
+        release()
+        XCTAssertEqual(state.sessionListOrder().first, "cli", "a wait the island can't answer still shows it")
+    }
+
     // MARK: - Held order
 
     func testOrderIsHeldWhileThePointerIsOverTheList() {
@@ -430,6 +542,50 @@ final class SessionListScrollWidthTests: XCTestCase {
                        "a legacy scroller is narrowing the cards")
         scroll.scrollerStyle = .legacy
         XCTAssertEqual(scroll.scrollerStyle, .overlay, "the system's style came back")
+    }
+
+    func testScrollingDocumentGrowsWithoutResettingScrollPosition() async throws {
+        let sandbox = DefaultsSandbox(keys: DefaultsSandbox.allSettingsKeys)
+        MascotAnimationGate.shared.setPanelVisible(false)
+        defer {
+            MascotAnimationGate.shared.setPanelVisible(true)
+            sandbox.restore()
+        }
+        let demo = try await GalleryDemo.list(count: 8, lang: .en, quota: false)
+        defer { demo.release() }
+        let panel = try PanelHost(demo.state, notchHeight: 32)
+        defer { panel.close() }
+        panel.settle()
+
+        let scroll = try XCTUnwrap(Self.scrollView(in: panel.host))
+        let document = try XCTUnwrap(scroll.documentView)
+        let oldHeight = document.frame.height
+        XCTAssertGreaterThan(oldHeight, scroll.contentView.bounds.height)
+        let clip = scroll.contentView
+        clip.scroll(to: CGPoint(x: 0, y: (oldHeight - clip.bounds.height) / 2))
+        scroll.reflectScrolledClipView(clip)
+        let offset = clip.bounds.origin.y
+        XCTAssertGreaterThan(offset, 0)
+
+        var newSession = SessionSnapshot(startTime: .distantPast)
+        newSession.source = "codex"
+        newSession.cwd = "/tmp/new-session"
+        newSession.lastActivity = .distantPast
+        demo.state.sessions["new-session"] = newSession
+        panel.settle()
+
+        XCTAssertTrue(Self.scrollView(in: panel.host) === scroll)
+        XCTAssertGreaterThan(document.frame.height, oldHeight)
+        XCTAssertEqual(document.frame.width, clip.bounds.width, accuracy: 0.5)
+        XCTAssertEqual(clip.bounds.origin.y, offset, accuracy: 0.5)
+        let bottom = clip.constrainBoundsRect(NSRect(x: 0, y: document.frame.height, width: clip.bounds.width, height: clip.bounds.height))
+        clip.scroll(to: bottom.origin)
+        XCTAssertEqual(clip.bounds.maxY, document.frame.maxY, accuracy: 0.5)
+
+        demo.state.sessions.removeValue(forKey: "new-session")
+        panel.settle()
+        XCTAssertEqual(document.frame.height, oldHeight, accuracy: 0.5)
+        XCTAssertLessThanOrEqual(clip.bounds.maxY, document.frame.maxY + 0.5)
     }
 
     private static func scrollView(in view: NSView) -> NSScrollView? {

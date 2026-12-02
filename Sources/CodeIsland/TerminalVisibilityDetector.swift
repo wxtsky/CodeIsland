@@ -17,7 +17,7 @@ import CodeIslandCore
 /// - WezTerm: CLI pane query by TTY/CWD
 /// - Kaku: same shape as WezTerm (it's a fork)
 /// - Zellij: active pane id via `zellij action list-panes --json`
-/// - kitty: CLI window query by ID/CWD
+/// - kitty: CLI window query by ID, over the instance's remote-control socket
 /// - tmux: active pane match
 /// - Others: falls back to app-level only
 struct TerminalVisibilityDetector {
@@ -131,6 +131,13 @@ struct TerminalVisibilityDetector {
 
         guard let termApp = session.termApp else { return false }
 
+        // Tern leaves __CFBundleIdentifier empty and calls itself "tern" in
+        // TERM_PROGRAM, which the name match below finds inside other apps'
+        // names and bundle ids ("Internet…", "Lantern", "…external…").
+        if termApp.lowercased() == "tern" {
+            return frontBundleId == TerminalActivator.ternBundleId
+        }
+
         let frontName = frontApp.localizedName?.lowercased() ?? ""
         let term = termApp.lowercased()
             .replacingOccurrences(of: ".app", with: "")
@@ -217,6 +224,9 @@ struct TerminalVisibilityDetector {
         if bid.contains("kitty") {
             return isKittyWindowActive(session)
         }
+        if bid == "so.stencil.tern" {
+            return isTernPaneActive(session)
+        }
         if bid == "dev.warp.warp-stable" {
             return isWarpSessionTabActive(session)
         }
@@ -231,6 +241,7 @@ struct TerminalVisibilityDetector {
             if lower == "kaku" { return isKakuTabActive(session) }
             if lower.contains("wezterm") || lower.contains("wez") { return isWezTermTabActive(session) }
             if lower.contains("kitty") { return isKittyWindowActive(session) }
+            if lower == "tern" { return isTernPaneActive(session) }
             // Don't match "terminal" here — Warp sets TERM_PROGRAM=Apple_Terminal
         }
 
@@ -482,10 +493,15 @@ struct TerminalVisibilityDetector {
 
     // MARK: - kitty
 
-    /// Check if kitty's focused window matches by window ID or CWD.
+    /// Check if kitty's focused window matches by window ID.
+    ///
+    /// Needs the instance's `listen_on` socket (`--to`): without it the CLI has
+    /// no tty to talk through and answers nothing, which used to make every
+    /// kitty tab look invisible.
     private static func isKittyWindowActive(_ session: SessionSnapshot) -> Bool {
-        guard let bin = findBinary("kitten") else { return false }
-        guard let json = runProcess(bin, args: ["@", "ls"]),
+        guard let bin = TerminalActivator.kittenPath(),
+              let address = TerminalActivator.kittyRemoteControlAddress(for: session) else { return false }
+        guard let json = runProcess(bin, args: ["@", "--to", address, "ls"]),
               let osTabs = try? JSONSerialization.jsonObject(with: json) as? [[String: Any]] else { return false }
 
         // Find the focused window across all OS windows
@@ -509,6 +525,19 @@ struct TerminalVisibilityDetector {
             }
         }
         return false
+    }
+
+    /// Check if the Tern block running this session is the one on screen: the
+    /// focused block of the shown tab of the shown session in its window's
+    /// `tern ls --json` (TernCLI.isBlockShown). The id is the TERN_PANE the hook
+    /// carried. Tern leaves __CFBundleIdentifier empty, so TERM_PROGRAM=tern is
+    /// the only route in.
+    private static func isTernPaneActive(_ session: SessionSnapshot) -> Bool {
+        guard let block = TernCLI.blockId(session.ternPaneId),
+              let bin = TernCLI.binary(),
+              let data = runProcess(bin, args: TernCLI.listArguments(windowKey: session.ternWindowKey))
+        else { return false }
+        return TernCLI.isBlockShown(block, inListing: data)
     }
 
     // MARK: - tmux

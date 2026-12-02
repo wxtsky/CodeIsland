@@ -251,7 +251,13 @@ public enum CLIProcessResolver {
         return immediateParentPID
     }
 
-    /// `_term_bundle` for a Codex hook that reached the bridge without one.
+    /// The bundle id of ChatGPT's helper apps: in ChatGPT 26.1120
+    /// `Codex (Aperitif).app`, `Codex (Service).app` and both GPU helpers
+    /// declare it. A Codex hook that inherited it is no terminal's, so its
+    /// ancestry decides whether it belongs to Desktop.
+    public static let codexHelperBundleIdentifier = "com.openai.codex.helper"
+
+    /// `_term_bundle` for a Codex hook that reached the bridge without the Desktop app's bundle.
     /// ChatGPT starts Codex Desktop's app-server
     /// (`ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex`)
     /// without `__CFBundleIdentifier`, so its hooks were keyed as a CLI
@@ -264,7 +270,7 @@ public enum CLIProcessResolver {
     /// and its direct parent must be the app itself; `exec codex` in ChatGPT's
     /// own terminal also leaves ChatGPT as the parent.
     /// Bundled tool hosts share that outer bundle ID, so the parent must also
-    /// be an executable in the host app's own `Contents/MacOS` directory.
+    /// be the app itself (see ``isCodexDesktopHost(_:appPath:)``).
     public static func codexDesktopTermBundle(ancestry: [ProcessAncestor]) -> String? {
         guard let codexIndex = ancestry.firstIndex(where: {
             sourceMatchesExecutablePath($0.executablePath ?? "", source: "codex")
@@ -273,11 +279,37 @@ public enum CLIProcessResolver {
               ancestry[codexIndex + 1].bundleIdentifier == "com.openai.codex",
               let parentPath = ancestry[codexIndex + 1].executablePath,
               let appPath = HostHarnessResolver.outermostAppBundlePath(forExecutable: parentPath),
-              URL(fileURLWithPath: parentPath).standardizedFileURL.deletingLastPathComponent().path
-                == URL(fileURLWithPath: appPath).standardizedFileURL.appendingPathComponent("Contents/MacOS").path else {
+              isCodexDesktopHost(ancestry[codexIndex + 1], appPath: appPath) else {
             return nil
         }
         return "com.openai.codex"
+    }
+
+    /// Whether the app-server's parent is ChatGPT itself rather than a tool it
+    /// bundles (`Contents/Resources/cua_node/bin/node_repl`). Older builds start
+    /// the app-server from the main executable in `Contents/MacOS`; newer ones
+    /// (ChatGPT 26.1117) start it from a Node-service utility process: a helper
+    /// app inside the app's own `Contents/Frameworks`, run with
+    /// `--type=utility --utility-sub-type=node.mojom.NodeService`.
+    ///
+    /// Only those arguments mark the helper, not its name or place. ChatGPT
+    /// 26.1120 runs it as `Codex Framework.framework/Versions/<v>/Helpers/
+    /// Codex (Aperitif).app` because Chromium 157 turned on its AperitifHelpers
+    /// feature; with the feature off the same process runs from the helpers'
+    /// pre-157 names, and an Electron build keeps its helpers directly in
+    /// `Contents/Frameworks` (`Codex Helper.app`).
+    static func isCodexDesktopHost(_ parent: ProcessAncestor, appPath: String) -> Bool {
+        guard let parentPath = parent.executablePath else { return false }
+        let parentDirectory = URL(fileURLWithPath: parentPath).standardizedFileURL.deletingLastPathComponent().path
+        let app = URL(fileURLWithPath: appPath).standardizedFileURL
+        if parentDirectory == app.appendingPathComponent("Contents/MacOS").path {
+            return true
+        }
+        let frameworks = app.appendingPathComponent("Contents/Frameworks").path + "/"
+        return parentDirectory.hasPrefix(frameworks)
+            && parentDirectory.hasSuffix(".app/Contents/MacOS")
+            && parent.arguments.contains("--type=utility")
+            && parent.arguments.contains("--utility-sub-type=node.mojom.NodeService")
     }
 
     /// Desktop runs `codex [-c key=value]… app-server …`. Anything else ahead
@@ -809,7 +841,7 @@ public struct HookEvent {
     }
 }
 
-public struct SubagentState: Sendable {
+public struct SubagentState: Equatable, Sendable {
     public let agentId: String
     public let agentType: String
     public var status: AgentStatus = .running
@@ -841,7 +873,7 @@ public struct SubagentState: Sendable {
     }
 }
 
-public struct ToolHistoryEntry: Identifiable, Sendable {
+public struct ToolHistoryEntry: Equatable, Identifiable, Sendable {
     public let id = UUID()
     public let tool: String
     public let description: String?
@@ -858,7 +890,7 @@ public struct ToolHistoryEntry: Identifiable, Sendable {
     }
 }
 
-public struct ChatMessage: Identifiable, Sendable {
+public struct ChatMessage: Equatable, Identifiable, Sendable {
     public let id = UUID()
     public let isUser: Bool
     public let text: String

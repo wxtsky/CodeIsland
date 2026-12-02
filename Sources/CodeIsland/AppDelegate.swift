@@ -9,6 +9,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     var panelController: PanelWindowController?
     private var hookServer: HookServer?
+    private var geminiMonitor: Task<Void, Never>?
     private var hookRecoveryTimer: Timer?
     private var lastHookCheck: Date = .distantPast
     private let hotKeyManager = GlobalHotKeyManager()
@@ -42,6 +43,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
         ProcessInfo.processInfo.disableAutomaticTermination("CodeIsland must stay running")
         ProcessInfo.processInfo.disableSuddenTermination()
+        // Restored sessions can already be working; acquire before discovery fills them in.
+        KeepAwakeAssertionController.shared.configure(mode: SettingsManager.shared.keepAwakeMode)
         // Pre-set app icon so Dock/menu bar use the packaged bundle icon.
         NSApp.applicationIconImage = SettingsWindowController.bundleAppIcon()
         SettingsWindowController.shared.appState = appState
@@ -71,6 +74,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             Task { @MainActor [weak appState] in
                 try? await Task.sleep(nanoseconds: 5_000_000_000)
                 appState?.refreshClaudeUsageIfStale()
+                appState?.refreshCodexLimitsIfStale()
             }
         }
 
@@ -115,6 +119,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             appState.startCodexAppServerWatcher()
             appState.startAiWorkWatcher()
             appState.startCoworkWatcher()
+            updateGeminiMonitor()
             RemoteManager.shared.startup()
         }
 
@@ -215,10 +220,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
         setupGlobalShortcut()
 
-        // Boot animation: brief expand to confirm app is running
+        // Boot animation: brief expand to confirm app is running (not in
+        // permission-only mode, where the island opens only for a decision)
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 500_000_000)
-            guard appState.surface == .collapsed else { return }
+            guard appState.surface == .collapsed, !AppState.permissionOnlyMode() else { return }
             withAnimation(NotchAnimation.pop) {
                 appState.surface = .sessionList
             }
@@ -241,14 +247,44 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         // Nothing was started; what is on disk is the other island's.
         guard !standingAside else { return }
+        KeepAwakeAssertionController.shared.stop()
         hookRecoveryTimer?.invalidate()
         teardownGlobalShortcut()
         appState.saveSessions()
         RemoteManager.shared.shutdown()
         hookServer?.stop()
         appState.stopCodexAppServerWatcher()
+        geminiMonitor?.cancel()
         appState.stopAiWorkWatcher()
         appState.stopSessionDiscovery()
+    }
+
+    func updateGeminiMonitor() {
+        geminiMonitor?.cancel()
+        geminiMonitor = nil
+        guard UserDefaults.standard.bool(forKey: SettingsKey.trackGeminiDesktop),
+              !RuntimeEnvironment.isIsolated, !RuntimeEnvironment.isRunningTests else {
+            for id in appState.sessions.keys where id.hasPrefix(GeminiDesktop.sessionPrefix) {
+                appState.removeSession(id)
+            }
+            return
+        }
+        let sessionIDs = appState.geminiConversationIDsByTitle
+        geminiMonitor = Task.detached(priority: .utility) { [weak appState] in
+            await GeminiDesktop.observe(sessionIDsByTitle: sessionIDs) { @MainActor [weak appState] changes in
+                guard !Task.isCancelled, let appState else { return }
+                for change in changes {
+                    var payload = change.payload
+                    if change.event == "Stop", change.reply == nil {
+                        payload["last_assistant_message"] = L10n.shared["reply_complete_placeholder"]
+                    }
+                    if change.needsAttention {
+                        payload["message"] = L10n.shared["gemini_desktop_needs_input"]
+                    }
+                    if let event = HookEvent(json: payload) { appState.handleEvent(event) }
+                }
+            }
+        }
     }
 
     // MARK: - Global Shortcuts
