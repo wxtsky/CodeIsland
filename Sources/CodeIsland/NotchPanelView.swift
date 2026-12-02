@@ -3548,14 +3548,14 @@ private struct CompactSessionDots: View {
                         .frame(width: Self.dotSize, height: Self.dotSize)
                 } else {
                     Circle()
-                        .strokeBorder(.white.opacity(0.45), lineWidth: 1)
+                        .strokeBorder(Palette.ink(0.45), lineWidth: 1)
                         .frame(width: Self.dotSize, height: Self.dotSize)
                 }
             }
             if model.overflow > 0 {
                 Text("+\(model.overflow)")
                     .font(.system(size: 9, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.6))
+                    .foregroundStyle(Palette.ink(0.6))
             }
         }
         .help(summary)
@@ -3873,7 +3873,7 @@ private struct QuotaFooterTitle: View {
     var body: some View {
         Text(title)
             .fontWeight(.semibold)
-            .foregroundStyle(.white.opacity(0.75))
+            .foregroundStyle(Palette.ink(0.75))
             .frame(width: QuotaFooterTitle.width, alignment: .leading)
             .lineLimit(1)
     }
