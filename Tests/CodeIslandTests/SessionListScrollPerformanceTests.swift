@@ -1,4 +1,5 @@
 import AppKit
+import Observation
 import QuartzCore
 import SwiftUI
 import XCTest
@@ -23,6 +24,90 @@ final class SessionListScrollPerformanceTests: XCTestCase {
             if let found = findScrollView(in: subview) { return found }
         }
         return nil
+    }
+
+    private func install<V: View>(_ view: V, size: CGSize) -> (CountingHost<V>, NSWindow) {
+        let host = CountingHost(rootView: view)
+        host.sizingOptions = []
+        host.frame = NSRect(origin: .zero, size: size)
+        let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        return (host, window)
+    }
+
+    private func settle(_ host: NSView, seconds: TimeInterval) {
+        let end = Date().addingTimeInterval(seconds)
+        while Date() < end {
+            host.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.002))
+        }
+    }
+
+    func testTheListCountsAsScrollingWhileItMoves() throws {
+        _ = NSApplication.shared
+        let visibility = PanelContentVisibility(isVisible: true)
+        let scrollView = NSScrollView(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
+        let document = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 1000))
+        let probe = OverlayScrollerStyle.Probe(frame: document.bounds)
+        probe.visibility = visibility
+        document.addSubview(probe)
+        scrollView.documentView = document
+        let window = NSWindow(contentRect: scrollView.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = scrollView
+        defer { window.contentView = nil }
+        probe.configure()
+
+        // The list growing or shrinking is not a scroll.
+        scrollView.contentView.setBoundsSize(NSSize(width: 400, height: 220))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        XCTAssertFalse(visibility.isScrolling)
+
+        // A wheel moves the clip view only, and the list settles after it.
+        scrollView.contentView.scroll(to: NSPoint(x: 0, y: 80))
+        scrollView.reflectScrolledClipView(scrollView.contentView)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        XCTAssertTrue(visibility.isScrolling)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        XCTAssertFalse(visibility.isScrolling, "the list kept counting as scrolling after it stopped")
+
+        // A trackpad or a dragged scroller: from its start to its end.
+        NotificationCenter.default.post(name: NSScrollView.willStartLiveScrollNotification, object: scrollView)
+        scrollView.contentView.scroll(to: NSPoint(x: 0, y: 160))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        XCTAssertTrue(visibility.isScrolling, "a live scroll ended before its end")
+        NotificationCenter.default.post(name: NSScrollView.didEndLiveScrollNotification, object: scrollView)
+        XCTAssertFalse(visibility.isScrolling)
+    }
+
+    func testALabelChangedWhileTheListScrollsSwapsAtOnce() {
+        // A morph is an animation: with a dozen sessions updating there is
+        // nearly always one running, each frame of it laid the panel out.
+        _ = NSApplication.shared
+        struct Scene: View {
+            let label: ScrollTestLabel
+            let visibility: PanelContentVisibility
+            var body: some View {
+                MorphText(text: label.text).environment(\.panelContentVisibility, visibility)
+            }
+        }
+        let label = ScrollTestLabel(), visibility = PanelContentVisibility(isVisible: true)
+        let (host, window) = install(Scene(label: label, visibility: visibility), size: CGSize(width: 300, height: 40))
+        defer { window.contentView = nil }
+        settle(host, seconds: 0.1)
+
+        func layoutsAfterChanging(to text: String) -> Int {
+            host.layouts = 0
+            label.text = text
+            settle(host, seconds: 0.4)
+            return host.layouts
+        }
+        let morphed = layoutsAfterChanging(to: "Read B.swift")
+        visibility.isScrolling = true
+        let swapped = layoutsAfterChanging(to: "Read C.swift")
+        XCTAssertGreaterThan(morphed, 6, "the label no longer morphs")
+        XCTAssertLessThanOrEqual(swapped, 3, "the label morphed while the list scrolled")
     }
 
     /// Opt in on a Mac with CODEISLAND_PROFILE_SCROLL=1. Twelve working
@@ -142,3 +227,7 @@ final class SessionListScrollPerformanceTests: XCTestCase {
     }
 }
 
+@Observable
+private final class ScrollTestLabel {
+    var text = "Read A.swift"
+}

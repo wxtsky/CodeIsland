@@ -4254,7 +4254,7 @@ private struct ThinScrollView<Content: View>: View {
 
     var body: some View {
         ScrollView(.vertical) {
-            content.background(OverlayScrollerStyle(openings: openings))
+            content.background(OverlayScrollerStyle(openings: openings, visibility: visibility))
         }
         .frame(maxHeight: maxHeight)
         .onChange(of: visibility?.isVisible ?? true) { _, visible in
@@ -4266,9 +4266,12 @@ private struct ThinScrollView<Content: View>: View {
 /// Preserve the thin overlay scrollbar even when the system prefers legacy
 /// scrollers. This view configures the enclosing native scroll view only;
 /// the cards and their observation stay in the existing SwiftUI hierarchy.
-private struct OverlayScrollerStyle: NSViewRepresentable {
+/// It also tells the panel's content when the list is being scrolled
+/// (`PanelContentVisibility.isScrolling`).
+struct OverlayScrollerStyle: NSViewRepresentable {
     /// A change scrolls the list back to its top.
     var openings = 0
+    var visibility: PanelContentVisibility?
 
     final class Coordinator {
         var openings: Int
@@ -4278,9 +4281,23 @@ private struct OverlayScrollerStyle: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(openings: openings) }
 
     final class Probe: NSView {
+        /// How long the list counts as scrolling after its last move outside
+        /// a live scroll: a wheel's clicks come with no start or end.
+        static let settleDelay: Duration = .milliseconds(150)
+
+        weak var visibility: PanelContentVisibility?
         private weak var configuredScrollView: NSScrollView?
         private var styleObservation: NSKeyValueObservation?
+        private var scrollObservers: [NSObjectProtocol] = []
         private var applyingStyle = false
+        private var inLiveScroll = false
+        private var lastOrigin: NSPoint?
+        private var settleTask: Task<Void, Never>?
+
+        deinit {
+            settleTask?.cancel()
+            scrollObservers.forEach(NotificationCenter.default.removeObserver)
+        }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
@@ -4292,9 +4309,12 @@ private struct OverlayScrollerStyle: NSViewRepresentable {
             configure()
         }
 
+        /// SwiftUI calls this on every update of the list, which is every
+        /// session update: it only writes what differs.
         func configure() {
             guard let scroll = enclosingScrollView else { return }
             if configuredScrollView !== scroll {
+                stopObserving()
                 configuredScrollView = scroll
                 styleObservation = scroll.observe(\.scrollerStyle, options: [.new]) { [weak self] scroll, _ in
                     // NSScrollView mutations, including the system's preferred
@@ -4303,10 +4323,15 @@ private struct OverlayScrollerStyle: NSViewRepresentable {
                         self?.applyStyle(to: scroll)
                     }
                 }
+                observeScrolling(of: scroll)
             }
             applyStyle(to: scroll)
-            scroll.verticalScroller?.controlSize = .mini
-            scroll.scrollerKnobStyle = .light
+            if let scroller = scroll.verticalScroller, scroller.controlSize != .mini {
+                scroller.controlSize = .mini
+            }
+            if scroll.scrollerKnobStyle != .light {
+                scroll.scrollerKnobStyle = .light
+            }
         }
 
         private func applyStyle(to scroll: NSScrollView) {
@@ -4314,6 +4339,62 @@ private struct OverlayScrollerStyle: NSViewRepresentable {
             applyingStyle = true
             defer { applyingStyle = false }
             scroll.scrollerStyle = .overlay
+        }
+
+        private func observeScrolling(of scroll: NSScrollView) {
+            let center = NotificationCenter.default
+            let clip = scroll.contentView
+            lastOrigin = clip.bounds.origin
+            // A trackpad scroll and a dragged scroller are live scrolls.
+            let started = center.addObserver(forName: NSScrollView.willStartLiveScrollNotification, object: scroll, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.liveScrollChanged(true) }
+            }
+            let ended = center.addObserver(forName: NSScrollView.didEndLiveScrollNotification, object: scroll, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.liveScrollChanged(false) }
+            }
+            // A mouse wheel only moves the clip view.
+            clip.postsBoundsChangedNotifications = true
+            let moved = center.addObserver(forName: NSView.boundsDidChangeNotification, object: clip, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.clipBoundsChanged() }
+            }
+            scrollObservers = [started, ended, moved]
+        }
+
+        private func stopObserving() {
+            styleObservation?.invalidate()
+            styleObservation = nil
+            scrollObservers.forEach(NotificationCenter.default.removeObserver)
+            scrollObservers = []
+            settleTask?.cancel()
+            settleTask = nil
+            inLiveScroll = false
+            setScrolling(false)
+        }
+
+        private func liveScrollChanged(_ live: Bool) {
+            inLiveScroll = live
+            settleTask?.cancel()
+            settleTask = nil
+            setScrolling(live)
+        }
+
+        private func clipBoundsChanged() {
+            guard let origin = configuredScrollView?.contentView.bounds.origin else { return }
+            // The list growing or shrinking changes the bounds' size alone.
+            guard origin != lastOrigin else { return }
+            lastOrigin = origin
+            guard !inLiveScroll else { return }
+            setScrolling(true)
+            settleTask?.cancel()
+            settleTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: Self.settleDelay)
+                guard let self, !Task.isCancelled, !self.inLiveScroll else { return }
+                self.setScrolling(false)
+            }
+        }
+
+        private func setScrolling(_ scrolling: Bool) {
+            if visibility?.isScrolling != scrolling { visibility?.isScrolling = scrolling }
         }
 
         func scrollToTop() {
@@ -4326,15 +4407,19 @@ private struct OverlayScrollerStyle: NSViewRepresentable {
         }
     }
 
-    func makeNSView(context: Context) -> Probe { Probe() }
+    func makeNSView(context: Context) -> Probe {
+        let probe = Probe()
+        probe.visibility = visibility
+        return probe
+    }
 
     func updateNSView(_ view: Probe, context: Context) {
+        view.visibility = visibility
         view.configure()
         if context.coordinator.openings != openings {
             context.coordinator.openings = openings
             view.scrollToTop()
         }
-        DispatchQueue.main.async { [weak view] in view?.configure() }
     }
 }
 
@@ -4741,6 +4826,7 @@ private struct SessionCard: View, Equatable {
     var compactStatusWidth: CGFloat = 64
     /// The remove-idle banner is up and would take this card.
     var markedForRemoval = false
+    @Environment(\.panelContentVisibility) private var visibility
     @State private var hovering = false
     @State private var failureShakeOffset: CGFloat = 0
     @State private var jumpValidationTask: Task<Void, Never>?
@@ -4837,7 +4923,15 @@ private struct SessionCard: View, Equatable {
         .offset(x: failureShakeOffset)
         .contentShape(Rectangle())
         .onTapGesture { handleSessionClick() }
-        .onHover { h in withAnimation(NotchAnimation.micro) { hovering = h } }
+        .onHover { h in
+            // Cards pass under a still pointer as the list scrolls: their
+            // highlight follows without animating every one of them.
+            if visibility?.isScrolling == true {
+                hovering = h
+            } else {
+                withAnimation(NotchAnimation.micro) { hovering = h }
+            }
+        }
         .onPanelContentHidden {
             if let task = jumpValidationTask {
                 task.cancel()

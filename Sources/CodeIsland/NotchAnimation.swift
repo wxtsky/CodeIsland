@@ -108,7 +108,7 @@ struct MorphText: View {
                 generation += 1
                 let gen = generation
 
-                if visibility?.isVisible == false {
+                if visibility?.isVisible == false || visibility?.isScrolling == true {
                     displayImmediately(newText)
                     return
                 }
