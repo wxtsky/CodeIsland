@@ -1,4 +1,5 @@
 import Foundation
+import os.log
 
 struct RemoteInstallResult: Sendable {
     let ok: Bool
@@ -35,22 +36,43 @@ enum RemoteSocketCheckFailure: Error, Equatable, Sendable {
     }
 }
 
-private struct RemoteCommandResult: Sendable {
-    let stdout: String
-    let stderr: String
-    let exitCode: Int32
+/// How the island runs its short ssh commands on a host — the socket
+/// checks, the uploads, the install — and how long each may take:
+/// /usr/bin/ssh through `RemoteCommandRunner`, or a stand-in in tests.
+struct RemoteSSH: Sendable {
+    /// The longest each command may run. One still running then is
+    /// stopped, and its step fails, saying so.
+    struct Limits: Sendable {
+        /// The folder for the island's socket, made and checked before
+        /// the tunnel starts.
+        var probe: TimeInterval = 15
+        /// The socket the tunnel made, checked once it is up; the check
+        /// waits up to 20 s on the host for the socket to appear.
+        var verify: TimeInterval = 45
+        /// Before the one retry of a socket check ssh could not run.
+        var verifyRetryDelay: TimeInterval = 2
+        /// Each upload: the remote hook, the OpenCode plugin.
+        var upload: TimeInterval = 25
+        /// The install script, run through the user's login shell.
+        var configure: TimeInterval = 30
+    }
 
-    var ok: Bool { exitCode == 0 }
+    var executable = URL(fileURLWithPath: "/usr/bin/ssh")
+    var runner = RemoteCommandRunner()
+    var limits = Limits()
+
+    static let system = RemoteSSH()
 }
 
 enum RemoteInstaller {
     private static let remoteHookVersion = "0.4.4"
     private static let remoteOpencodePluginVersion = "v9"
+    private static let log = Logger(subsystem: "com.codeisland", category: "RemoteInstaller")
 
-    static func installAll(host: RemoteHost, remoteSocketPath: String) async -> RemoteInstallResult {
+    static func installAll(host: RemoteHost, remoteSocketPath: String, ssh: RemoteSSH = .system) async -> RemoteInstallResult {
         // First the socket the tunnel has just made: until it is vouched
         // for, nothing else happens, and the tunnel goes.
-        if let problem = await verifyRemoteSocket(host: host, remoteSocketPath: remoteSocketPath) {
+        if let problem = await verifyRemoteSocket(host: host, remoteSocketPath: remoteSocketPath, ssh: ssh) {
             return RemoteInstallResult(ok: false, message: "Socket not verified", socketProblem: problem)
         }
 
@@ -61,17 +83,17 @@ enum RemoteInstaller {
             return RemoteInstallResult(ok: false, message: "Missing remote OpenCode plugin resource")
         }
 
-        let upload = await uploadRemoteHook(source: source, host: host)
+        let upload = await uploadRemoteHook(source: source, host: host, ssh: ssh)
         guard upload.ok else {
             return RemoteInstallResult(ok: false, message: "Upload failed: \(upload.stderrSummary)")
         }
 
-        let uploadOpencode = await uploadRemoteOpencodePlugin(source: opencodePlugin, host: host, remoteSocketPath: remoteSocketPath)
+        let uploadOpencode = await uploadRemoteOpencodePlugin(source: opencodePlugin, host: host, remoteSocketPath: remoteSocketPath, ssh: ssh)
         guard uploadOpencode.ok else {
             return RemoteInstallResult(ok: false, message: "OpenCode plugin upload failed: \(uploadOpencode.stderrSummary)")
         }
 
-        let configure = await configureRemoteHooks(host: host, remoteSocketPath: remoteSocketPath)
+        let configure = await configureRemoteHooks(host: host, remoteSocketPath: remoteSocketPath, ssh: ssh)
         guard configure.ok else {
             return RemoteInstallResult(ok: false, message: "Install failed: \(configure.stderrSummary)")
         }
@@ -93,13 +115,15 @@ enum RemoteInstaller {
     /// that mode and no symlink. Per user (#193), so users sharing a host
     /// never meet. A folder that is not, and cannot be made, the SSH user's
     /// alone fails the connect: nothing is forwarded.
-    static func prepareRemoteSocketPath(host: RemoteHost) async -> Result<String, RemoteSocketCheckFailure> {
+    static func prepareRemoteSocketPath(host: RemoteHost, ssh: RemoteSSH = .system) async -> Result<String, RemoteSocketCheckFailure> {
         let probe = await runSSH(
             host: host,
             command: pythonCommand(prepareRemoteSocketFolderScript(agentsRunAsOtherUsers: host.agentsRunAsOtherUsers)),
-            timeout: 15
+            timeout: ssh.limits.probe,
+            step: "socket folder check",
+            ssh: ssh
         )
-        return preparedSocketPath(fromProbe: probe.stdout, errorOutput: probe.stderr, exitCode: probe.exitCode)
+        return preparedSocketPath(fromProbe: probe.stdout, errorOutput: probe.errorOutput, exitCode: probe.exitCode)
     }
 
     /// Where the island's sockets go on a remote host: a folder per SSH
@@ -132,19 +156,21 @@ enum RemoteInstaller {
     /// nil once it is vouched for. The tunnel counts as up before its
     /// forward is, so the check waits a while for the socket to appear; and
     /// a check ssh could not run at all (a dropped connection, sshd's
-    /// MaxStartups) is tried once more before the socket counts as not
-    /// vouched for.
-    static func verifyRemoteSocket(host: RemoteHost, remoteSocketPath: String) async -> RemoteSocketCheckFailure? {
+    /// MaxStartups, its time running out) is tried once more before the
+    /// socket counts as not vouched for. A check that was stopped never
+    /// vouches for anything.
+    static func verifyRemoteSocket(host: RemoteHost, remoteSocketPath: String, ssh: RemoteSSH = .system) async -> RemoteSocketCheckFailure? {
         let command = pythonCommand(verifyRemoteSocketScript(
             socketPath: remoteSocketPath,
             agentsRunAsOtherUsers: host.agentsRunAsOtherUsers
         ))
         for attempt in 1...2 {
-            let check = await runSSH(host: host, command: command, timeout: 45)
-            if attempt == 2 || markedAnswer(in: check.stdout, marker: socketCheckMarker) != nil {
-                return socketProblem(fromCheck: check.stdout, errorOutput: check.stderr, exitCode: check.exitCode, socketPath: remoteSocketPath)
+            let check = await runSSH(host: host, command: command, timeout: ssh.limits.verify, step: "socket check \(attempt)/2", ssh: ssh)
+            if attempt == 2 || check.interruption == .cancelled
+                || markedAnswer(in: check.stdout, marker: socketCheckMarker) != nil {
+                return socketProblem(fromCheck: check.stdout, errorOutput: check.errorOutput, exitCode: check.exitCode, socketPath: remoteSocketPath)
             }
-            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            try? await Task.sleep(for: .seconds(ssh.limits.verifyRetryDelay))
         }
         return nil
     }
@@ -402,7 +428,7 @@ enum RemoteInstaller {
         return nil
     }
 
-    private static func uploadRemoteHook(source: String, host: RemoteHost) async -> RemoteCommandResult {
+    private static func uploadRemoteHook(source: String, host: RemoteHost, ssh: RemoteSSH) async -> RemoteCommandResult {
         let encoded = Data(source.utf8).base64EncodedString()
         let py = """
 import base64, os, pathlib
@@ -413,10 +439,10 @@ target.write_bytes(base64.b64decode('''\(encoded)'''))
 os.chmod(target, 0o755)
 print(target)
 """
-        return await runSSH(host: host, command: "python3 - <<'PY'\n\(py)\nPY", timeout: 25)
+        return await runSSH(host: host, command: "python3 - <<'PY'\n\(py)\nPY", timeout: ssh.limits.upload, step: "hook upload", ssh: ssh)
     }
 
-    private static func uploadRemoteOpencodePlugin(source: String, host: RemoteHost, remoteSocketPath: String) async -> RemoteCommandResult {
+    private static func uploadRemoteOpencodePlugin(source: String, host: RemoteHost, remoteSocketPath: String, ssh: RemoteSSH) async -> RemoteCommandResult {
         let configuredSource = remoteOpencodePluginForInstall(source: source, host: host, remoteSocketPath: remoteSocketPath)
         let encoded = Data(configuredSource.utf8).base64EncodedString()
         let py = """
@@ -428,10 +454,10 @@ target.write_bytes(base64.b64decode('''\(encoded)'''))
 os.chmod(target, 0o644)
 print(target)
 """
-        return await runSSH(host: host, command: "python3 - <<'PY'\n\(py)\nPY", timeout: 25)
+        return await runSSH(host: host, command: "python3 - <<'PY'\n\(py)\nPY", timeout: ssh.limits.upload, step: "OpenCode plugin upload", ssh: ssh)
     }
 
-    private static func configureRemoteHooks(host: RemoteHost, remoteSocketPath: String) async -> RemoteCommandResult {
+    private static func configureRemoteHooks(host: RemoteHost, remoteSocketPath: String, ssh: RemoteSSH) async -> RemoteCommandResult {
         let py = configureRemoteHooksScript(host: host, remoteSocketPath: remoteSocketPath)
         // Run via the remote user's login shell so ~/.zprofile / ~/.bash_profile etc. are
         // sourced — that's how $CODEX_HOME / $CLAUDE_CONFIG_DIR (and similar) reach a
@@ -440,7 +466,7 @@ print(target)
         let encoded = Data(py.utf8).base64EncodedString()
         let inner = "echo '\(encoded)' | base64 -d | python3"
         let command = "\"${SHELL:-/bin/bash}\" -lc \"\(inner)\""
-        return await runSSH(host: host, command: command, timeout: 30)
+        return await runSSH(host: host, command: command, timeout: ssh.limits.configure, step: "hook install", ssh: ssh)
     }
 
     static func configureRemoteHooksScript(
@@ -1656,48 +1682,43 @@ print(" · ".join(parts))
 """
     }
 
-    private static func runSSH(host: RemoteHost, command: String, timeout: TimeInterval) async -> RemoteCommandResult {
+    /// Runs `command` on `host` (`RemoteSSH`): `step` of a connect or an
+    /// install, which may take `timeout`. Logs the step, how long it took
+    /// and how it ended — never what it printed.
+    private static func runSSH(
+        host: RemoteHost,
+        command: String,
+        timeout: TimeInterval,
+        step: String,
+        ssh: RemoteSSH
+    ) async -> RemoteCommandResult {
         guard !host.sshTarget.isEmpty, host.unsafeSSHField == nil else {
             return RemoteCommandResult(stdout: "", stderr: "invalid host", exitCode: -1)
         }
-        return await withCheckedContinuation { continuation in
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
-            process.arguments = sshArguments(host: host) + [command]
-
-            let stdout = Pipe()
-            let stderr = Pipe()
-            process.standardOutput = stdout
-            process.standardError = stderr
-            process.standardInput = FileHandle.nullDevice
-
-            do {
-                try process.run()
-            } catch {
-                continuation.resume(returning: RemoteCommandResult(stdout: "", stderr: error.localizedDescription, exitCode: -1))
-                return
-            }
-
-            let timeoutTask = Task.detached {
-                let ns = UInt64(timeout * 1_000_000_000)
-                try? await Task.sleep(nanoseconds: ns)
-                if process.isRunning {
-                    process.terminate()
-                }
-            }
-
-            Task.detached {
-                process.waitUntilExit()
-                timeoutTask.cancel()
-                let outData = stdout.fileHandleForReading.readDataToEndOfFile()
-                let errData = stderr.fileHandleForReading.readDataToEndOfFile()
-                // Lossy: one byte a login shell prints in another encoding must not
-                // hide the answer line after it.
-                let out = String(decoding: outData, as: UTF8.self)
-                let err = String(decoding: errData, as: UTF8.self)
-                continuation.resume(returning: RemoteCommandResult(stdout: out, stderr: err, exitCode: process.terminationStatus))
-            }
+        let clock = ContinuousClock()
+        let started = clock.now
+        let result = await ssh.runner.run(
+            ssh.executable,
+            arguments: sshArguments(host: host) + [command],
+            timeout: timeout
+        )
+        let ms = Int((started.duration(to: clock.now) / .milliseconds(1)).rounded())
+        switch result.interruption {
+        case nil:
+            log.notice("remote \(host.id, privacy: .public) \(step, privacy: .public): exit \(result.exitCode) after \(ms) ms")
+        case .timedOut:
+            log.error("remote \(host.id, privacy: .public) \(step, privacy: .public): no answer within \(Self.seconds(timeout), privacy: .public) s, stopped")
+        case .cancelled:
+            log.notice("remote \(host.id, privacy: .public) \(step, privacy: .public): stopped after \(ms) ms, its connect ended")
+        case .launchFailed:
+            log.error("remote \(host.id, privacy: .public) \(step, privacy: .public): ssh could not start")
         }
+        return result
+    }
+
+    /// `seconds` as a person writes it: "15", "0.5".
+    static func seconds(_ seconds: TimeInterval) -> String {
+        String(format: "%g", seconds)
     }
 
     /// ssh's arguments up to the remote command: options, then `--`, which
@@ -1837,8 +1858,26 @@ print(" · ".join(parts))
 }
 
 private extension RemoteCommandResult {
+    /// What ssh said, then why it was stopped, if it was: the end of this
+    /// is what a failed step shows.
+    var errorOutput: String {
+        let reason: String
+        switch interruption {
+        case nil:
+            return stderr
+        case .timedOut(let limit):
+            reason = "ssh did not finish within \(RemoteInstaller.seconds(limit)) s"
+        case .cancelled:
+            reason = "ssh was stopped"
+        case .launchFailed(let why):
+            reason = "ssh could not start: \(why)"
+        }
+        let said = stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+        return said.isEmpty ? reason : said + "\n" + reason
+    }
+
     var stderrSummary: String {
-        let trimmed = stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = errorOutput.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? "unknown error" : trimmed
     }
 
