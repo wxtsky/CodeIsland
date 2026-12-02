@@ -293,6 +293,20 @@ extension AppState {
         }
     }
 
+    /// The request as its card shows it: one that names its tool call but
+    /// carries no input borrows the input that call's PreToolUse had, from the
+    /// same card (`ToolUseKey`). DeepSeek Harness asks with the tool's name and
+    /// call id only (its approval seam carries no tool arguments), so its card
+    /// named a tool and not what it was about to run.
+    func permissionRequestWithCachedInput(_ event: HookEvent) -> HookEvent {
+        guard event.toolInput == nil,
+              let key = ToolUseKey(event),
+              let input = pendingToolUses[key]?.toolInput else { return event }
+        var json = event.rawJSON
+        json["tool_input"] = input
+        return HookEvent(json: json) ?? event
+    }
+
     /// Backfill tool metadata from the cached PreToolUse when the PermissionRequest
     /// payload is missing fields (observed with some third-party CLIs that re-emit
     /// permission events without replaying the tool input).

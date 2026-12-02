@@ -2206,6 +2206,7 @@ final class AppState {
         continuation: CheckedContinuation<Data, Never>,
         hookConnectionId: UUID? = nil
     ) {
+        let event = permissionRequestWithCachedInput(event)
         let sessionId = event.sessionId ?? "default"
         reviveRemovedSession(sessionId)
         if sessions[sessionId] == nil {

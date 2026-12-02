@@ -69,4 +69,55 @@ final class DshApprovalTests: XCTestCase {
         XCTAssertTrue(session.subagents.isEmpty)
         XCTAssertNotNil(session.currentTool)
     }
+
+    /// The card shows what the call is about to run, taken from the call's
+    /// own tool step, and the user's answer reaches the plugin as one it reads.
+    func testTheCardShowsTheCommandAndADenyReachesThePlugin() async throws {
+        let appState = AppState()
+        appState.handleEvent(try toolStep(agent: "agent-1", call: "call-1", command: "rm -rf build"))
+        let request = try approvalRequest(agent: "agent-1", call: "call-1")
+
+        let answer = await startHookRequest { appState.handlePermissionRequest(request, continuation: $0) }
+
+        XCTAssertEqual(appState.permissionQueue.count, 1)
+        let queued = try XCTUnwrap(appState.permissionQueue.first)
+        XCTAssertEqual(queued.event.toolInput?["command"] as? String, "rm -rf build")
+        XCTAssertNil(queued.event.agentId)
+        XCTAssertEqual(appState.sessions["agent-1"]?.status, .waitingApproval)
+
+        appState.denyPermission(expectedSessionId: "agent-1")
+        let response = try await awaitValue(of: answer)
+        XCTAssertEqual(pluginDecision(response), "deny")
+    }
+
+    func testAnAllowReachesThePlugin() async throws {
+        let appState = AppState()
+        appState.handleEvent(try toolStep(agent: "agent-2", call: "call-9", command: "npm test"))
+        let request = try approvalRequest(agent: "agent-2", call: "call-9")
+
+        let answer = await startHookRequest { appState.handlePermissionRequest(request, continuation: $0) }
+        appState.approvePermission(expectedSessionId: "agent-2")
+
+        let response = try await awaitValue(of: answer)
+        XCTAssertEqual(pluginDecision(response), "allow")
+    }
+
+    /// Only the same call's step lends its input, and a request that brings
+    /// its own keeps it.
+    func testOnlyTheSameCallLendsItsInput() async throws {
+        let appState = AppState()
+        appState.handleEvent(try toolStep(agent: "agent-3", call: "call-1", command: "ls"))
+
+        let otherCall = try approvalRequest(agent: "agent-3", call: "call-2")
+        let first = await startHookRequest { appState.handlePermissionRequest(otherCall, continuation: $0) }
+        XCTAssertNil(appState.permissionQueue.first?.event.toolInput)
+        appState.denyPermission(expectedSessionId: "agent-3")
+        _ = try await awaitValue(of: first)
+
+        let ownInput = try approvalRequest(agent: "agent-3", call: "call-1", input: ["command": "pwd"])
+        let second = await startHookRequest { appState.handlePermissionRequest(ownInput, continuation: $0) }
+        XCTAssertEqual(appState.permissionQueue.first?.event.toolInput?["command"] as? String, "pwd")
+        appState.denyPermission(expectedSessionId: "agent-3")
+        _ = try await awaitValue(of: second)
+    }
 }
