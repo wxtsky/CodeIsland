@@ -1953,7 +1953,11 @@ final class AppState {
                 if !stillHasPermission && !stillHasQuestion, !keepsNextStepWait,
                    sessions[sessionId]?.status == .waitingApproval
                     || sessions[sessionId]?.status == .waitingQuestion {
-                    sessions[sessionId]?.status = (normalizedEventName == "Stop") ? .idle : .processing
+                    // Only the session's own Stop ends its turn. A subagent's
+                    // (the StopFailure Claude Code sends in place of its
+                    // SubagentStop) ends the subagent's: the parent goes on.
+                    let endedOwnTurn = normalizedEventName == "Stop" && event.agentId == nil
+                    sessions[sessionId]?.status = endedOwnTurn ? .idle : .processing
                     sessions[sessionId]?.currentTool = nil
                     sessions[sessionId]?.toolDescription = nil
                     sessions[sessionId]?.nextStepQuestion = nil

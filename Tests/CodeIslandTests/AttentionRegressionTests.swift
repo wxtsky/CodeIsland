@@ -124,6 +124,103 @@ final class AttentionRegressionTests: XCTestCase {
         XCTAssertEqual(PushNotifier.shared.lastDecision, .sent([.bark]), "the parent's completion is pushed")
     }
 
+    /// Claude Code sends a subagent's StopFailure in place of its
+    /// SubagentStop, filed under the parent's session, and the parent's turn
+    /// goes on. While the subagent's own question or approval was up, the
+    /// parent's card waited on it, and the failure was read as the parent's
+    /// own Stop: the card went idle, done, with its turn still running. The
+    /// subagent's request goes, with no decision: its turn is over.
+    func testASubagentsFailureLeavesItsParentWorking() async throws {
+        UserDefaults.standard.set(false, forKey: SettingsKey.permissionOnlyMode)
+        UserDefaults.standard.set(false, forKey: SettingsKey.listOnlyClaudeDesktopSessions)
+        PushNotifier.shared.clock = { [unowned self] in self.now }
+        let appState = appStateWithFollowUps()
+        for asks in ["question", "approval"] {
+            let parent = "P-\(asks)"
+            func child(_ fields: [String: Any]) throws -> HookEvent {
+                try event(fields.merging(["session_id": parent, "agent_id": "a1", "agent_type": "Explore"]) { $1 })
+            }
+            appState.handleEvent(try event(["hook_event_name": "UserPromptSubmit", "session_id": parent, "prompt": "fan out"]))
+            appState.handleEvent(try event(["hook_event_name": "PreToolUse", "session_id": parent, "tool_name": "Agent",
+                                            "tool_use_id": "toolu_agent", "tool_input": ["subagent_type": "Explore", "prompt": "look"]]))
+            appState.handleEvent(try child(["hook_event_name": "SubagentStart"]))
+            let request: Task<Data, Never>
+            let waiting: AgentStatus
+            if asks == "question" {
+                let ask = try child(["hook_event_name": "PermissionRequest", "tool_name": "AskUserQuestion", "tool_input": [
+                    "questions": [["question": "Which dir?", "options": [["label": "src"], ["label": "lib"]]]],
+                ]])
+                request = await startHookRequest { appState.handleAskUserQuestion(ask, continuation: $0) }
+                waiting = .waitingQuestion
+            } else {
+                let bash = try child(["hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": ["command": "ls"]])
+                request = await startHookRequest { appState.handlePermissionRequest(bash, continuation: $0) }
+                waiting = .waitingApproval
+            }
+            pending.append(request)
+            XCTAssertEqual(appState.sessions[parent]?.status, waiting, "\(asks): precondition")
+            played = []
+            PushNotifier.shared.resetForTesting()
+
+            appState.handleEvent(try child(["hook_event_name": "StopFailure", "error": "overloaded"]))
+
+            let answer = try await awaitValue(of: request, "\(asks): the subagent's own request goes with its turn")
+            XCTAssertEqual(answer, AppState.noDecisionAnswer, "\(asks): nobody decided it")
+            let card = try XCTUnwrap(appState.sessions[parent])
+            XCTAssertEqual(card.status, .processing, "\(asks): the parent's turn goes on")
+            XCTAssertFalse(card.lastTurnFailed, "\(asks): the parent's card does not read ERROR")
+            XCTAssertNil(card.subagents["a1"], "\(asks): the subagent's row goes")
+            XCTAssertNil(appState.justCompletedSessionId, "\(asks): no completion card")
+            XCTAssertEqual(played, [], "\(asks): no done or error sound")
+            XCTAssertNil(PushNotifier.shared.lastDecision, "\(asks): nothing pushed")
+
+            appState.handleEvent(try event(["hook_event_name": "Stop", "session_id": parent, "last_assistant_message": "done"]))
+            XCTAssertEqual(appState.sessions[parent]?.status, .idle, "\(asks): the parent ends its turn itself")
+            XCTAssertEqual(appState.sessions[parent]?.lastTurnFailed, false, asks)
+            XCTAssertEqual(PushNotifier.shared.lastDecision, .sent([.bark]), "\(asks): the parent's completion is pushed")
+            appState.cancelCompletionQueue()
+            appState.surface = .collapsed
+            now = now.addingTimeInterval(120)
+        }
+    }
+
+    /// The parent's own requests are not a subagent's to take: a background
+    /// subagent failing while the main thread waits on its own question or
+    /// approval leaves the request up and the parent waiting on it.
+    func testASubagentsFailureLeavesItsParentsOwnRequestsAlone() async throws {
+        let appState = appStateWithFollowUps()
+        for asks in ["question", "approval"] {
+            let parent = "Q-\(asks)"
+            appState.handleEvent(try event(["hook_event_name": "UserPromptSubmit", "session_id": parent, "prompt": "fan out"]))
+            appState.handleEvent(try event(["hook_event_name": "SubagentStart", "session_id": parent, "agent_id": "bg", "agent_type": "Explore"]))
+            let request: Task<Data, Never>
+            let waiting: AgentStatus
+            if asks == "question" {
+                let ask = try event(["hook_event_name": "PermissionRequest", "session_id": parent, "tool_name": "AskUserQuestion", "tool_input": [
+                    "questions": [["question": "Ship it?", "options": [["label": "Yes"], ["label": "No"]]]],
+                ]])
+                request = await startHookRequest { appState.handleAskUserQuestion(ask, continuation: $0) }
+                waiting = .waitingQuestion
+            } else {
+                let bash = try event(["hook_event_name": "PermissionRequest", "session_id": parent, "tool_name": "Bash", "tool_input": ["command": "make deploy"]])
+                request = await startHookRequest { appState.handlePermissionRequest(bash, continuation: $0) }
+                waiting = .waitingApproval
+            }
+            pending.append(request)
+            XCTAssertEqual(appState.sessions[parent]?.status, waiting, "\(asks): precondition")
+
+            appState.handleEvent(try event(["hook_event_name": "StopFailure", "session_id": parent, "agent_id": "bg",
+                                            "agent_type": "Explore", "error": "rate_limit"]))
+
+            XCTAssertEqual(appState.sessions[parent]?.status, waiting, "\(asks): the parent still waits on its own request")
+            XCTAssertNil(appState.sessions[parent]?.subagents["bg"], asks)
+            await assertStillPending(request, "\(asks): the parent's own request stays up")
+
+            appState.handlePeerDisconnect(sessionId: parent)
+            _ = try await awaitValue(of: request, asks)
+        }
+    }
+
     /// Merge mode: a Cursor Task fires Claude Code's hooks (no `--source`, no
     /// transcript), the index knows its transcript, and the Cursor fold in
     /// `handleEvent` rebrands and drops the card within the same event. Its
