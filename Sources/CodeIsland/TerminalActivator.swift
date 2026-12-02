@@ -1075,7 +1075,7 @@ struct TerminalActivator {
     private static func activateKitty(session: SessionSnapshot) {
         // Raise first: even a failed match should leave the user in kitty.
         bringToFront("kitty")
-        guard let bin = findBinary("kitten") else { return }
+        guard let bin = kittenPath() else { return }
         // Resolving the address may read another process's environment, and
         // kitten blocks until kitty answers: both belong off the main thread.
         DispatchQueue.global(qos: .userInitiated).async {
@@ -1099,6 +1099,26 @@ struct TerminalActivator {
                 _ = runProcess(bin, args: to + ["focus-tab", "--match", kittyMatchTerm("title", literal: source)])
             }
         }
+    }
+
+    /// Where kitty's CLI may be, absolute paths only: Homebrew links it into
+    /// its bin folder, while kitty's own installer leaves it inside kitty.app
+    /// (its docs suggest a link in ~/.local/bin, which a fixed list can't
+    /// know). Without the bundle, a kitty installed from its disk image only
+    /// ever came to the front.
+    static let kittenCandidates: [String] = [
+        "/opt/homebrew/bin/kitten",
+        "/usr/local/bin/kitten",
+        "/usr/bin/kitten",
+        "/Applications/kitty.app/Contents/MacOS/kitten",
+        NSHomeDirectory() + "/Applications/kitty.app/Contents/MacOS/kitten",
+    ]
+
+    /// The first of `kittenCandidates` that can be run.
+    static func kittenPath(
+        isExecutable: (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) }
+    ) -> String? {
+        kittenCandidates.first(where: isExecutable)
     }
 
     /// The session's kitty window id as kitty's `id:` match takes it.

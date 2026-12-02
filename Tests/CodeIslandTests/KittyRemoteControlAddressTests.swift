@@ -237,6 +237,21 @@ final class KittyRemoteControlAddressTests: XCTestCase {
         }
     }
 
+    /// kitty's own installer leaves kitten inside kitty.app; Homebrew links it.
+    /// Both are found, by absolute path, Homebrew's first.
+    func testKittenIsFoundInKittyAppToo() {
+        XCTAssertTrue(TerminalActivator.kittenCandidates.allSatisfy { $0.hasPrefix("/") })
+        let bundled = "/Applications/kitty.app/Contents/MacOS/kitten"
+        XCTAssertEqual(TerminalActivator.kittenPath(isExecutable: { $0 == bundled }), bundled)
+        let home = NSHomeDirectory() + "/Applications/kitty.app/Contents/MacOS/kitten"
+        XCTAssertEqual(TerminalActivator.kittenPath(isExecutable: { $0 == home }), home)
+        XCTAssertEqual(
+            TerminalActivator.kittenPath(isExecutable: { $0 == bundled || $0 == "/opt/homebrew/bin/kitten" }),
+            "/opt/homebrew/bin/kitten"
+        )
+        XCTAssertNil(TerminalActivator.kittenPath(isExecutable: { _ in false }))
+    }
+
     /// `--match id:` takes the window's number; anything else would be read
     /// as more of kitty's match expression.
     func testOnlyANumberIsAKittyWindowId() {

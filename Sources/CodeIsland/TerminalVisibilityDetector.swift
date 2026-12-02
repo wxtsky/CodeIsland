@@ -488,7 +488,7 @@ struct TerminalVisibilityDetector {
     /// no tty to talk through and answers nothing, which used to make every
     /// kitty tab look invisible.
     private static func isKittyWindowActive(_ session: SessionSnapshot) -> Bool {
-        guard let bin = findBinary("kitten"),
+        guard let bin = TerminalActivator.kittenPath(),
               let address = TerminalActivator.kittyRemoteControlAddress(for: session) else { return false }
         guard let json = runProcess(bin, args: ["@", "--to", address, "ls"]),
               let osTabs = try? JSONSerialization.jsonObject(with: json) as? [[String: Any]] else { return false }
