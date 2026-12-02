@@ -105,6 +105,31 @@ final class CodexRateLimitsTests: XCTestCase {
         XCTAssertTrue(cache.files.isEmpty)
     }
 
+    func testOnlyCodexsOwnLimitCounts() throws {
+        // Codex logs whichever limit changed last; a model's own limit
+        // (here `codex_bengalfox`) is not the account's 5h / weekly one.
+        let other = """
+        {"timestamp":"\(iso(noon))","type":"event_msg","payload":{"type":"token_count","info":null,"rate_limits":{"limit_id":"codex_bengalfox","limit_name":null,"primary":{"used_percent":91.0,"window_minutes":300,"resets_at":\(Int(noon.timeIntervalSince1970) + 3600)},"secondary":{"used_percent":12.0,"window_minutes":10080,"resets_at":\(Int(noon.timeIntervalSince1970) + 86_400)},"credits":null,"plan_type":null}}}
+        """
+        XCTAssertNil(CodexRateLimits.parse(line: Data(other.utf8)))
+        let path = try writeLog([tokenCountLine(at: noon.addingTimeInterval(-60), primary: 20), other], day: noon)
+        XCTAssertEqual(CodexRateLimits.latest(inFileAt: path)?.limits.first?.percent, 20)
+        // Codex before limit ids logged only the account's limit.
+        let unnamed = tokenCountLine(at: noon, primary: 25).replacingOccurrences(of: #""limit_id":"codex","#, with: "")
+        XCTAssertEqual(CodexRateLimits.parse(line: Data(unnamed.utf8))?.limits.first?.percent, 25)
+    }
+
+    func testCodexBefore048CountsTheResetFromTheEvent() throws {
+        // 0.41–0.47 logged seconds until the reset instead of its time.
+        let line = """
+        {"timestamp":"\(iso(noon))","type":"event_msg","payload":{"type":"token_count","info":null,"rate_limits":{"primary":{"used_percent":12.5,"window_minutes":300,"resets_in_seconds":5400},"secondary":{"used_percent":40.0,"window_minutes":10080,"resets_in_seconds":172800}}}}
+        """
+        let reading = try XCTUnwrap(CodexRateLimits.parse(line: Data(line.utf8)))
+        XCTAssertEqual(reading.limits.map(\.kind), [.session, .weeklyAll])
+        XCTAssertEqual(reading.limits[0].resetsAt?.timeIntervalSince(reading.observedAt) ?? 0, 5400, accuracy: 0.001)
+        XCTAssertEqual(reading.limits[1].resetsAt?.timeIntervalSince(reading.observedAt) ?? 0, 172_800, accuracy: 0.001)
+    }
+
     func testCacheIsReusedUntilTheFileGrows() throws {
         let path = try writeLog([tokenCountLine(at: noon.addingTimeInterval(-120), primary: 20)], day: noon)
         var cache = CodexRateLimits.FileCache()

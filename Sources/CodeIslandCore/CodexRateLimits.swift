@@ -38,13 +38,18 @@ public enum CodexRateLimits {
     // MARK: Parsing
 
     /// One JSONL line → a reading, when it is a `token_count` event with at
-    /// least one 5h or weekly window.
+    /// least one 5h or weekly window of Codex's own limit.
     public static func parse(line: Data) -> Reading? {
         guard let obj = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
               let payload = obj["payload"] as? [String: Any],
               payload["type"] as? String == "token_count",
               let rateLimits = payload["rate_limits"] as? [String: Any],
               let observedAt = ClaudeQuotaSnapshot.date(obj["timestamp"]) else { return nil }
+        // Codex tracks more than one limit: the account's own ("codex") and
+        // others a model can be metered against (`codex_bengalfox`, say),
+        // and logs whichever changed last. The footer draws the account's;
+        // Codex before limit ids logged only that one.
+        if let id = rateLimits["limit_id"] as? String, id != "codex" { return nil }
         var limits: [ClaudeQuotaLimit] = []
         for (key, fallback) in [("primary", ClaudeQuotaLimit.Kind.session), ("secondary", .weeklyAll)] {
             guard let window = rateLimits[key] as? [String: Any],
@@ -57,7 +62,10 @@ public enum CodexRateLimits {
             default: continue
             }
             guard !limits.contains(where: { $0.kind == kind }) else { continue }
+            // `resets_at` (Unix seconds) since Codex 0.48; 0.41–0.47 logged
+            // `resets_in_seconds`, counted from the event.
             let resetsAt = (window["resets_at"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue) }
+                ?? (window["resets_in_seconds"] as? NSNumber).map { observedAt.addingTimeInterval($0.doubleValue) }
             limits.append(ClaudeQuotaLimit(kind: kind, percent: used, resetsAt: resetsAt))
         }
         guard !limits.isEmpty else { return nil }
