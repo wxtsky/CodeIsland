@@ -1731,6 +1731,18 @@ print(" · ".join(parts))
     /// command's output open. The tunnel never uses one either (#190).
     static let noMultiplexing = ["-o", "ControlMaster=no", "-o", "ControlPath=none"]
 
+    /// Nothing forwarded to the host by a short command — the socket checks,
+    /// the uploads, the install, the cleanup before the tunnel: none needs
+    /// it. ssh_config's ForwardAgent, ForwardX11 and port or socket forwards
+    /// for a host are made for the user's own sessions; taken into these,
+    /// they handed the user's SSH agent (or a forwarded GPG agent socket) to
+    /// whoever holds that account, or root, on the host, for as long as each
+    /// command ran — at every connect, retry and wake, with nobody at the
+    /// Mac. The tunnel opens no session (`-N`), so no agent or X11 display
+    /// is forwarded through it, and its own `-R` must stay (it could not
+    /// clear the rest without clearing that).
+    static let noForwarding = ["-o", "ForwardAgent=no", "-o", "ForwardX11=no", "-o", "ClearAllForwardings=yes"]
+
     /// ssh's arguments up to the remote command: options, then `--`, which
     /// ends them, then the host — never read as an option, whatever it says.
     static func sshArguments(host: RemoteHost) -> [String] {
@@ -1739,7 +1751,7 @@ print(" · ".join(parts))
             "-o", "ConnectTimeout=8",
             "-o", "ServerAliveInterval=15",
             "-o", "ServerAliveCountMax=2",
-        ] + noMultiplexing
+        ] + noMultiplexing + noForwarding
         if let port = host.port {
             args += ["-p", String(port)]
         }
