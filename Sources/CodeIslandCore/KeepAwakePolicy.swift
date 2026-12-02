@@ -21,7 +21,7 @@ public struct KeepAwakeActivity: Equatable, Sendable {
 
 /// Decides when Mac idle sleep should be held off. "Working" means the agent is
 /// thinking or executing a tool; waiting for the user is not work, even when a
-/// question or approval card is on screen.
+/// question or approval card is on screen. Only an agent on this Mac counts.
 public enum KeepAwakePolicy {
     public static func isWorking(_ status: AgentStatus) -> Bool {
         switch status {
@@ -30,9 +30,16 @@ public enum KeepAwakePolicy {
         }
     }
 
+    /// Whether an agent on this Mac is working. A remote session is never
+    /// one: its agent runs on its own host, which this Mac's sleep does not
+    /// stop, and its card is never settled here by a timeout — status there
+    /// is whatever the host's hooks last said — so one whose agent died
+    /// without a Stop, or a host that sends a prompt and nothing after it,
+    /// held this Mac awake for as long as the tunnel lived.
     public static func isAgentWorking(sessions: [String: SessionSnapshot]) -> Bool {
         sessions.values.contains { session in
-            isWorking(session.status) || session.subagents.values.contains { isWorking($0.status) }
+            !session.isRemote
+                && (isWorking(session.status) || session.subagents.values.contains { isWorking($0.status) })
         }
     }
 
