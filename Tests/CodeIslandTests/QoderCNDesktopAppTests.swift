@@ -52,4 +52,26 @@ final class QoderCNDesktopAppTests: XCTestCase {
 
         XCTAssertFalse(session.isNativeAppMode)
     }
+
+    /// The app's hooks are the ones CodeIsland installs in ~/.qoder-cn, which
+    /// name their source `qoder-cn`; the bridge adds the app's bundle id. That
+    /// alias has to reach the same session the maps above describe.
+    func testHookFromTheChinaDesktopAppCreatesANativeAppSession() throws {
+        let payload: [String: Any] = [
+            "hook_event_name": "SessionStart",
+            "session_id": "qoder-cn-desktop",
+            "_source": "qoder-cn",
+            "_term_bundle": "com.qodercn.app",
+            "cwd": "/Users/u/project",
+        ]
+        let event = try XCTUnwrap(HookEvent(from: JSONSerialization.data(withJSONObject: payload)))
+        var sessions: [String: SessionSnapshot] = [:]
+        _ = reduceEvent(sessions: &sessions, event: event, maxHistory: 20)
+
+        let session = try XCTUnwrap(sessions["qoder-cn-desktop"])
+        XCTAssertEqual(session.source, "qoder-cli")
+        XCTAssertTrue(session.isNativeAppMode)
+        XCTAssertFalse(session.isIDETerminal)
+        XCTAssertEqual(session.terminalName, "Qoder CN")
+    }
 }
