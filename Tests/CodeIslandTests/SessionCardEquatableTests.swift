@@ -4,9 +4,9 @@ import XCTest
 @testable import CodeIsland
 import CodeIslandCore
 
-/// The session list in the panel window: session cards skip redrawing
-/// when their own session is unchanged (`.equatable()`), and the list
-/// still has to fit the window around them.
+/// Session cards skip redrawing when their own session is unchanged
+/// (`.equatable()`); what they show must still follow their session, the
+/// settings and the list around them.
 @MainActor
 final class SessionCardEquatableTests: XCTestCase {
     override func setUp() {
@@ -18,6 +18,31 @@ final class SessionCardEquatableTests: XCTestCase {
     override func tearDown() {
         MascotAnimationGate.shared.setPanelVisible(true)
         super.tearDown()
+    }
+
+    func testACardRedrawsWhenItsSessionChanges() throws {
+        let panel = try IsolatedPanel(sessions: 3)
+        defer { panel.close() }
+        panel.settle()
+        let before = try panel.pixels()
+        panel.state.sessions["s1"]?.toolDescription = "src/routes/orders/OrdersTable.tsx"
+        panel.settle()
+        XCTAssertNotEqual(try panel.pixels(), before, "the card kept its old tool")
+    }
+
+    func testUnchangedCardsTakeUpANewFontSize() throws {
+        let panel = try IsolatedPanel(sessions: 3)
+        defer { panel.close() }
+        panel.settle()
+        let before = try panel.pixels()
+        panel.store.set(15, forKey: SettingsKey.contentFontSize)
+        panel.settle()
+        let larger = try panel.pixels()
+        XCTAssertNotEqual(larger, before, "the cards kept the old text size")
+        // And back: nothing in the sessions changed in between.
+        panel.store.removeObject(forKey: SettingsKey.contentFontSize)
+        panel.settle()
+        XCTAssertEqual(try panel.pixels(), before)
     }
 
     func testFourCardsInGermanFitTheWindow() async throws {
