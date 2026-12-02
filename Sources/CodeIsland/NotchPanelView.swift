@@ -4365,13 +4365,10 @@ private struct SessionCard: View {
     // MARK: Comfortable card
 
     private var comfortableBody: some View {
-        let column = isCompletion
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 5))
-            : AnyLayout(NaturalHeightColumn(spacing: 5))
-        return HStack(alignment: .top, spacing: 10) {
+        HStack(alignment: .top, spacing: 10) {
             mascotColumn
 
-            column {
+            VStack(alignment: .leading, spacing: 5) {
                 comfortableHeader
 
                 // Inline approval controls (when user keeps panel in session list)

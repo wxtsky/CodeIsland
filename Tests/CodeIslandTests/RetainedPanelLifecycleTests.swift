@@ -336,6 +336,21 @@ final class RetainedPanelLifecycleTests: XCTestCase {
         XCTAssertEqual(try retained.pixels(), german, "the retained list kept the old language")
     }
 
+    func testFourCardsInGermanStillFitTheWindow() async throws {
+        // Four cards and the two-line German footer fit the window only with
+        // the cards giving way: a card column that kept every row at its
+        // natural height ran past the window's bottom edge.
+        let saved = L10n.shared.language
+        defer { L10n.shared.language = saved }
+        L10n.shared.language = "de"
+        let demo = try await GalleryDemo.list(count: 4, lang: .de, quota: false)
+        defer { demo.release() }
+        let panel = try RealPanel(state: demo.state, notchHeight: 32)
+        defer { panel.close() }
+        panel.settle()
+        XCTAssertGreaterThan(try panel.gapUnderPanel(), 0, "the session list runs off the bottom of the window")
+    }
+
     // MARK: - The real panel
 
     func testRetainedListStillFitsAWindowShorterThanItsBudget() throws {
@@ -374,7 +389,7 @@ final class RetainedPanelLifecycleTests: XCTestCase {
     /// it while a test looks.
     @MainActor
     struct RealPanel {
-        let state = AppState()
+        let state: AppState
         let host: NSHostingView<AnyView>
         let window: NSWindow
         let store: UserDefaults
@@ -382,10 +397,31 @@ final class RetainedPanelLifecycleTests: XCTestCase {
         let height: CGFloat
 
         init(sessions count: Int, notchHeight: CGFloat, height: CGFloat = 510, settings: [String: Any] = [:]) throws {
+            let state = AppState()
+            Self.addSessions(count, to: state)
+            state.surface = .collapsed
+            try self.init(state: state, notchHeight: notchHeight, height: height, settings: settings)
+        }
+
+        init(state: AppState, notchHeight: CGFloat, height: CGFloat = 510, settings: [String: Any] = [:]) throws {
             MascotAnimationGate.shared.setPanelVisible(false)
+            self.state = state
             store = try XCTUnwrap(UserDefaults(suiteName: suiteName))
             for (key, value) in settings { store.set(value, forKey: key) }
             self.height = height
+            let view = NotchPanelView(appState: state, hasNotch: true, notchHeight: notchHeight, notchW: 185, screenWidth: 1512)
+                .environment(\.mascotStaticTime, 5.2)
+                .defaultAppStorage(store)
+                .background(Color(red: 1, green: 0, blue: 0))
+            host = NSHostingView(rootView: AnyView(view))
+            host.sizingOptions = []
+            host.frame = NSRect(x: 0, y: 0, width: 620, height: height)
+            window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = host
+        }
+
+        private static func addSessions(_ count: Int, to state: AppState) {
             // The footer's token line, as on a Mac with Claude Code in use.
             var usage = ClaudeUsageTotals()
             usage.inputTokens = 148_000
@@ -407,17 +443,6 @@ final class RetainedPanelLifecycleTests: XCTestCase {
             }
             state.activeSessionId = "s0"
             state.refreshDerivedState()
-            state.surface = .collapsed
-            let view = NotchPanelView(appState: state, hasNotch: true, notchHeight: notchHeight, notchW: 185, screenWidth: 1512)
-                .environment(\.mascotStaticTime, 5.2)
-                .defaultAppStorage(store)
-                .background(Color(red: 1, green: 0, blue: 0))
-            host = NSHostingView(rootView: AnyView(view))
-            host.sizingOptions = []
-            host.frame = NSRect(x: 0, y: 0, width: 620, height: height)
-            window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-            window.isReleasedWhenClosed = false
-            window.contentView = host
         }
 
         func close() {
