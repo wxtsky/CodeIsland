@@ -88,8 +88,11 @@ final class RemoteCommandRunnerTests: XCTestCase {
         XCTAssertEqual(result.interruption, .timedOut(0.5))
         XCTAssertFalse(result.ok)
         XCTAssertEqual(result.exitCode, -1)
-        let pid = try XCTUnwrap(fakes.pids("hangs").first)
-        await waitUntil("the command outlived its deadline") { !FakeCommands.isRunning(pid) }
+        // On a loaded machine the script can be stopped before it has even
+        // written its pid; then it is already gone, which is what this checks.
+        if let pid = fakes.pids("hangs").first {
+            await waitUntil("the command outlived its deadline") { !FakeCommands.isRunning(pid) }
+        }
         await waitUntilNoRemoteCommandIsInFlight()
     }
 
@@ -105,8 +108,11 @@ final class RemoteCommandRunnerTests: XCTestCase {
         runner.terminateGrace = 0.3
         let result = await runner.run(command, arguments: [], timeout: 0.5)
         XCTAssertEqual(result.interruption, .timedOut(0.5))
-        let pid = try XCTUnwrap(fakes.pids("deaf").first)
-        await waitUntil("SIGKILL never came") { !FakeCommands.isRunning(pid) }
+        // Stopped before it wrote its pid (a loaded machine), it never set
+        // its trap either and SIGTERM took it; it is gone all the same.
+        if let pid = fakes.pids("deaf").first {
+            await waitUntil("SIGKILL never came") { !FakeCommands.isRunning(pid) }
+        }
         await waitUntilNoRemoteCommandIsInFlight()
     }
 

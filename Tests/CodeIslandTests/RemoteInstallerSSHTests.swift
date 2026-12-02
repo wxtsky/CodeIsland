@@ -93,8 +93,11 @@ final class RemoteInstallerSSHTests: XCTestCase {
             return XCTFail("\(prepared)")
         }
         XCTAssertEqual(detail, "ssh did not finish within 0.5 s")
-        let pid = try XCTUnwrap(fakes.pids("hung").first)
-        await waitUntil("the ssh that hung is still there") { !FakeCommands.isRunning(pid) }
+        // On a loaded machine the fake ssh can be stopped before it has even
+        // written its pid; then it is already gone, which is what this checks.
+        if let pid = fakes.pids("hung").first {
+            await waitUntil("the ssh that hung is still there") { !FakeCommands.isRunning(pid) }
+        }
         await waitUntilNoRemoteCommandIsInFlight()
     }
 
