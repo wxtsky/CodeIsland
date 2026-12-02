@@ -371,6 +371,31 @@ final class RetainedPanelLifecycleTests: XCTestCase {
                        "the list came back at a different size")
     }
 
+    func testHiddenListWaitsForItsOpeningToTakeSessionUpdates() throws {
+        // Kept across openings, the hidden list redrew and laid itself out on
+        // every session update while nobody could see it. It now holds what
+        // it showed and takes the updates when it opens.
+        let panel = try RealPanel(sessions: 8, notchHeight: 32)
+        defer { panel.close() }
+        panel.state.surface = .sessionList
+        panel.settle()
+        let scroll = try XCTUnwrap(panel.scrollView())
+        let document = try XCTUnwrap(scroll.documentView)
+        withAnimation(NotchAnimation.close) { panel.state.surface = .collapsed }
+        panel.settle(CollapsiblePanelContent<EmptyView>.closingDuration + 0.3)
+        let before = document.frame.height
+
+        let reply = String(repeating: "A longer reply that wraps onto more lines of the card. ", count: 6)
+        panel.state.sessions["s6"]?.addRecentMessage(ChatMessage(isUser: false, text: reply))
+        panel.settle(0.4)
+        XCTAssertEqual(document.frame.height, before, accuracy: 0.5, "the hidden list laid out an update")
+
+        withAnimation(NotchAnimation.open) { panel.state.surface = .sessionList }
+        panel.settle()
+        XCTAssertTrue(panel.scrollView() === scroll)
+        XCTAssertGreaterThan(document.frame.height, before + 10, "the opened list doesn't show the update")
+    }
+
     // MARK: - The real panel
 
     func testRetainedListStillFitsAWindowShorterThanItsBudget() throws {

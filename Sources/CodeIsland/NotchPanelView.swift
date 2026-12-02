@@ -2995,6 +2995,23 @@ private struct SessionListView: View {
     /// The order on screen is held while the pointer is over the list.
     @State private var orderFreeze = SessionOrderFreeze()
     @State private var thawTask: Task<Void, Never>?
+    @Environment(\.panelContentVisibility) private var visibility
+    /// What the list showed when it was hidden. A list kept across openings
+    /// draws from this until it opens again: reading the live sessions, any
+    /// session's update redrew and laid out a list nobody could see.
+    @State private var hiddenSnapshot: HiddenSnapshot?
+
+    private struct HiddenSnapshot {
+        let groups: [(header: String, source: String?, ids: [String])]
+        let sessions: [String: SessionSnapshot]
+        let markedForRemoval: Set<String>
+    }
+
+    private var isHidden: Bool { visibility?.isVisible == false }
+
+    private var liveMarkedForRemoval: Set<String> {
+        onlySessionId == nil ? appState.pendingIdleSessionRemoval?.sessionIDs ?? [] : []
+    }
 
     private var density: SessionListDensity {
         // The completion card is one full card whatever the setting.
@@ -3060,8 +3077,11 @@ private struct SessionListView: View {
     }
 
     var body: some View {
+        // Hidden, the list reads nothing live, so no session update reaches it.
+        let snapshot = isHidden ? hiddenSnapshot : nil
         // Compute once per render — groupedSessions, totalCount, needsScroll
-        let groups = groupedSessions
+        let groups = snapshot?.groups ?? groupedSessions
+        let sessions = snapshot?.sessions ?? appState.sessions
         let totalSessionCount = groups.reduce(0) { $0 + $1.ids.count }
         let density = self.density
         let needsScroll = SessionListMetrics.needsScroll(
@@ -3077,7 +3097,7 @@ private struct SessionListView: View {
             ? (
                 CompactSessionRowMetrics.projectColumnWidth(
                     names: groups.flatMap(\.ids).compactMap {
-                        appState.sessions[$0]?.headline(showProjectName: showProjectName).text
+                        sessions[$0]?.headline(showProjectName: showProjectName).text
                     },
                     fontSize: fontSize,
                     cap: CompactSessionRowMetrics.projectColumnCap(fontSize: fontSize)
@@ -3086,9 +3106,7 @@ private struct SessionListView: View {
             )
             : (0, 0)
         // While the remove-idle banner asks, the cards it would take are marked.
-        let markedForRemoval = onlySessionId == nil
-            ? appState.pendingIdleSessionRemoval?.sessionIDs ?? []
-            : []
+        let markedForRemoval = snapshot?.markedForRemoval ?? liveMarkedForRemoval
         let content = VStack(spacing: density == .compact ? CompactSessionRowMetrics.spacing : 6) {
             ForEach(groups, id: \.header) { group in
                 if !group.header.isEmpty {
@@ -3109,7 +3127,7 @@ private struct SessionListView: View {
                 }
 
                 ForEach(group.ids, id: \.self) { sessionId in
-                    if let session = appState.sessions[sessionId] {
+                    if let session = sessions[sessionId] {
                         let marked = markedForRemoval.contains(sessionId)
                         SessionCard(
                             appState: appState,
@@ -3186,6 +3204,11 @@ private struct SessionListView: View {
             if onlySessionId == nil {
                 SessionListFooter(appState: appState, showUsageStats: showUsageStats, showClaudeQuota: showClaudeQuota)
             }
+        }
+        .onChange(of: isHidden, initial: true) { _, hidden in
+            hiddenSnapshot = hidden
+                ? HiddenSnapshot(groups: groupedSessions, sessions: appState.sessions, markedForRemoval: liveMarkedForRemoval)
+                : nil
         }
     }
 }
