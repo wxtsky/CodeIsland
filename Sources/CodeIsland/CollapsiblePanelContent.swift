@@ -44,14 +44,23 @@ extension View {
 /// session list's scroll area still shrinks to fit the window. Held at its
 /// natural height instead, the list ran past a window shorter than the list's
 /// budget (a taller notch, the remove-idle banner, a clamped window).
+///
+/// Once the panel has finished closing, the content waits outside the window.
+/// Clipped and transparent, it still answered the pointer where it sat, under
+/// the collapsed island: `.onHover` and `.help` ignore `allowsHitTesting`,
+/// so moving across a browser's tabs below the notch showed card tooltips and
+/// opened the island.
 struct CollapsiblePanelContent<Content: View>: View {
     let expanded: Bool
     let width: CGFloat
     @ViewBuilder let content: Content
     @State private var visibility = PanelContentVisibility(isVisible: false)
+    /// Closed, and done closing: the content is out of the window.
+    @State private var settledClosed = true
+    @State private var settleTask: Task<Void, Never>?
 
     var body: some View {
-        RevealLayout(revealed: expanded ? 1 : 0) {
+        RevealLayout(revealed: expanded ? 1 : 0, parked: !expanded && settledClosed) {
             VStack(spacing: 0) { content }
                 .frame(width: width)
         }
@@ -60,7 +69,28 @@ struct CollapsiblePanelContent<Content: View>: View {
         .allowsHitTesting(expanded)
         .accessibilityHidden(!expanded)
         .environment(\.panelContentVisibility, visibility)
-        .onChange(of: expanded, initial: true) { _, visible in visibility.isVisible = visible }
+        .onChange(of: expanded, initial: true) { _, visible in
+            visibility.isVisible = visible
+            settleTask?.cancel()
+            settleTask = nil
+            if visible {
+                settledClosed = false
+            } else if !settledClosed {
+                // The closing animation still shows the content shrinking away.
+                settleTask = Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(Self.closingDuration))
+                    guard !Task.isCancelled else { return }
+                    settledClosed = true
+                }
+            }
+        }
+        .onDisappear { settleTask?.cancel() }
+    }
+
+    /// How long the panel's close spring takes to settle, at the user's
+    /// animation speed.
+    static var closingDuration: TimeInterval {
+        Spring(response: NotchAnimationMetrics.closeResponse, dampingRatio: 1).settlingDuration
     }
 }
 
@@ -68,8 +98,12 @@ struct CollapsiblePanelContent<Content: View>: View {
 /// `revealed` fraction of that height, top first. Opening and closing animate
 /// this one number: the subview is offered the same size on every frame, so
 /// SwiftUI reuses its measurement instead of laying the rows out again.
+/// `parked` places the subview far above its slot, outside any window, at
+/// the same size (moving it lays nothing out again).
 struct RevealLayout: Layout {
     var revealed: CGFloat
+    var parked = false
+    static let parkingDistance: CGFloat = 100_000
 
     var animatableData: CGFloat {
         get { revealed }
@@ -83,6 +117,7 @@ struct RevealLayout: Layout {
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        subviews.first?.place(at: bounds.origin, anchor: .topLeading, proposal: proposal)
+        let y = parked ? bounds.minY - Self.parkingDistance : bounds.minY
+        subviews.first?.place(at: CGPoint(x: bounds.minX, y: y), anchor: .topLeading, proposal: proposal)
     }
 }

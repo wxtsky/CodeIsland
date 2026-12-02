@@ -124,6 +124,83 @@ final class RetainedPanelLifecycleTests: XCTestCase {
         XCTAssertEqual(offset.wrappedValue, 0)
     }
 
+    func testClosedContentLeavesTheAreaUnderTheIsland() {
+        // Clipped and transparent, the retained rows still answered the
+        // pointer under the collapsed island (.onHover and .help ignore
+        // allowsHitTesting): a browser's tabs below the notch opened it.
+        final class Seen { var frame = CGRect.null }
+        struct Scene: View {
+            let model: Model
+            let seen: Seen
+            var body: some View {
+                VStack(spacing: 0) {
+                    Color.black.frame(height: 32)
+                    CollapsiblePanelContent(expanded: model.expanded, width: 580) {
+                        Color.blue
+                            .frame(height: 300)
+                            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { seen.frame = $0 }
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+        }
+        let model = Model(), seen = Seen()
+        model.expanded = true
+        let host = install(Scene(model: model, seen: seen))
+        pump(host, for: 0.2)
+        XCTAssertTrue(host.bounds.intersects(seen.frame), "open content is on screen")
+        XCTAssertEqual(seen.frame.minY, 32, accuracy: 0.5)
+
+        withAnimation(NotchAnimation.close) { model.expanded = false }
+        pump(host, for: 0.05)
+        XCTAssertEqual(seen.frame.minY, 32, accuracy: 0.5, "the closing panel still shows the content shrinking away")
+        pump(host, for: CollapsiblePanelContent<EmptyView>.closingDuration + 0.2)
+        XCTAssertFalse(seen.frame.intersects(host.bounds), "closed content still sits under the island")
+
+        withAnimation(NotchAnimation.open) { model.expanded = true }
+        host.layoutSubtreeIfNeeded()
+        XCTAssertEqual(seen.frame.minY, 32, accuracy: 0.5, "the content is back in its slot when opening starts")
+    }
+
+    func testQuickReopenKeepsTheContentInPlace() {
+        final class Seen { var frame = CGRect.null }
+        struct Scene: View {
+            let model: Model
+            let seen: Seen
+            var body: some View {
+                CollapsiblePanelContent(expanded: model.expanded, width: 580) {
+                    Color.blue
+                        .frame(height: 300)
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { seen.frame = $0 }
+                }
+            }
+        }
+        let model = Model(), seen = Seen()
+        model.expanded = true
+        let host = install(Scene(model: model, seen: seen))
+        pump(host, for: 0.2)
+        model.expanded = false
+        pump(host, for: 0.05)
+        model.expanded = true
+        // Past the moment the first close would have settled.
+        pump(host, for: CollapsiblePanelContent<EmptyView>.closingDuration + 0.2)
+        XCTAssertTrue(host.bounds.intersects(seen.frame), "a stale close moved the reopened content away")
+    }
+
+    func testCollapsedPanelKeepsItsListOutOfTheWindow() throws {
+        let panel = try RealPanel(sessions: 8, notchHeight: 32)
+        defer { panel.close() }
+        panel.state.surface = .sessionList
+        panel.settle()
+        let scroll = try XCTUnwrap(panel.scrollView())
+        XCTAssertTrue(panel.host.bounds.intersects(scroll.convert(scroll.bounds, to: panel.host)))
+        withAnimation(NotchAnimation.close) { panel.state.surface = .collapsed }
+        panel.settle(CollapsiblePanelContent<EmptyView>.closingDuration + 0.3)
+        XCTAssertTrue(panel.scrollView() === scroll, "the collapsed list was discarded")
+        XCTAssertFalse(panel.host.bounds.intersects(scroll.convert(scroll.bounds, to: panel.host)),
+                       "the hidden list still lies under the collapsed island")
+    }
+
     // MARK: - The real panel
 
     func testRetainedListStillFitsAWindowShorterThanItsBudget() throws {
