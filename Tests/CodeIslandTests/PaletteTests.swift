@@ -33,6 +33,30 @@ final class PaletteTests: XCTestCase {
         assertSame(p.allowFill, Color(red: 0.16, green: 0.50, blue: 0.24), "allowFill")
         assertSame(p.allowFillHover, Color(red: 0.17, green: 0.53, blue: 0.26), "allowFillHover")
         assertSame(p.deny, Color(red: 0.92, green: 0.38, blue: 0.38), "deny")
+        assertSame(p.raisedSurface, Color(white: 0.13), "raisedSurface")
+    }
+
+    func testFullInkIsTheInkItself() {
+        let sandbox = DefaultsSandbox(keys: [SettingsKey.islandTheme])
+        defer { sandbox.restore() }
+        // Plain `.white` text moved to `ink(1)`: the default draws it unchanged.
+        XCTAssertEqual(Palette.ink(1), Color.white)
+        SettingsManager.shared.islandTheme = .warm
+        XCTAssertEqual(Palette.ink(1), Palette.warm.ink)
+    }
+
+    func testMarkdownCodeSpansFollowAThemeChange() {
+        let sandbox = DefaultsSandbox(keys: [SettingsKey.islandTheme])
+        defer { sandbox.restore() }
+        func codeBackground() -> Color? {
+            IslandMarkdownInline.text("run `make` first").runs
+                .compactMap { $0.attributes.swiftUI.backgroundColor }.first
+        }
+        SettingsManager.shared.islandTheme = .highContrast
+        XCTAssertEqual(codeBackground(), Palette.ink(0.08))
+        // The same text, cached under the old theme, is styled again.
+        SettingsManager.shared.islandTheme = .standard
+        XCTAssertEqual(codeBackground(), Color.white.opacity(0.08))
     }
 
     func testDefaultInkIsWhiteAtTheSameOpacity() {

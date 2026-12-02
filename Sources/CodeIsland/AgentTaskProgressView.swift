@@ -26,9 +26,9 @@ struct AgentTaskProgressView: View, Equatable {
         _showAll = State(initialValue: initiallyExpanded)
     }
 
-    static let doneColor = Color(red: 0.3, green: 0.85, blue: 0.4)
+    static var doneColor: Color { Palette.current.working }
     static let activeColor = Color(red: 1.0, green: 0.78, blue: 0.3)
-    static let pendingColor = Color.white.opacity(0.18)
+    static var pendingColor: Color { Palette.ink(0.18) }
     /// Rows the expanded list shows before it scrolls. The card has to stay
     /// inside the panel window, and on the completion card every row here is
     /// a row less for the reply.
@@ -118,7 +118,7 @@ struct AgentTaskProgressView: View, Equatable {
 
             Text("\(tasks.completedCount)/\(tasks.items.count)")
                 .font(.system(size: smallSize, weight: .semibold, design: .monospaced))
-                .foregroundStyle(tasks.isAllCompleted ? Self.doneColor : .white.opacity(0.6))
+                .foregroundStyle(tasks.isAllCompleted ? Self.doneColor : Palette.ink(0.6))
                 .fixedSize()
 
             switch Self.caption(tasks: tasks, agentIsIdle: agentIsIdle) {
@@ -130,14 +130,14 @@ struct AgentTaskProgressView: View, Equatable {
             case .working(let label):
                 Text(label)
                     .font(.system(size: smallSize, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.75))
+                    .foregroundStyle(Palette.ink(0.75))
                     .lineLimit(1)
                     .truncationMode(.tail)
             case .next(let title):
                 // Nothing claimed yet — show what is next, dimmed.
                 Text(title)
                     .font(.system(size: smallSize, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.5))
+                    .foregroundStyle(Palette.ink(0.5))
                     .lineLimit(1)
                     .truncationMode(.tail)
             case nil:
@@ -148,7 +148,7 @@ struct AgentTaskProgressView: View, Equatable {
 
             Image(systemName: showAll ? "chevron.up" : "chevron.down")
                 .font(.system(size: 8, weight: .bold))
-                .foregroundStyle(.white.opacity(0.5))
+                .foregroundStyle(Palette.ink(0.5))
         }
         .contentShape(Rectangle())
     }
@@ -185,7 +185,7 @@ struct AgentTaskProgressView: View, Equatable {
                 HStack(alignment: .firstTextBaseline, spacing: 5) {
                     Text(Self.symbol(item.status))
                         // The bar's pending grey is too faint for a glyph.
-                        .foregroundStyle(item.status == .pending ? .white.opacity(0.5) : Self.color(item.status))
+                        .foregroundStyle(item.status == .pending ? Palette.ink(0.5) : Self.color(item.status))
                     Text(item.title)
                         .foregroundStyle(Self.titleColor(item.status))
                         .lineLimit(1)
@@ -196,7 +196,7 @@ struct AgentTaskProgressView: View, Equatable {
             if tasks.items.count > Self.maxListedItems {
                 Text(String(format: L10n.shared["task_progress_more"], tasks.items.count - Self.maxListedItems))
                     .font(.system(size: smallSize, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.5))
+                    .foregroundStyle(Palette.ink(0.5))
             }
         }
         .padding(.leading, 2)
@@ -230,9 +230,9 @@ struct AgentTaskProgressView: View, Equatable {
 
     private static func titleColor(_ status: AgentTaskStatus) -> Color {
         switch status {
-        case .completed: return .white.opacity(0.5)
-        case .inProgress: return .white.opacity(0.9)
-        case .pending: return .white.opacity(0.6)
+        case .completed: return Palette.ink(0.5)
+        case .inProgress: return Palette.ink(0.9)
+        case .pending: return Palette.ink(0.6)
         }
     }
 }

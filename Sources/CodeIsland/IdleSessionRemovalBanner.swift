@@ -24,7 +24,7 @@ struct IdleSessionRemovalBanner: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(Self.title(count: count, l10n: l10n))
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Palette.ink(1))
                 Text(l10n["remove_idle_sessions_confirm_help"])
                     .font(.system(size: 10))
                     .foregroundStyle(Palette.ink(0.62))

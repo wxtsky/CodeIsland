@@ -1123,7 +1123,7 @@ private struct CompactToolStatus: View {
 
 struct NotchIconButton: View {
     let icon: String
-    var tint: Color = .white
+    var tint: Color = Palette.ink(1)
     var tooltip: String? = nil
     var accessibilityTitle: String? = nil
     let action: () -> Void
@@ -1181,7 +1181,7 @@ private struct ExpandedHeaderControls: View {
             if showsRemoveIdle {
                 // Tinted like the banner while it is up; a second click puts it away.
                 NotchIconButton(icon: "trash",
-                                tint: appState.pendingIdleSessionRemoval != nil ? IdleSessionRemovalBanner.tint : .white,
+                                tint: appState.pendingIdleSessionRemoval != nil ? IdleSessionRemovalBanner.tint : Palette.ink(1),
                                 tooltip: l10n["remove_idle_sessions_help"],
                                 accessibilityTitle: l10n["remove_idle_sessions"]) {
                     appState.toggleIdleSessionRemovalRequest()
@@ -2560,7 +2560,7 @@ private struct QuestionBar: View {
             TextField(L10n.shared["type_answer"], text: text)
                 .textFieldStyle(.plain)
                 .font(.system(size: type.link))
-                .foregroundStyle(.white)
+                .foregroundStyle(Palette.ink(1))
                 .focused(focus)
                 .onSubmit(onSubmit)
         }
@@ -5611,7 +5611,7 @@ private struct TypingIndicator: View {
 
     /// The label with its bright band `sweep` (0…1) of the way across.
     private func shimmer(_ label: String, sweep: CGFloat) -> some View {
-        let baseColor: Color = color ?? .white
+        let baseColor: Color = color ?? Palette.ink(1)
         let baseOpacity: Double = bright ? 0.6 : 0.35
         let peakOpacity: Double = bright ? 0.8 : 0.5
         let midOpacity: Double = bright ? 0.5 : 0.3

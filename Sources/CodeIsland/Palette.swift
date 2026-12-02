@@ -80,13 +80,18 @@ struct Palette {
     let allowFill: Color
     let allowFillHover: Color
     let deny: Color
+    /// An opaque surface a step above the panel, for what must not show
+    /// through (a code block's language tag over its scrolling lines).
+    let raisedSurface: Color
 
     static var current: Palette { IslandTheme.current.palette }
 
-    /// The theme's ink at `opacity`, lifted by its boost.
+    /// The theme's ink at `opacity`, lifted by its boost. Full strength is
+    /// the ink itself, so `ink(1)` draws exactly what `.white` did.
     static func ink(_ opacity: Double) -> Color {
         let palette = current
-        return palette.ink.opacity(min(1, opacity * palette.inkBoost))
+        let lifted = min(1, opacity * palette.inkBoost)
+        return lifted >= 1 ? palette.ink : palette.ink.opacity(lifted)
     }
 
     static let standard = Palette(
@@ -104,7 +109,8 @@ struct Palette {
         link: Color(red: 0.45, green: 0.72, blue: 1.0),
         allowFill: Color(red: 0.16, green: 0.50, blue: 0.24),
         allowFillHover: Color(red: 0.17, green: 0.53, blue: 0.26),
-        deny: Color(red: 0.92, green: 0.38, blue: 0.38)
+        deny: Color(red: 0.92, green: 0.38, blue: 0.38),
+        raisedSurface: Color(white: 0.13)
     )
 
     static let warm = Palette(
@@ -122,7 +128,10 @@ struct Palette {
         link: Color(red: 0.92, green: 0.62, blue: 0.48),
         allowFill: Color(red: 0.24, green: 0.42, blue: 0.20),
         allowFillHover: Color(red: 0.26, green: 0.45, blue: 0.22),
-        deny: Color(red: 0.90, green: 0.43, blue: 0.38)
+        deny: Color(red: 0.90, green: 0.43, blue: 0.38),
+        // The panel with 13% of the cream ink over it, as the default's
+        // grey is black with 13% white.
+        raisedSurface: Color(red: 0.212, green: 0.185, blue: 0.168)
     )
 
     static let mono = Palette(
@@ -140,7 +149,8 @@ struct Palette {
         link: Color(red: 1.0, green: 0.62, blue: 0.22),
         allowFill: Color(white: 0.30),
         allowFillHover: Color(white: 0.34),
-        deny: Color(white: 0.75)
+        deny: Color(white: 0.75),
+        raisedSurface: Color(white: 0.177)
     )
 
     static let highContrast = Palette(
@@ -158,6 +168,7 @@ struct Palette {
         link: Color(red: 0.4, green: 0.78, blue: 1.0),
         allowFill: Color(red: 0.0, green: 0.45, blue: 0.15),
         allowFillHover: Color(red: 0.02, green: 0.5, blue: 0.17),
-        deny: Color(red: 1.0, green: 0.3, blue: 0.3)
+        deny: Color(red: 1.0, green: 0.3, blue: 0.3),
+        raisedSurface: Color(white: 0.195)
     )
 }
