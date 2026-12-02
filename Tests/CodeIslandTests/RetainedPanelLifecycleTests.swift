@@ -222,6 +222,34 @@ final class RetainedPanelLifecycleTests: XCTestCase {
         XCTAssertEqual(document.frame.height, before, accuracy: 0.5, "the scrollable height changed while scrolling")
     }
 
+    func testReopenedListStartsAtTheTop() throws {
+        // Built afresh, the list opened at its top, where the cards that need
+        // you sort. Kept across openings, it reopened wherever it was left.
+        let panel = try RealPanel(sessions: 8, notchHeight: 32)
+        defer { panel.close() }
+        panel.state.surface = .sessionList
+        panel.settle()
+        let scroll = try XCTUnwrap(panel.scrollView())
+        let document = try XCTUnwrap(scroll.documentView)
+        let clip = scroll.contentView
+        func atTop() -> Bool {
+            document.isFlipped ? clip.bounds.minY < 0.5 : clip.bounds.maxY > document.frame.height - 0.5
+        }
+        XCTAssertTrue(atTop())
+        let bottom = document.isFlipped ? document.frame.height - clip.bounds.height : 0
+        clip.scroll(to: NSPoint(x: 0, y: bottom))
+        scroll.reflectScrolledClipView(clip)
+        panel.settle(0.3)
+        XCTAssertFalse(atTop(), "the list did not scroll")
+
+        withAnimation(NotchAnimation.close) { panel.state.surface = .collapsed }
+        panel.settle(CollapsiblePanelContent<EmptyView>.closingDuration + 0.3)
+        withAnimation(NotchAnimation.open) { panel.state.surface = .sessionList }
+        panel.settle()
+        XCTAssertTrue(panel.scrollView() === scroll)
+        XCTAssertTrue(atTop(), "the list reopened where it was left")
+    }
+
     // MARK: - The real panel
 
     func testRetainedListStillFitsAWindowShorterThanItsBudget() throws {

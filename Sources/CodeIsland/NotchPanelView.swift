@@ -3806,12 +3806,20 @@ private struct UsageSparkline: View {
 private struct ThinScrollView<Content: View>: View {
     let maxHeight: CGFloat
     @ViewBuilder let content: Content
+    @Environment(\.panelContentVisibility) private var visibility
+    /// Counts the list's openings. A list built afresh on each opening
+    /// started at the top, where the cards that need you sort; one kept
+    /// across openings has to go back there.
+    @State private var openings = 0
 
     var body: some View {
         ScrollView(.vertical) {
-            content.background(OverlayScrollerStyle())
+            content.background(OverlayScrollerStyle(openings: openings))
         }
         .frame(maxHeight: maxHeight)
+        .onChange(of: visibility?.isVisible ?? true) { _, visible in
+            if visible { openings += 1 }
+        }
     }
 }
 
@@ -3819,6 +3827,16 @@ private struct ThinScrollView<Content: View>: View {
 /// scrollers. This view configures the enclosing native scroll view only;
 /// the cards and their observation stay in the existing SwiftUI hierarchy.
 private struct OverlayScrollerStyle: NSViewRepresentable {
+    /// A change scrolls the list back to its top.
+    var openings = 0
+
+    final class Coordinator {
+        var openings: Int
+        init(openings: Int) { self.openings = openings }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(openings: openings) }
+
     final class Probe: NSView {
         private weak var configuredScrollView: NSScrollView?
         private var styleObservation: NSKeyValueObservation?
@@ -3857,12 +3875,25 @@ private struct OverlayScrollerStyle: NSViewRepresentable {
             defer { applyingStyle = false }
             scroll.scrollerStyle = .overlay
         }
+
+        func scrollToTop() {
+            guard let scroll = enclosingScrollView, let document = scroll.documentView else { return }
+            let clip = scroll.contentView
+            let top = document.isFlipped ? 0 : max(0, document.frame.height - clip.bounds.height)
+            guard clip.bounds.origin.y != top else { return }
+            clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: top))
+            scroll.reflectScrolledClipView(clip)
+        }
     }
 
     func makeNSView(context: Context) -> Probe { Probe() }
 
     func updateNSView(_ view: Probe, context: Context) {
         view.configure()
+        if context.coordinator.openings != openings {
+            context.coordinator.openings = openings
+            view.scrollToTop()
+        }
         DispatchQueue.main.async { [weak view] in view?.configure() }
     }
 }
