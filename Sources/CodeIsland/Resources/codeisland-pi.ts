@@ -116,8 +116,10 @@ export function socketIsOwnedByUser(
  * Bridge binary path. Used for blocking permission requests because Node's
  * half-close (`sock.end()`) causes NWConnection to close before the response
  * arrives on macOS; the bridge uses POSIX `shutdown(SHUT_WR)` which works.
+ * `$HOME` first, as Node's `homedir()` reads it: Bun's ignores it, so the
+ * extension's tests, which point HOME at a stand-in, ran the installed bridge.
  */
-const BRIDGE_PATH = `${homedir()}/.codeisland/codeisland-bridge`;
+const BRIDGE_PATH = `${process.env.HOME || homedir()}/.codeisland/codeisland-bridge`;
 
 /** Environment variable keys forwarded to CodeIsland for terminal detection. */
 const ENV_KEYS = [

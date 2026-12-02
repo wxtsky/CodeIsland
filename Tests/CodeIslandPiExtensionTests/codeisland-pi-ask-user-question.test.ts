@@ -46,18 +46,24 @@ const socketClosed: IslandRequest[] = [];
 /** How the stand-in island answers the next AskUserQuestion; "hold" keeps it open. */
 let askAnswer: ((request: IslandRequest) => IslandRequest | "hold") | undefined;
 
+// The request is read as soon as it parses, not at the client's half-close:
+// Bun's sockets don't keep a half-closed one readable, so the stand-in bridge
+// writes its request and simply waits, and a held card stays open until its
+// bridge goes.
 const island = createServer((socket) => {
   let body = "";
+  let handled = false;
   socket.setEncoding("utf8");
-  socket.on("data", (chunk) => (body += chunk));
-  socket.on("end", () => {
+  socket.on("data", (chunk) => {
+    body += chunk;
+    if (handled) return;
     let request: IslandRequest;
     try {
       request = JSON.parse(body);
     } catch {
-      socket.end();
-      return;
+      return; // not all of it yet
     }
+    handled = true;
     received.push(request);
     if (
       request.hook_event_name !== "PermissionRequest"
@@ -73,6 +79,9 @@ const island = createServer((socket) => {
       return;
     }
     socket.end(JSON.stringify(answer));
+  });
+  socket.on("end", () => {
+    if (!handled) socket.end();
   });
 });
 await new Promise<void>((resolve) => island.listen(socketPath, resolve));
