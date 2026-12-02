@@ -155,6 +155,43 @@ enum SessionListOrdering {
         }
         return rank
     }
+
+    /// "Only list Claude Desktop sessions" (Settings → Appearance): a Claude
+    /// Code session stays on the list only when it runs inside the Claude
+    /// desktop app — a Code-tab session (it carries the app's host session
+    /// id) or a Cowork one (its host bundle is the app). Terminal, IDE and
+    /// headless (`claude -p`) runs drop off. Other agents are not what the
+    /// switch is about and stay listed.
+    static func isListed(_ session: SessionSnapshot, desktopOnly: Bool) -> Bool {
+        guard desktopOnly, session.isClaude else { return true }
+        return session.claudeDesktopSessionId != nil
+            || session.termBundleId == AppState.claudeDesktopBundleId
+    }
+
+    /// The sessions the expanded list shows. With `desktopOnly`, a session
+    /// `isListed` leaves out still shows while it needs the user — a request
+    /// of its waits (`requestSessionIds`) or it waits on one elsewhere — so
+    /// it is answered in the list like any other, whatever opens by itself.
+    /// A child session (#378) goes with the session that spawned it: a
+    /// Code-tab session's child is part of the work the user listed.
+    static func listedIds(
+        _ sessions: [String: SessionSnapshot],
+        desktopOnly: Bool,
+        requestSessionIds: Set<String>
+    ) -> Set<String> {
+        guard desktopOnly else { return Set(sessions.keys) }
+        return Set(sessions.keys.filter { isShown($0, in: sessions, requestSessionIds: requestSessionIds) })
+    }
+
+    /// `listedIds` for one session, with the switch on.
+    static func isShown(_ id: String, in sessions: [String: SessionSnapshot], requestSessionIds: Set<String>) -> Bool {
+        guard let session = sessions[id] else { return false }
+        let parentIsListed = session.parentSessionId
+            .flatMap { sessions[$0] }
+            .map { isListed($0, desktopOnly: true) } ?? false
+        return isListed(session, desktopOnly: true) || parentIsListed
+            || requestSessionIds.contains(id) || SessionCardStatus(session) == .needsYou
+    }
 }
 
 /// "Group by status" sections.
@@ -278,13 +315,39 @@ struct SessionOrderFreeze: Equatable {
 }
 
 extension AppState {
-    /// Session ids in the expanded list's live (unfrozen) order.
-    func sessionListOrder() -> [String] {
+    /// Whether "Only list Claude Desktop sessions" is on.
+    nonisolated static func listsOnlyClaudeDesktopSessions(_ defaults: UserDefaults = .standard) -> Bool {
+        defaults.bool(forKey: SettingsKey.listOnlyClaudeDesktopSessions)
+    }
+
+    /// Session ids in the expanded list's live (unfrozen) order. With
+    /// `desktopOnly`, Claude Code sessions run outside the desktop app are
+    /// left out (`SessionListOrdering.isListed`).
+    func sessionListOrder(desktopOnly: Bool = AppState.listsOnlyClaudeDesktopSessions()) -> [String] {
         let rank = SessionListOrdering.requestRank(
             permissionSessionIds: permissionQueue.map { $0.event.sessionId ?? "default" },
             questionSessionIds: questionQueue.map { $0.event.sessionId ?? "default" }
         )
-        return SessionListOrdering.order(sessions, requestRank: rank)
+        guard desktopOnly else { return SessionListOrdering.order(sessions, requestRank: rank) }
+        let listed = listedSessionIds(desktopOnly: true)
+        return SessionListOrdering.order(sessions.filter { listed.contains($0.key) }, requestRank: rank)
+    }
+
+    /// The sessions the expanded list shows (`SessionListOrdering.listedIds`).
+    func listedSessionIds(desktopOnly: Bool = AppState.listsOnlyClaudeDesktopSessions()) -> Set<String> {
+        SessionListOrdering.listedIds(sessions, desktopOnly: desktopOnly, requestSessionIds: requestSessionIds)
+    }
+
+    /// Whether the expanded list shows `sessionId` — always, with the switch off.
+    func isInSessionList(_ sessionId: String) -> Bool {
+        guard Self.listsOnlyClaudeDesktopSessions() else { return true }
+        return SessionListOrdering.isShown(sessionId, in: sessions, requestSessionIds: requestSessionIds)
+    }
+
+    /// Sessions with an approval or a question queued.
+    private var requestSessionIds: Set<String> {
+        Set(permissionQueue.map { $0.event.sessionId ?? "default" }
+            + questionQueue.map { $0.event.sessionId ?? "default" })
     }
 }
 

@@ -46,15 +46,18 @@ enum NotchHoverInteraction {
     static let prehoverWidthDelta: CGFloat = 7
     static let prehoverScale: CGFloat = 1.004
 
-    /// User-tunable range for `expandDelay` (Settings → Behavior). Below 0.1s
-    /// every pass of the pointer toward the menu bar would pop the panel open;
-    /// past 1s the island stops feeling like it responds to hover at all.
-    static let expandDelayRange: ClosedRange<TimeInterval> = 0.1...1.0
+    /// User-tunable range for `expandDelay` (Settings → Behavior). 0 opens the
+    /// list as the pointer arrives, for those who want that; every pass of
+    /// the pointer toward the menu bar then opens it too, which is why the
+    /// default waits. Past 1s the island stops feeling like it responds to
+    /// hover at all.
+    static let expandDelayRange: ClosedRange<TimeInterval> = 0...1.0
     static let expandDelayStep: TimeInterval = 0.05
 
     /// The stored preference, clamped into `expandDelayRange`. A value written
-    /// by hand (`defaults write`) or a corrupt one must never yield a zero or
-    /// negative timer interval, so non-finite input falls back to the default.
+    /// by hand (`defaults write`) or a corrupt one must never yield a negative
+    /// timer interval (0 means no timer: the list opens on entry), so
+    /// non-finite input falls back to the default.
     static func expandDelay(forSetting raw: Double) -> TimeInterval {
         guard raw.isFinite else { return expandDelay }
         return min(max(raw, expandDelayRange.lowerBound), expandDelayRange.upperBound)
@@ -250,6 +253,36 @@ struct NotchPanelView: View {
             hasNotch: hasNotch,
             spareWidth: maxPanelWidth - collapsedBarWidth
         )
+    }
+
+    /// Opens the session list from a hover: once the delay has run, or as
+    /// the pointer arrives at 0.00 s.
+    private func expandOnHover() {
+        // Guard: mouse may have left during the delay
+        guard isHovered else { return }
+        guard NotchHoverInteraction.hoverExpansionMayReplace(appState.surface) else { return }
+        if hapticOnHover {
+            let performer = NSHapticFeedbackManager.defaultPerformer
+            switch hapticIntensity {
+            case 3: // strong: two taps
+                performer.perform(.levelChange, performanceTime: .now)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                    performer.perform(.levelChange, performanceTime: .now)
+                }
+            case 2: // medium
+                performer.perform(.levelChange, performanceTime: .default)
+            default: // light
+                performer.perform(.alignment, performanceTime: .default)
+            }
+        }
+        hoverPhase = NotchHoverInteraction.nextPhase(from: hoverPhase, event: .expandDelayElapsed)
+        withAnimation(NotchAnimation.open) {
+            appState.surface = .sessionList
+            appState.cancelCompletionQueue()
+            if appState.activeSessionId == nil {
+                appState.activeSessionId = appState.sessions.keys.sorted().first
+            }
+        }
     }
 
     var body: some View {
@@ -505,43 +538,23 @@ struct NotchPanelView: View {
 
                 isHovered = hovering
                 if hovering {
-                    // Immediate lightweight acknowledgement; a quick pass-through
-                    // only ever plays this first stage and reverses.
-                    withAnimation(NotchAnimation.hoverPrehover) {
-                        hoverPhase = NotchHoverInteraction.nextPhase(from: hoverPhase, event: .mouseEntered)
-                    }
-                    // Delay full expansion to avoid accidental triggers
                     hoverTimer?.invalidate()
-                    hoverTimer = Timer.scheduledTimer(
-                        withTimeInterval: NotchHoverInteraction.expandDelay(forSetting: hoverExpandDelay),
-                        repeats: false
-                    ) { _ in
-                        Task { @MainActor in
-                            // Guard: mouse may have left during the delay
-                            guard isHovered else { return }
-                            guard NotchHoverInteraction.hoverExpansionMayReplace(appState.surface) else { return }
-                            if hapticOnHover {
-                                let performer = NSHapticFeedbackManager.defaultPerformer
-                                switch hapticIntensity {
-                                case 3: // strong: two taps
-                                    performer.perform(.levelChange, performanceTime: .now)
-                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                                        performer.perform(.levelChange, performanceTime: .now)
-                                    }
-                                case 2: // medium
-                                    performer.perform(.levelChange, performanceTime: .default)
-                                default: // light
-                                    performer.perform(.alignment, performanceTime: .default)
-                                }
-                            }
-                            hoverPhase = NotchHoverInteraction.nextPhase(from: hoverPhase, event: .expandDelayElapsed)
-                            withAnimation(NotchAnimation.open) {
-                                appState.surface = .sessionList
-                                appState.cancelCompletionQueue()
-                                if appState.activeSessionId == nil {
-                                    appState.activeSessionId = appState.sessions.keys.sorted().first
-                                }
-                            }
+                    let delay = NotchHoverInteraction.expandDelay(forSetting: hoverExpandDelay)
+                    if delay == 0 {
+                        // 0.00 s: the list opens as the pointer arrives, so there
+                        // is no wait to acknowledge. It still opens the usual way.
+                        hoverTimer = nil
+                        hoverPhase = NotchHoverInteraction.nextPhase(from: hoverPhase, event: .mouseEntered)
+                        expandOnHover()
+                    } else {
+                        // Immediate lightweight acknowledgement; a quick pass-through
+                        // only ever plays this first stage and reverses.
+                        withAnimation(NotchAnimation.hoverPrehover) {
+                            hoverPhase = NotchHoverInteraction.nextPhase(from: hoverPhase, event: .mouseEntered)
+                        }
+                        // Delay full expansion to avoid accidental triggers
+                        hoverTimer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { _ in
+                            Task { @MainActor in expandOnHover() }
                         }
                     }
                 } else {
@@ -612,6 +625,7 @@ private struct CompactLeftWing: View {
     @AppStorage(SettingsKey.defaultSource) private var settingsDefaultSource = SettingsDefaults.defaultSource
     @AppStorage(SettingsKey.showClaudeQuota) private var showClaudeQuota = SettingsDefaults.showClaudeQuota
     @AppStorage(SettingsKey.claudeQuotaChip) private var claudeQuotaChip = SettingsDefaults.claudeQuotaChip
+    @AppStorage(SettingsKey.mascotStyle) private var mascotStyle = SettingsDefaults.mascotStyle
 
     private var displaySession: SessionSnapshot? {
         let sid = appState.rotatingSessionId ?? appState.activeSessionId ?? appState.sessions.keys.sorted().first
@@ -635,6 +649,18 @@ private struct CompactLeftWing: View {
     }
     private var displayStatus: AgentStatus { displaySession?.status ?? .idle }
     private var liveTool: String? { displaySession?.currentTool }
+    /// The Pixel critter's done / error poses (`MascotOutcome.collapsed`):
+    /// error while the shown session sits idle after a failed turn, done
+    /// while the completion glance shows and nothing is running or waiting.
+    /// Classic reads neither, so it doesn't redraw on them.
+    private var displayOutcome: MascotOutcome? {
+        guard MascotStyle(setting: mascotStyle) == .critter else { return nil }
+        return MascotOutcome.collapsed(
+            status: displayStatus,
+            lastTurnFailed: displaySession?.lastTurnFailed == true,
+            completionGlance: appState.glanceCompletionActive
+        )
+    }
     @State private var shownTool: String?
     @State private var lingerTimer: Timer?
 
@@ -646,7 +672,7 @@ private struct CompactLeftWing: View {
                     SessionGroupingTabs(mode: $groupingMode)
                 }
             } else {
-                MascotView(source: displaySource, status: displayStatus, size: mascotSize)
+                MascotView(source: displaySource, status: displayStatus, size: mascotSize, outcome: displayOutcome)
                     .id(displaySource)
                     .transition(.opacity)
                     .animation(.easeInOut(duration: 0.3), value: displaySource)
@@ -790,6 +816,7 @@ private struct CompactRightWing: View {
     @ObservedObject private var l10n = L10n.shared
     @AppStorage(SettingsKey.soundEnabled) private var soundEnabled = SettingsDefaults.soundEnabled
     @AppStorage(SettingsKey.showToolStatus) private var showToolStatus = SettingsDefaults.showToolStatus
+    @AppStorage(SettingsKey.showSessionDots) private var showSessionDots = SettingsDefaults.showSessionDots
     @AppStorage(SettingsKey.quietHoursEnabled) private var quietHoursEnabled = SettingsDefaults.quietHoursEnabled
     @AppStorage(SettingsKey.quietHoursStart) private var quietHoursStart = SettingsDefaults.quietHoursStart
     @AppStorage(SettingsKey.quietHoursEnd) private var quietHoursEnd = SettingsDefaults.quietHoursEnd
@@ -863,7 +890,10 @@ private struct CompactRightWing: View {
                         .modifier(WaitingBadgePulse())
                 }
 
-                if showToolStatus {
+                if showSessionDots {
+                    // One dot per session in its status colour, in place of the count.
+                    CompactSessionDots(appState: appState)
+                } else if showToolStatus {
                     // Detailed mode: session count (project name is shown in center on non-notch)
                     HStack(spacing: 1) {
                         let active = appState.activeSessionCount
@@ -1019,7 +1049,7 @@ private struct CompactToolStatus: View {
         let folder = displaySession?.cwd.flatMap { $0.isEmpty ? nil : ($0 as NSString).lastPathComponent }
         return SessionHeadline.contextLabel(
             projectName: folder,
-            sessionLabel: displaySession?.sessionLabel,
+            session: displaySession,
             showProjectName: showProjectName
         )
     }
@@ -1181,6 +1211,10 @@ private struct ExpandedHeaderControls: View {
                                 tooltip: l10n["remove_idle_sessions_help"],
                                 accessibilityTitle: l10n["remove_idle_sessions"]) {
                     appState.toggleIdleSessionRemovalRequest()
+                    // A confirmation Esc cancels: the island takes the
+                    // keyboard for it, or the Esc goes to the app in front
+                    // (in a terminal, it stops the agent's turn).
+                    if appState.pendingIdleSessionRemoval != nil { PanelKeyboard.take() }
                 }
                 .accessibilityIdentifier("removeIdleSessions")
                 .transition(.opacity)
@@ -2032,7 +2066,7 @@ private struct NotchCardContextRow: View {
             }
             if let label = SessionHeadline.contextLabel(
                 projectName: cwd.map { ($0 as NSString).lastPathComponent },
-                sessionLabel: session?.sessionLabel,
+                session: session,
                 showProjectName: showProjectName
             ) {
                 Text(label)
@@ -2661,7 +2695,15 @@ private struct QuestionBar: View {
                             }
                         }
                         .padding(.horizontal, 14)
-                        .onAppear { otherFocused = true }
+                        .onAppear {
+                            // Same rule as the card's own field (#297). Picking
+                            // "Other" handed the island the keyboard; a card
+                            // rebuilt with "Other" open doesn't take it back.
+                            let panelIsKey = (NSApp.delegate as? AppDelegate)?.panelController?.isPanelKeyWindow ?? false
+                            if NotchCardFocusPolicy.shouldFocusQuestionFieldOnAppear(panelIsKeyWindow: panelIsKey) {
+                                otherFocused = true
+                            }
+                        }
                     }
                 }
                 .padding(.horizontal, 14)
@@ -2700,15 +2742,27 @@ private struct QuestionBar: View {
             MultiSelectRow(index: -1, label: L10n.shared["other"], description: nil,
                            isChecked: wizard.showOtherInput, accent: cyan, type: type) {
                 wizard.showOtherInput.toggle()
-                if !wizard.showOtherInput { wizard.otherText = "" }
+                if wizard.showOtherInput {
+                    takeKeyboardForOther()
+                } else {
+                    wizard.otherText = ""
+                }
             }
         } else {
             OptionRow(index: -1, label: L10n.shared["other"], description: nil,
                       isSelected: wizard.showOtherInput, accent: cyan, type: type) {
                 wizard.showOtherInput = true
                 wizard.selectedIndex = nil
+                takeKeyboardForOther()
             }
         }
+    }
+
+    /// Picking "Other" is asking to type: the island takes the keyboard and
+    /// the field the caret (a field just shown takes it as it appears).
+    private func takeKeyboardForOther() {
+        PanelKeyboard.take()
+        otherFocused = true
     }
 
     // MARK: - Navigation
@@ -2967,6 +3021,7 @@ private struct SessionListView: View {
     @AppStorage(SettingsKey.sessionListDensity) private var densityRaw = SettingsDefaults.sessionListDensity
     @AppStorage(SettingsKey.contentFontSize) private var contentFontSize = SettingsDefaults.contentFontSize
     @AppStorage(SettingsKey.showProjectName) private var showProjectName = SettingsDefaults.showProjectName
+    @AppStorage(SettingsKey.listOnlyClaudeDesktopSessions) private var desktopOnly = SettingsDefaults.listOnlyClaudeDesktopSessions
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Natural height of the session cards, scrolling or not.
     @State private var contentHeight: CGFloat = 0
@@ -2996,7 +3051,7 @@ private struct SessionListView: View {
     /// Needs-you first, then working, then the rest by recent activity —
     /// held in place while the pointer is over the list.
     private var orderedSessionIds: [String] {
-        orderFreeze.apply(appState.sessionListOrder())
+        orderFreeze.apply(appState.sessionListOrder(desktopOnly: desktopOnly))
     }
 
     private var groupedSessions: [(header: String, source: String?, ids: [String])] {
@@ -3121,12 +3176,16 @@ private struct SessionListView: View {
                 }
             }
 
-            // "Show all sessions" — hover with delay to expand
-            if onlySessionId != nil && appState.sessions.count > 1 {
-                SessionsExpandLink(count: appState.sessions.count) {
-                    withAnimation(NotchAnimation.open) {
-                        appState.surface = .sessionList
-                        appState.cancelCompletionQueue()
+            // "Show all sessions" — hover with delay to expand. It counts
+            // what the list will show ("Only list Claude Desktop sessions").
+            if let only = onlySessionId {
+                let listed = appState.listedSessionIds(desktopOnly: desktopOnly)
+                if !listed.subtracting([only]).isEmpty {
+                    SessionsExpandLink(count: listed.count) {
+                        withAnimation(NotchAnimation.open) {
+                            appState.surface = .sessionList
+                            appState.cancelCompletionQueue()
+                        }
                     }
                 }
             }
@@ -3147,7 +3206,7 @@ private struct SessionListView: View {
             thawTask = nil
             if inside {
                 orderFreeze.freeze(
-                    appState.sessionListOrder(),
+                    appState.sessionListOrder(desktopOnly: desktopOnly),
                     statuses: appState.sessions.mapValues(\.status)
                 )
             } else {
@@ -3330,7 +3389,7 @@ struct QuotaChipWidthKey: PreferenceKey {
 /// How the collapsed bar makes room for its right wing on a notched screen.
 ///
 /// The right wing (quiet-hours moon, completion dot, question badge, session
-/// count) sits at the bar's right end, and whatever it is wider than its room
+/// count or session dots) sits at the bar's right end, and whatever it is wider than its room
 /// reaches back under the notch. Its room is a wing plus half the status
 /// reserve — enough for the count and one badge. With tool status in simple
 /// mode nothing else pads it, so a waiting question's badge slid under the
@@ -3351,6 +3410,96 @@ struct CompactRightWingWidthKey: PreferenceKey {
     static let defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
         value = Swift.max(value, nextValue())
+    }
+}
+
+/// What the collapsed right wing draws for its sessions when session dots are
+/// on: one dot each, in the session list's order, up to `maxDots`, then a
+/// `+N` for the rest. A dot is filled in the session's status colour while
+/// the session is doing something or wants something — needs you, working,
+/// thinking, failed — and a grey ring while it rests (idle, done, or stopped
+/// by you), so a row of finished sessions stays quiet and the ones that
+/// matter stand out.
+enum CompactSessionDotsLayout {
+    static let maxDots = 8
+
+    struct Dot: Equatable, Identifiable {
+        let id: String
+        let status: SessionCardStatus
+
+        var isFilled: Bool { CompactSessionDotsLayout.isFilled(status) }
+    }
+
+    struct Model: Equatable {
+        let dots: [Dot]
+        /// Sessions past `maxDots`, shown as `+N`; 0 draws no label.
+        let overflow: Int
+    }
+
+    /// A turn you interrupted rests like a finished one: its coral is a
+    /// shade off the needs-you orange, and at 6pt the two read as one.
+    static func isFilled(_ status: SessionCardStatus) -> Bool {
+        switch status {
+        case .idle, .done, .stopped: return false
+        case .needsYou, .working, .thinking, .error: return true
+        }
+    }
+
+    /// The tooltip and VoiceOver label: a line per session in the dots'
+    /// order, with the word its card shows. The colour alone doesn't say
+    /// which dot is which session, or what a dot means to someone who can't
+    /// tell the hues apart.
+    static func summary(_ sessions: [(name: String, status: SessionCardStatus)]) -> String {
+        sessions.map { "\($0.name) · \($0.status.label)" }.joined(separator: "\n")
+    }
+
+    /// - Parameter sessions: session ids and statuses in the list's order.
+    static func model(_ sessions: [(id: String, status: SessionCardStatus)], maxDots: Int = maxDots) -> Model {
+        let shown = sessions.prefix(Swift.max(0, maxDots)).map { Dot(id: $0.id, status: $0.status) }
+        return Model(dots: shown, overflow: sessions.count - shown.count)
+    }
+}
+
+/// The collapsed right wing's session dots (`CompactSessionDotsLayout`). It
+/// sits inside the wing, so the wing's measured width
+/// (`CompactRightWingWidthKey`) covers it and the bar makes room for a long
+/// row the same way it does for a badge.
+private struct CompactSessionDots: View {
+    var appState: AppState
+    /// The summary spells out each status in the island's language.
+    @ObservedObject private var l10n = L10n.shared
+
+    private static let dotSize: CGFloat = 6
+
+    var body: some View {
+        let sessions = appState.sessionListOrder().compactMap { id in
+            appState.sessions[id].map { (id: id, session: $0, status: SessionCardStatus($0)) }
+        }
+        let model = CompactSessionDotsLayout.model(sessions.map { (id: $0.id, status: $0.status) })
+        let summary = CompactSessionDotsLayout.summary(sessions.map {
+            (name: $0.session.headline(showProjectName: true).text, status: $0.status)
+        })
+        HStack(spacing: 3) {
+            ForEach(model.dots) { dot in
+                if dot.isFilled {
+                    Circle()
+                        .fill(dot.status.color)
+                        .frame(width: Self.dotSize, height: Self.dotSize)
+                } else {
+                    Circle()
+                        .strokeBorder(.white.opacity(0.45), lineWidth: 1)
+                        .frame(width: Self.dotSize, height: Self.dotSize)
+                }
+            }
+            if model.overflow > 0 {
+                Text("+\(model.overflow)")
+                    .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.6))
+            }
+        }
+        .help(summary)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(summary)
     }
 }
 

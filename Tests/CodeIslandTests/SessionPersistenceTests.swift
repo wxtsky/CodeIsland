@@ -3,6 +3,28 @@ import XCTest
 import CodeIslandCore
 
 final class SessionPersistenceTests: XCTestCase {
+    /// A Gemini Desktop card has no process and no prompt, which restore
+    /// otherwise takes for a finished card with nothing to show.
+    @MainActor
+    func testRestoresGeminiConversationCards() {
+        defer { SessionPersistence.clear() }
+        var card = SessionSnapshot()
+        card.source = "gemini"
+        card.termBundleId = GeminiDesktop.bundleID
+        card.sessionTitle = "Research"
+        card.lastAssistantMessage = "Latest answer"
+
+        let id = GeminiDesktop.conversationSessionPrefix + "restored"
+        SessionPersistence.save([id: card])
+
+        let state = AppState()
+        state.restoreSessions()
+        XCTAssertEqual(state.sessions[id]?.lastAssistantMessage, "Latest answer")
+        XCTAssertEqual(state.geminiConversationIDsByTitle, ["Research": id])
+        state.sessions[GeminiDesktop.conversationSessionPrefix + "another"] = card
+        XCTAssertNil(state.geminiConversationIDsByTitle["Research"])
+    }
+
     func testPersistedSessionDecodesWithoutCliStartTimeForBackwardCompatibility() throws {
         let json = """
         {
@@ -36,6 +58,26 @@ final class SessionPersistenceTests: XCTestCase {
         XCTAssertEqual(session.sessionId, "session-1")
         XCTAssertEqual(session.cliPid, 123)
         XCTAssertNil(session.cliStartTime)
+        XCTAssertNil(session.kittyListenOn)
+    }
+
+    /// kitty's socket is kept with the card, so a card restored after a
+    /// relaunch can still switch to its tab.
+    func testKittySocketSurvivesASaveAndLoad() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("persist-kitty-\(UUID().uuidString)").path
+        defer { try? FileManager.default.removeItem(atPath: directory) }
+        var session = SessionSnapshot()
+        session.source = "claude"
+        session.kittyWindowId = "4"
+        session.kittyListenOn = "unix:/tmp/kitty-9001"
+
+        SessionPersistence.save(["s-kitty": session], directory: directory)
+        let loaded = SessionPersistence.load(directory: directory)
+
+        XCTAssertEqual(loaded.count, 1)
+        XCTAssertEqual(loaded.first?.kittyWindowId, "4")
+        XCTAssertEqual(loaded.first?.kittyListenOn, "unix:/tmp/kitty-9001")
     }
 
     func testPersistedSessionRoundTripPreservesCliStartTime() throws {
