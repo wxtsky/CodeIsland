@@ -146,6 +146,11 @@ public struct SessionSnapshot: Sendable {
     public var itermSessionId: String?  // iTerm2 session ID for direct activation
     public var ttyPath: String?         // /dev/ttys00X
     public var kittyWindowId: String?   // Kitty window ID for precise focus
+    /// kitty's remote-control socket (`KITTY_LISTEN_ON`). kitty creates it only
+    /// when the user set both `allow_remote_control` and `listen_on`; from
+    /// outside kitty it is the one address `kitten @ --to` can reach, and it is
+    /// per instance, so it cannot be guessed from the window id.
+    public var kittyListenOn: String?
     public var tmuxPane: String?        // tmux pane identifier (%0, %1, etc.)
     public var tmuxClientTty: String?   // tmux client TTY for real terminal detection
     public var tmuxEnv: String?         // raw TMUX env var (socket info for non-default tmux server)
@@ -155,6 +160,8 @@ public struct SessionSnapshot: Sendable {
     public var zellijPaneId: String?    // Zellij pane id (numeric string) from ZELLIJ_PANE_ID env var
     public var zellijSessionName: String? // Zellij session name from ZELLIJ_SESSION_NAME env var
     public var weztermPaneId: String?   // WezTerm / Kaku pane id (numeric string) from WEZTERM_PANE env var
+    public var ternPaneId: String?      // Tern block id (numeric string) from TERN_PANE env var; the argument `tern focus` takes
+    public var ternWindowKey: String?   // Tern window key from TERN_WINDOW_KEY env var (empty for the first window)
     public var herdrPaneId: String?       // Herdr pane identifier (wN:pN)
     public var herdrSocketPath: String?   // Owning Herdr server socket
     public var herdrBinaryPath: String?   // Herdr executable captured from pane env
@@ -842,6 +849,9 @@ public struct SessionSnapshot: Sendable {
         "cn.trae.app": "Trae CN",
         "com.qoder.ide": "Qoder IDE",
         "com.qoder.app": "Qoder",
+        // Qoder 国行 desktop is a separate install (`Qoder CN.app`) with its
+        // own bundle id; its hooks live under ~/.qoder-cn.
+        "com.qodercn.app": "Qoder CN",
         "com.factory.app": "Factory",
         "com.tencent.codebuddy": "CodeBuddy",
         "com.tencent.codebuddy.cn": "CodyBuddyCN",
@@ -852,6 +862,9 @@ public struct SessionSnapshot: Sendable {
         // Claude Code Desktop (#211): local Code-tab sessions run the same engine
         // and fire the same ~/.claude/settings.json hooks as the CLI.
         "com.anthropic.claudefordesktop": "Claude",
+        // DeepSeek Harness desktop: a session that carries the app's bundle id
+        // shows the app's name instead of a terminal badge.
+        "com.deepseek.dsh": "DeepSeek Harness",
         "com.alipay.dtcoder.ide": "AiWork",
         // Xiaomi MiMo desktop — mainland and overseas ("AI") editions are
         // separate installs with their own bundle ids.
@@ -869,6 +882,9 @@ public struct SessionSnapshot: Sendable {
         "com.qoder.ide": "qoder",
         // Qoder App is separate from the IDE, but shares its ~/.qoder hooks.
         "com.qoder.app": "qoder",
+        // Qoder CN desktop hooks share the `qoder-cli` source with the
+        // `qoderclicn` CLI (#289), matching their ~/.qoder-cn config root.
+        "com.qodercn.app": "qoder-cli",
         "com.factory.app": "droid",
         "com.tencent.codebuddy": "codebuddy",
         "com.tencent.codebuddy.cn": "codybuddycn",
@@ -886,6 +902,11 @@ public struct SessionSnapshot: Sendable {
         // plugin's events carry the app's __CFBundleIdentifier.
         "com.xiaomi.mimo.desktop": "mimo",
         "com.xiaomi.mimo.desktop-ai": "mimo",
+        // DeepSeek Harness desktop: `dsh` + com.deepseek.dsh is the app's own
+        // session. The dsh-island plugin sends no bundle id today, so
+        // TerminalActivator also takes a `dsh` session that names no terminal
+        // for the app (isDeepSeekHarnessDesktopSession).
+        "com.deepseek.dsh": "dsh",
     ]
 
     /// Source id for the native app that owns `bundleId`, if any.
@@ -981,6 +1002,7 @@ public struct SessionSnapshot: Sendable {
             if lower.contains("kitty") { return "Kitty" }
             if lower.contains("alacritty") { return "Alacritty" }
             if lower.contains("wezterm") { return "WezTerm" }
+            if lower == "so.stencil.tern" { return "Tern" }
             // IDE integrated terminals
             if lower.contains("vscode") || lower.contains("vscodium") { return "VS Code" }
             if lower == "com.trae.app" { return "Trae" }
@@ -1020,6 +1042,7 @@ public struct SessionSnapshot: Sendable {
         if lower.contains("warp") { return "Warp" }
         if lower.contains("alacritty") { return "Alacritty" }
         if lower.contains("kitty") { return "Kitty" }
+        if lower == "tern" { return "Tern" }
         if lower.contains("terminal") { return "Terminal" }
         return app
     }
@@ -1624,6 +1647,7 @@ private func applyHookEvent(
         if let ses = event.rawJSON["_iterm_session"] as? String, !ses.isEmpty { sessions[sessionId]?.itermSessionId = ses }
         if let tty = event.rawJSON["_tty"] as? String, !tty.isEmpty { sessions[sessionId]?.ttyPath = tty }
         if let kitty = event.rawJSON["_kitty_window"] as? String, !kitty.isEmpty { sessions[sessionId]?.kittyWindowId = kitty }
+        if let listenOn = event.rawJSON["_kitty_listen_on"] as? String, !listenOn.isEmpty { sessions[sessionId]?.kittyListenOn = listenOn }
         if let pane = event.rawJSON["_tmux_pane"] as? String, !pane.isEmpty { sessions[sessionId]?.tmuxPane = pane }
         if let tmuxTty = event.rawJSON["_tmux_client_tty"] as? String, !tmuxTty.isEmpty { sessions[sessionId]?.tmuxClientTty = tmuxTty }
         if let tmux = event.rawJSON["_tmux"] as? String, !tmux.isEmpty { sessions[sessionId]?.tmuxEnv = tmux }
@@ -1646,6 +1670,12 @@ private func applyHookEvent(
         }
         if let weztermPane = event.rawJSON["_wezterm_pane"] as? String, !weztermPane.isEmpty {
             sessions[sessionId]?.weztermPaneId = weztermPane
+        }
+        if let ternPane = event.rawJSON["_tern_pane"] as? String, !ternPane.isEmpty {
+            sessions[sessionId]?.ternPaneId = ternPane
+        }
+        if let ternWindowKey = event.rawJSON["_tern_window_key"] as? String, !ternWindowKey.isEmpty {
+            sessions[sessionId]?.ternWindowKey = ternWindowKey
         }
         applyHerdrRoute(into: &sessions, sessionId: sessionId, event: event)
         if let supersetWs = event.rawJSON["_superset_workspace_id"] as? String, !supersetWs.isEmpty {
@@ -1808,6 +1838,10 @@ private func applyEnvMetadata(into sessions: inout [String: SessionSnapshot], se
        let kitty = env["KITTY_WINDOW_ID"], !kitty.isEmpty {
         sessions[sessionId]?.kittyWindowId = kitty
     }
+    if sessions[sessionId]?.kittyListenOn == nil,
+       let listenOn = env["KITTY_LISTEN_ON"], !listenOn.isEmpty {
+        sessions[sessionId]?.kittyListenOn = listenOn
+    }
     if sessions[sessionId]?.tmuxEnv == nil,
        let tmux = env["TMUX"], !tmux.isEmpty {
         sessions[sessionId]?.tmuxEnv = tmux
@@ -1831,6 +1865,14 @@ private func applyEnvMetadata(into sessions: inout [String: SessionSnapshot], se
     if sessions[sessionId]?.zellijSessionName == nil,
        let name = env["ZELLIJ_SESSION_NAME"], !name.isEmpty {
         sessions[sessionId]?.zellijSessionName = name
+    }
+    if sessions[sessionId]?.ternPaneId == nil,
+       let pane = env["TERN_PANE"], !pane.isEmpty {
+        sessions[sessionId]?.ternPaneId = pane
+    }
+    if sessions[sessionId]?.ternWindowKey == nil,
+       let key = env["TERN_WINDOW_KEY"], !key.isEmpty {
+        sessions[sessionId]?.ternWindowKey = key
     }
     if sessions[sessionId]?.weztermPaneId == nil,
        let pane = env["WEZTERM_PANE"], !pane.isEmpty {
@@ -2105,6 +2147,9 @@ public func extractMetadata(into sessions: inout [String: SessionSnapshot], sess
     if let kitty = event.rawJSON["_kitty_window"] as? String, !kitty.isEmpty {
         sessions[sessionId]?.kittyWindowId = kitty
     }
+    if let listenOn = event.rawJSON["_kitty_listen_on"] as? String, !listenOn.isEmpty {
+        sessions[sessionId]?.kittyListenOn = listenOn
+    }
     if let pane = event.rawJSON["_tmux_pane"] as? String, !pane.isEmpty {
         sessions[sessionId]?.tmuxPane = pane
     }
@@ -2149,6 +2194,13 @@ public func extractMetadata(into sessions: inout [String: SessionSnapshot], sess
     // WezTerm / Kaku pane id (injected by bridge from WEZTERM_PANE env var)
     if let weztermPane = event.rawJSON["_wezterm_pane"] as? String, !weztermPane.isEmpty {
         sessions[sessionId]?.weztermPaneId = weztermPane
+    }
+    // Tern block / window (injected by bridge from TERN_PANE / TERN_WINDOW_KEY env vars)
+    if let ternPane = event.rawJSON["_tern_pane"] as? String, !ternPane.isEmpty {
+        sessions[sessionId]?.ternPaneId = ternPane
+    }
+    if let ternWindowKey = event.rawJSON["_tern_window_key"] as? String, !ternWindowKey.isEmpty {
+        sessions[sessionId]?.ternWindowKey = ternWindowKey
     }
     applyHerdrRoute(into: &sessions, sessionId: sessionId, event: event)
     // Superset workspace / pane (injected by bridge from SUPERSET_* env vars). Presence routes

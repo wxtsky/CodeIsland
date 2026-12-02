@@ -1181,6 +1181,10 @@ private struct ExpandedHeaderControls: View {
                                 tooltip: l10n["remove_idle_sessions_help"],
                                 accessibilityTitle: l10n["remove_idle_sessions"]) {
                     appState.toggleIdleSessionRemovalRequest()
+                    // A confirmation Esc cancels: the island takes the
+                    // keyboard for it, or the Esc goes to the app in front
+                    // (in a terminal, it stops the agent's turn).
+                    if appState.pendingIdleSessionRemoval != nil { PanelKeyboard.take() }
                 }
                 .accessibilityIdentifier("removeIdleSessions")
                 .transition(.opacity)
@@ -2661,7 +2665,15 @@ private struct QuestionBar: View {
                             }
                         }
                         .padding(.horizontal, 14)
-                        .onAppear { otherFocused = true }
+                        .onAppear {
+                            // Same rule as the card's own field (#297). Picking
+                            // "Other" handed the island the keyboard; a card
+                            // rebuilt with "Other" open doesn't take it back.
+                            let panelIsKey = (NSApp.delegate as? AppDelegate)?.panelController?.isPanelKeyWindow ?? false
+                            if NotchCardFocusPolicy.shouldFocusQuestionFieldOnAppear(panelIsKeyWindow: panelIsKey) {
+                                otherFocused = true
+                            }
+                        }
                     }
                 }
                 .padding(.horizontal, 14)
@@ -2700,15 +2712,27 @@ private struct QuestionBar: View {
             MultiSelectRow(index: -1, label: L10n.shared["other"], description: nil,
                            isChecked: wizard.showOtherInput, accent: cyan, type: type) {
                 wizard.showOtherInput.toggle()
-                if !wizard.showOtherInput { wizard.otherText = "" }
+                if wizard.showOtherInput {
+                    takeKeyboardForOther()
+                } else {
+                    wizard.otherText = ""
+                }
             }
         } else {
             OptionRow(index: -1, label: L10n.shared["other"], description: nil,
                       isSelected: wizard.showOtherInput, accent: cyan, type: type) {
                 wizard.showOtherInput = true
                 wizard.selectedIndex = nil
+                takeKeyboardForOther()
             }
         }
+    }
+
+    /// Picking "Other" is asking to type: the island takes the keyboard and
+    /// the field the caret (a field just shown takes it as it appears).
+    private func takeKeyboardForOther() {
+        PanelKeyboard.take()
+        otherFocused = true
     }
 
     // MARK: - Navigation
