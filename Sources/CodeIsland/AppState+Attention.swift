@@ -21,11 +21,17 @@ extension AppState {
         return AttentionContext(
             sounds: sounds.preferences,
             soundHold: sounds.hold,
-            completionStyle: Self.completionStyle(),
+            // Permission-only mode pops nothing for a finished turn: no card,
+            // no glance dot, and no follow-up that would open the island later.
+            // Nor does a session "Only list Claude Desktop sessions" leaves off
+            // the list: its card, its glance dot and their follow-up would point
+            // at a row that isn't there. Its sound and push are as before; its
+            // requests still surface.
+            completionStyle: Self.permissionOnlyMode() || !isInSessionList(sessionId) ? .off : Self.completionStyle(),
             pushEnabled: PushNotifier.shared.isEnabled,
             sessionInFront: { [weak self] in
                 guard let self else { return false }
-                return !self.shouldAutoOpenPendingSurface(for: sessionId, isTerminalFrontmost: terminalFrontmost)
+                return self.isSmartSuppressed(sessionId: sessionId, isTerminalFrontmost: terminalFrontmost)
             }
         )
     }

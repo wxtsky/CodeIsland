@@ -128,11 +128,20 @@ struct DiagnosticsExporter {
                 "hideWhenNoSession": UserDefaults.standard.bool(forKey: SettingsKey.hideWhenNoSession),
                 "collapseOnMouseLeave": UserDefaults.standard.bool(forKey: SettingsKey.collapseOnMouseLeave),
                 "smartSuppress": UserDefaults.standard.bool(forKey: SettingsKey.smartSuppress),
+                "permissionOnlyMode": UserDefaults.standard.bool(forKey: SettingsKey.permissionOnlyMode),
                 "sessionTimeout": UserDefaults.standard.integer(forKey: SettingsKey.sessionTimeout),
                 "maxVisibleSessions": UserDefaults.standard.integer(forKey: SettingsKey.maxVisibleSessions),
+                "listOnlyClaudeDesktopSessions": UserDefaults.standard.bool(forKey: SettingsKey.listOnlyClaudeDesktopSessions),
                 "mascotSpeed": UserDefaults.standard.integer(forKey: SettingsKey.mascotSpeed),
+                "mascotStyle": UserDefaults.standard.string(forKey: SettingsKey.mascotStyle) ?? SettingsDefaults.mascotStyle,
+                "showSessionDots": UserDefaults.standard.bool(forKey: SettingsKey.showSessionDots),
+                "showCodexLimits": UserDefaults.standard.bool(forKey: SettingsKey.showCodexLimits),
                 "displayChoice": UserDefaults.standard.string(forKey: SettingsKey.displayChoice) ?? "auto",
+                "keepAwakeMode": UserDefaults.standard.string(forKey: SettingsKey.keepAwakeMode) ?? SettingsDefaults.keepAwakeMode,
+                "trackGeminiDesktop": UserDefaults.standard.bool(forKey: SettingsKey.trackGeminiDesktop),
             ],
+            // Gemini Desktop and Warp's tab switching need it.
+            "accessibilityTrusted": AXIsProcessTrusted(),
         ]
     }
 

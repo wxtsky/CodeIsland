@@ -16,13 +16,26 @@ enum SessionTitleStore {
         }
     }
 
-    static func title(for sessionId: String, provider: String, cwd: String? = nil) -> ResolvedSessionTitle? {
+    static func title(
+        for sessionId: String,
+        provider: String,
+        cwd: String? = nil,
+        transcriptPath: String? = nil,
+        claudeDesktopSessionId: String? = nil,
+        desktopTitles: ClaudeDesktopTitles = .shared
+    ) -> ResolvedSessionTitle? {
         switch provider {
         case "codex":
             guard let title = codexThreadName(sessionId: sessionId) else { return nil }
             return ResolvedSessionTitle(title: title, source: .codexThreadName)
         case "claude":
-            return claudeTitle(sessionId: sessionId, cwd: cwd)
+            // A Code-tab session's title is what the Claude app's sidebar
+            // shows, renames included; any other session reads its transcript.
+            if let claudeDesktopSessionId,
+               let title = desktopTitles.title(hostSessionId: claudeDesktopSessionId, cliSessionId: sessionId) {
+                return ResolvedSessionTitle(title: title, source: .claudeDesktopTitle)
+            }
+            return claudeTitle(sessionId: sessionId, cwd: cwd, transcriptPath: transcriptPath)
         default:
             return nil
         }
@@ -72,13 +85,19 @@ enum SessionTitleStore {
         return latestMatch?.title
     }
 
-    static func claudeTitle(sessionId: String, cwd: String?) -> ResolvedSessionTitle? {
-        guard let cwd else { return nil }
-
-        let projectDir = cwd.claudeProjectDirEncoded()
-        // The transcript sits under whichever config dir (account) ran it.
-        guard let path = ClaudeConfigPaths.transcriptPath(projectDir: projectDir, sessionId: sessionId),
-              let handle = FileHandle(forReadingAtPath: path) else {
+    static func claudeTitle(sessionId: String, cwd: String?, transcriptPath: String? = nil) -> ResolvedSessionTitle? {
+        // The hook's transcript_path first: a session whose cwd changed keeps
+        // its transcript under the project dir it started in.
+        let path: String?
+        if let transcriptPath, FileManager.default.fileExists(atPath: transcriptPath) {
+            path = transcriptPath
+        } else if let cwd {
+            // The transcript sits under whichever config dir (account) ran it.
+            path = ClaudeConfigPaths.transcriptPath(projectDir: cwd.claudeProjectDirEncoded(), sessionId: sessionId)
+        } else {
+            path = nil
+        }
+        guard let path, let handle = FileHandle(forReadingAtPath: path) else {
             return nil
         }
         defer { handle.closeFile() }

@@ -46,15 +46,18 @@ enum NotchHoverInteraction {
     static let prehoverWidthDelta: CGFloat = 7
     static let prehoverScale: CGFloat = 1.004
 
-    /// User-tunable range for `expandDelay` (Settings → Behavior). Below 0.1s
-    /// every pass of the pointer toward the menu bar would pop the panel open;
-    /// past 1s the island stops feeling like it responds to hover at all.
-    static let expandDelayRange: ClosedRange<TimeInterval> = 0.1...1.0
+    /// User-tunable range for `expandDelay` (Settings → Behavior). 0 opens the
+    /// list as the pointer arrives, for those who want that; every pass of
+    /// the pointer toward the menu bar then opens it too, which is why the
+    /// default waits. Past 1s the island stops feeling like it responds to
+    /// hover at all.
+    static let expandDelayRange: ClosedRange<TimeInterval> = 0...1.0
     static let expandDelayStep: TimeInterval = 0.05
 
     /// The stored preference, clamped into `expandDelayRange`. A value written
-    /// by hand (`defaults write`) or a corrupt one must never yield a zero or
-    /// negative timer interval, so non-finite input falls back to the default.
+    /// by hand (`defaults write`) or a corrupt one must never yield a negative
+    /// timer interval (0 means no timer: the list opens on entry), so
+    /// non-finite input falls back to the default.
     static func expandDelay(forSetting raw: Double) -> TimeInterval {
         guard raw.isFinite else { return expandDelay }
         return min(max(raw, expandDelayRange.lowerBound), expandDelayRange.upperBound)
@@ -256,6 +259,36 @@ struct NotchPanelView: View {
             hasNotch: hasNotch,
             spareWidth: maxPanelWidth - collapsedBarWidth
         )
+    }
+
+    /// Opens the session list from a hover: once the delay has run, or as
+    /// the pointer arrives at 0.00 s.
+    private func expandOnHover() {
+        // Guard: mouse may have left during the delay
+        guard isHovered else { return }
+        guard NotchHoverInteraction.hoverExpansionMayReplace(appState.surface) else { return }
+        if hapticOnHover {
+            let performer = NSHapticFeedbackManager.defaultPerformer
+            switch hapticIntensity {
+            case 3: // strong: two taps
+                performer.perform(.levelChange, performanceTime: .now)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                    performer.perform(.levelChange, performanceTime: .now)
+                }
+            case 2: // medium
+                performer.perform(.levelChange, performanceTime: .default)
+            default: // light
+                performer.perform(.alignment, performanceTime: .default)
+            }
+        }
+        hoverPhase = NotchHoverInteraction.nextPhase(from: hoverPhase, event: .expandDelayElapsed)
+        withAnimation(NotchAnimation.open) {
+            appState.surface = .sessionList
+            appState.cancelCompletionQueue()
+            if appState.activeSessionId == nil {
+                appState.activeSessionId = appState.sessions.keys.sorted().first
+            }
+        }
     }
 
     /// Keep the list's view graph and text measurements across hover cycles.
@@ -530,43 +563,23 @@ struct NotchPanelView: View {
 
                 isHovered = hovering
                 if hovering {
-                    // Immediate lightweight acknowledgement; a quick pass-through
-                    // only ever plays this first stage and reverses.
-                    withAnimation(NotchAnimation.hoverPrehover) {
-                        hoverPhase = NotchHoverInteraction.nextPhase(from: hoverPhase, event: .mouseEntered)
-                    }
-                    // Delay full expansion to avoid accidental triggers
                     hoverTimer?.invalidate()
-                    hoverTimer = Timer.scheduledTimer(
-                        withTimeInterval: NotchHoverInteraction.expandDelay(forSetting: hoverExpandDelay),
-                        repeats: false
-                    ) { _ in
-                        Task { @MainActor in
-                            // Guard: mouse may have left during the delay
-                            guard isHovered else { return }
-                            guard NotchHoverInteraction.hoverExpansionMayReplace(appState.surface) else { return }
-                            if hapticOnHover {
-                                let performer = NSHapticFeedbackManager.defaultPerformer
-                                switch hapticIntensity {
-                                case 3: // strong: two taps
-                                    performer.perform(.levelChange, performanceTime: .now)
-                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                                        performer.perform(.levelChange, performanceTime: .now)
-                                    }
-                                case 2: // medium
-                                    performer.perform(.levelChange, performanceTime: .default)
-                                default: // light
-                                    performer.perform(.alignment, performanceTime: .default)
-                                }
-                            }
-                            hoverPhase = NotchHoverInteraction.nextPhase(from: hoverPhase, event: .expandDelayElapsed)
-                            withAnimation(NotchAnimation.open) {
-                                appState.surface = .sessionList
-                                appState.cancelCompletionQueue()
-                                if appState.activeSessionId == nil {
-                                    appState.activeSessionId = appState.sessions.keys.sorted().first
-                                }
-                            }
+                    let delay = NotchHoverInteraction.expandDelay(forSetting: hoverExpandDelay)
+                    if delay == 0 {
+                        // 0.00 s: the list opens as the pointer arrives, so there
+                        // is no wait to acknowledge. It still opens the usual way.
+                        hoverTimer = nil
+                        hoverPhase = NotchHoverInteraction.nextPhase(from: hoverPhase, event: .mouseEntered)
+                        expandOnHover()
+                    } else {
+                        // Immediate lightweight acknowledgement; a quick pass-through
+                        // only ever plays this first stage and reverses.
+                        withAnimation(NotchAnimation.hoverPrehover) {
+                            hoverPhase = NotchHoverInteraction.nextPhase(from: hoverPhase, event: .mouseEntered)
+                        }
+                        // Delay full expansion to avoid accidental triggers
+                        hoverTimer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { _ in
+                            Task { @MainActor in expandOnHover() }
                         }
                     }
                 } else {
@@ -636,6 +649,7 @@ private struct CompactLeftWing: View {
     @AppStorage(SettingsKey.defaultSource) private var settingsDefaultSource = SettingsDefaults.defaultSource
     @AppStorage(SettingsKey.showClaudeQuota) private var showClaudeQuota = SettingsDefaults.showClaudeQuota
     @AppStorage(SettingsKey.claudeQuotaChip) private var claudeQuotaChip = SettingsDefaults.claudeQuotaChip
+    @AppStorage(SettingsKey.mascotStyle) private var mascotStyle = SettingsDefaults.mascotStyle
 
     private var displaySession: SessionSnapshot? {
         let sid = appState.rotatingSessionId ?? appState.activeSessionId ?? appState.sessions.keys.sorted().first
@@ -659,6 +673,18 @@ private struct CompactLeftWing: View {
     }
     private var displayStatus: AgentStatus { displaySession?.status ?? .idle }
     private var liveTool: String? { displaySession?.currentTool }
+    /// The Pixel critter's done / error poses (`MascotOutcome.collapsed`):
+    /// error while the shown session sits idle after a failed turn, done
+    /// while the completion glance shows and nothing is running or waiting.
+    /// Classic reads neither, so it doesn't redraw on them.
+    private var displayOutcome: MascotOutcome? {
+        guard MascotStyle(setting: mascotStyle) == .critter else { return nil }
+        return MascotOutcome.collapsed(
+            status: displayStatus,
+            lastTurnFailed: displaySession?.lastTurnFailed == true,
+            completionGlance: appState.glanceCompletionActive
+        )
+    }
     @State private var shownTool: String?
     @State private var lingerTimer: Timer?
 
@@ -670,7 +696,7 @@ private struct CompactLeftWing: View {
                     SessionGroupingTabs(mode: $groupingMode)
                 }
             } else {
-                MascotView(source: displaySource, status: displayStatus, size: mascotSize)
+                MascotView(source: displaySource, status: displayStatus, size: mascotSize, outcome: displayOutcome)
                     .id(displaySource)
                     .transition(.opacity)
                     .animation(.easeInOut(duration: 0.3), value: displaySource)
@@ -814,6 +840,7 @@ private struct CompactRightWing: View {
     @ObservedObject private var l10n = L10n.shared
     @AppStorage(SettingsKey.soundEnabled) private var soundEnabled = SettingsDefaults.soundEnabled
     @AppStorage(SettingsKey.showToolStatus) private var showToolStatus = SettingsDefaults.showToolStatus
+    @AppStorage(SettingsKey.showSessionDots) private var showSessionDots = SettingsDefaults.showSessionDots
     @AppStorage(SettingsKey.quietHoursEnabled) private var quietHoursEnabled = SettingsDefaults.quietHoursEnabled
     @AppStorage(SettingsKey.quietHoursStart) private var quietHoursStart = SettingsDefaults.quietHoursStart
     @AppStorage(SettingsKey.quietHoursEnd) private var quietHoursEnd = SettingsDefaults.quietHoursEnd
@@ -887,7 +914,10 @@ private struct CompactRightWing: View {
                         .modifier(WaitingBadgePulse())
                 }
 
-                if showToolStatus {
+                if showSessionDots {
+                    // One dot per session in its status colour, in place of the count.
+                    CompactSessionDots(appState: appState)
+                } else if showToolStatus {
                     // Detailed mode: session count (project name is shown in center on non-notch)
                     HStack(spacing: 1) {
                         let active = appState.activeSessionCount
@@ -1043,7 +1073,7 @@ private struct CompactToolStatus: View {
         let folder = displaySession?.cwd.flatMap { $0.isEmpty ? nil : ($0 as NSString).lastPathComponent }
         return SessionHeadline.contextLabel(
             projectName: folder,
-            sessionLabel: displaySession?.sessionLabel,
+            session: displaySession,
             showProjectName: showProjectName
         )
     }
@@ -1205,6 +1235,10 @@ private struct ExpandedHeaderControls: View {
                                 tooltip: l10n["remove_idle_sessions_help"],
                                 accessibilityTitle: l10n["remove_idle_sessions"]) {
                     appState.toggleIdleSessionRemovalRequest()
+                    // A confirmation Esc cancels: the island takes the
+                    // keyboard for it, or the Esc goes to the app in front
+                    // (in a terminal, it stops the agent's turn).
+                    if appState.pendingIdleSessionRemoval != nil { PanelKeyboard.take() }
                 }
                 .accessibilityIdentifier("removeIdleSessions")
                 .transition(.opacity)
@@ -2056,7 +2090,7 @@ private struct NotchCardContextRow: View {
             }
             if let label = SessionHeadline.contextLabel(
                 projectName: cwd.map { ($0 as NSString).lastPathComponent },
-                sessionLabel: session?.sessionLabel,
+                session: session,
                 showProjectName: showProjectName
             ) {
                 Text(label)
@@ -2685,7 +2719,15 @@ private struct QuestionBar: View {
                             }
                         }
                         .padding(.horizontal, 14)
-                        .onAppear { otherFocused = true }
+                        .onAppear {
+                            // Same rule as the card's own field (#297). Picking
+                            // "Other" handed the island the keyboard; a card
+                            // rebuilt with "Other" open doesn't take it back.
+                            let panelIsKey = (NSApp.delegate as? AppDelegate)?.panelController?.isPanelKeyWindow ?? false
+                            if NotchCardFocusPolicy.shouldFocusQuestionFieldOnAppear(panelIsKeyWindow: panelIsKey) {
+                                otherFocused = true
+                            }
+                        }
                     }
                 }
                 .padding(.horizontal, 14)
@@ -2724,15 +2766,27 @@ private struct QuestionBar: View {
             MultiSelectRow(index: -1, label: L10n.shared["other"], description: nil,
                            isChecked: wizard.showOtherInput, accent: cyan, type: type) {
                 wizard.showOtherInput.toggle()
-                if !wizard.showOtherInput { wizard.otherText = "" }
+                if wizard.showOtherInput {
+                    takeKeyboardForOther()
+                } else {
+                    wizard.otherText = ""
+                }
             }
         } else {
             OptionRow(index: -1, label: L10n.shared["other"], description: nil,
                       isSelected: wizard.showOtherInput, accent: cyan, type: type) {
                 wizard.showOtherInput = true
                 wizard.selectedIndex = nil
+                takeKeyboardForOther()
             }
         }
+    }
+
+    /// Picking "Other" is asking to type: the island takes the keyboard and
+    /// the field the caret (a field just shown takes it as it appears).
+    private func takeKeyboardForOther() {
+        PanelKeyboard.take()
+        otherFocused = true
     }
 
     // MARK: - Navigation
@@ -2987,9 +3041,11 @@ private struct SessionListView: View, Equatable {
     @AppStorage(SettingsKey.maxVisibleSessions) private var maxVisibleSessions = SettingsDefaults.maxVisibleSessions
     @AppStorage(SettingsKey.showUsageStats) private var showUsageStats = SettingsDefaults.showUsageStats
     @AppStorage(SettingsKey.showClaudeQuota) private var showClaudeQuota = SettingsDefaults.showClaudeQuota
+    @AppStorage(SettingsKey.showCodexLimits) private var showCodexLimits = SettingsDefaults.showCodexLimits
     @AppStorage(SettingsKey.sessionListDensity) private var densityRaw = SettingsDefaults.sessionListDensity
     @AppStorage(SettingsKey.contentFontSize) private var contentFontSize = SettingsDefaults.contentFontSize
     @AppStorage(SettingsKey.showProjectName) private var showProjectName = SettingsDefaults.showProjectName
+    @AppStorage(SettingsKey.listOnlyClaudeDesktopSessions) private var desktopOnly = SettingsDefaults.listOnlyClaudeDesktopSessions
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Natural height of the session cards, scrolling or not.
     @State private var contentHeight: CGFloat = 0
@@ -3021,6 +3077,20 @@ private struct SessionListView: View, Equatable {
         onlySessionId == nil ? appState.pendingIdleSessionRemoval?.sessionIDs ?? [] : []
     }
 
+    /// Footer lines past the first (`SessionListFooterContent.extraHeight`).
+    /// Only Codex's line adds one, so nothing else is read while it's off.
+    private var footerExtraHeight: CGFloat {
+        guard onlySessionId == nil, showCodexLimits, appState.codexLimits != nil else { return 0 }
+        return SessionListFooterContent.resolve(
+            showClaudeQuota: showClaudeQuota,
+            hasSnapshot: appState.claudeQuota.snapshot != nil,
+            hasError: appState.claudeQuota.lastError != nil,
+            hasUsage: UsageFooterText.shownUsage(appState.claudeUsage, enabled: showUsageStats) != nil,
+            showCodexLimits: true,
+            hasCodexLimits: true
+        ).extraHeight
+    }
+
     private var density: SessionListDensity {
         // The completion card is one full card whatever the setting.
         onlySessionId == nil ? SessionListDensity(storedValue: densityRaw) : .comfortable
@@ -3029,7 +3099,7 @@ private struct SessionListView: View, Equatable {
     /// Needs-you first, then working, then the rest by recent activity —
     /// held in place while the pointer is over the list.
     private var orderedSessionIds: [String] {
-        orderFreeze.apply(appState.sessionListOrder())
+        orderFreeze.apply(appState.sessionListOrder(desktopOnly: desktopOnly))
     }
 
     private var groupedSessions: [(header: String, source: String?, ids: [String])] {
@@ -3092,10 +3162,12 @@ private struct SessionListView: View, Equatable {
         let sessions = snapshot?.sessions ?? appState.sessions
         let totalSessionCount = groups.reduce(0) { $0 + $1.ids.count }
         let density = self.density
+        // A second footer line comes out of the list's room, like the banner.
+        let reserved = reservedHeight + footerExtraHeight
         let needsScroll = SessionListMetrics.needsScroll(
             isCompletionCard: onlySessionId != nil,
             sessionCount: totalSessionCount,
-            contentHeight: contentHeight + reservedHeight,
+            contentHeight: contentHeight + reserved,
             maxVisibleSessions: maxVisibleSessions,
             density: density
         )
@@ -3153,12 +3225,16 @@ private struct SessionListView: View, Equatable {
                 }
             }
 
-            // "Show all sessions" — hover with delay to expand
-            if onlySessionId != nil && appState.sessions.count > 1 {
-                SessionsExpandLink(count: appState.sessions.count) {
-                    withAnimation(NotchAnimation.open) {
-                        appState.surface = .sessionList
-                        appState.cancelCompletionQueue()
+            // "Show all sessions" — hover with delay to expand. It counts
+            // what the list will show ("Only list Claude Desktop sessions").
+            if let only = onlySessionId {
+                let listed = appState.listedSessionIds(desktopOnly: desktopOnly)
+                if !listed.subtracting([only]).isEmpty {
+                    SessionsExpandLink(count: listed.count) {
+                        withAnimation(NotchAnimation.open) {
+                            appState.surface = .sessionList
+                            appState.cancelCompletionQueue()
+                        }
                     }
                 }
             }
@@ -3179,7 +3255,7 @@ private struct SessionListView: View, Equatable {
             thawTask = nil
             if inside {
                 orderFreeze.freeze(
-                    appState.sessionListOrder(),
+                    appState.sessionListOrder(desktopOnly: desktopOnly),
                     statuses: appState.sessions.mapValues(\.status)
                 )
             } else {
@@ -3193,7 +3269,7 @@ private struct SessionListView: View, Equatable {
 
         VStack(spacing: 0) {
             if needsScroll {
-                ThinScrollView(maxHeight: SessionListMetrics.scrollHeight(maxVisibleSessions: maxVisibleSessions) - reservedHeight) {
+                ThinScrollView(maxHeight: SessionListMetrics.scrollHeight(maxVisibleSessions: maxVisibleSessions) - reserved) {
                     content
                 }
                 .clipShape(
@@ -3210,7 +3286,12 @@ private struct SessionListView: View, Equatable {
             // Full session list only — the completion card stays focused on
             // the finished session.
             if onlySessionId == nil {
-                SessionListFooter(appState: appState, showUsageStats: showUsageStats, showClaudeQuota: showClaudeQuota)
+                SessionListFooter(
+                    appState: appState,
+                    showUsageStats: showUsageStats,
+                    showClaudeQuota: showClaudeQuota,
+                    showCodexLimits: showCodexLimits
+                )
             }
         }
         .onChange(of: isHidden, initial: true) { _, hidden in
@@ -3362,7 +3443,7 @@ struct QuotaChipWidthKey: PreferenceKey {
 /// How the collapsed bar makes room for its right wing on a notched screen.
 ///
 /// The right wing (quiet-hours moon, completion dot, question badge, session
-/// count) sits at the bar's right end, and whatever it is wider than its room
+/// count or session dots) sits at the bar's right end, and whatever it is wider than its room
 /// reaches back under the notch. Its room is a wing plus half the status
 /// reserve — enough for the count and one badge. With tool status in simple
 /// mode nothing else pads it, so a waiting question's badge slid under the
@@ -3383,6 +3464,96 @@ struct CompactRightWingWidthKey: PreferenceKey {
     static let defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
         value = Swift.max(value, nextValue())
+    }
+}
+
+/// What the collapsed right wing draws for its sessions when session dots are
+/// on: one dot each, in the session list's order, up to `maxDots`, then a
+/// `+N` for the rest. A dot is filled in the session's status colour while
+/// the session is doing something or wants something — needs you, working,
+/// thinking, failed — and a grey ring while it rests (idle, done, or stopped
+/// by you), so a row of finished sessions stays quiet and the ones that
+/// matter stand out.
+enum CompactSessionDotsLayout {
+    static let maxDots = 8
+
+    struct Dot: Equatable, Identifiable {
+        let id: String
+        let status: SessionCardStatus
+
+        var isFilled: Bool { CompactSessionDotsLayout.isFilled(status) }
+    }
+
+    struct Model: Equatable {
+        let dots: [Dot]
+        /// Sessions past `maxDots`, shown as `+N`; 0 draws no label.
+        let overflow: Int
+    }
+
+    /// A turn you interrupted rests like a finished one: its coral is a
+    /// shade off the needs-you orange, and at 6pt the two read as one.
+    static func isFilled(_ status: SessionCardStatus) -> Bool {
+        switch status {
+        case .idle, .done, .stopped: return false
+        case .needsYou, .working, .thinking, .error: return true
+        }
+    }
+
+    /// The tooltip and VoiceOver label: a line per session in the dots'
+    /// order, with the word its card shows. The colour alone doesn't say
+    /// which dot is which session, or what a dot means to someone who can't
+    /// tell the hues apart.
+    static func summary(_ sessions: [(name: String, status: SessionCardStatus)]) -> String {
+        sessions.map { "\($0.name) · \($0.status.label)" }.joined(separator: "\n")
+    }
+
+    /// - Parameter sessions: session ids and statuses in the list's order.
+    static func model(_ sessions: [(id: String, status: SessionCardStatus)], maxDots: Int = maxDots) -> Model {
+        let shown = sessions.prefix(Swift.max(0, maxDots)).map { Dot(id: $0.id, status: $0.status) }
+        return Model(dots: shown, overflow: sessions.count - shown.count)
+    }
+}
+
+/// The collapsed right wing's session dots (`CompactSessionDotsLayout`). It
+/// sits inside the wing, so the wing's measured width
+/// (`CompactRightWingWidthKey`) covers it and the bar makes room for a long
+/// row the same way it does for a badge.
+private struct CompactSessionDots: View {
+    var appState: AppState
+    /// The summary spells out each status in the island's language.
+    @ObservedObject private var l10n = L10n.shared
+
+    private static let dotSize: CGFloat = 6
+
+    var body: some View {
+        let sessions = appState.sessionListOrder().compactMap { id in
+            appState.sessions[id].map { (id: id, session: $0, status: SessionCardStatus($0)) }
+        }
+        let model = CompactSessionDotsLayout.model(sessions.map { (id: $0.id, status: $0.status) })
+        let summary = CompactSessionDotsLayout.summary(sessions.map {
+            (name: $0.session.headline(showProjectName: true).text, status: $0.status)
+        })
+        HStack(spacing: 3) {
+            ForEach(model.dots) { dot in
+                if dot.isFilled {
+                    Circle()
+                        .fill(dot.status.color)
+                        .frame(width: Self.dotSize, height: Self.dotSize)
+                } else {
+                    Circle()
+                        .strokeBorder(.white.opacity(0.45), lineWidth: 1)
+                        .frame(width: Self.dotSize, height: Self.dotSize)
+                }
+            }
+            if model.overflow > 0 {
+                Text("+\(model.overflow)")
+                    .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.6))
+            }
+        }
+        .help(summary)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(summary)
     }
 }
 
@@ -3496,14 +3667,44 @@ struct SessionListFooterContent: Equatable {
     var tokens = false
     /// "Plan limits: could not reach Anthropic" — limits on, nothing fetched.
     var quotaMessage = false
+    /// Codex's limits on a line of their own, last.
+    var codexLimits = false
+
+    /// Both providers' limits on screen: each line names its provider.
+    var namesProviders: Bool { limits && codexLimits }
 
     /// With plan limits on and fetched, they lead and the tokens fold into
     /// their line; otherwise (setting off, first fetch pending or failed) the
     /// token line shows as before, with the fetch error under it.
-    static func resolve(showClaudeQuota: Bool, hasSnapshot: Bool, hasError: Bool, hasUsage: Bool) -> Self {
-        if showClaudeQuota && hasSnapshot { return Self(limits: true) }
-        return Self(tokens: hasUsage, quotaMessage: showClaudeQuota && hasError)
+    /// Codex's limits come from its local logs and are independent of all
+    /// that: a line of their own once Codex has logged some in the last week.
+    static func resolve(
+        showClaudeQuota: Bool,
+        hasSnapshot: Bool,
+        hasError: Bool,
+        hasUsage: Bool,
+        showCodexLimits: Bool = false,
+        hasCodexLimits: Bool = false
+    ) -> Self {
+        var content = showClaudeQuota && hasSnapshot
+            ? Self(limits: true)
+            : Self(tokens: hasUsage, quotaMessage: showClaudeQuota && hasError)
+        content.codexLimits = showCodexLimits && hasCodexLimits
+        return content
     }
+
+    /// Whether any line shows above Codex's.
+    var hasLineAboveCodex: Bool { limits || tokens || quotaMessage }
+
+    /// The Codex line's height under another footer line (its 10pt text and
+    /// padding, less the 7pt the line above gives up).
+    static let stackedCodexLineHeight: CGFloat = 24
+
+    /// Room the session list leaves for footer lines past the first. The
+    /// window budgets one (PanelHeightMetrics.desiredHeight); without this a
+    /// list just short of scrolling pushed the second line and the panel's
+    /// rounded bottom past the bottom of the window.
+    var extraHeight: CGFloat { codexLimits && hasLineAboveCodex ? Self.stackedCodexLineHeight : 0 }
 }
 
 /// The footer's words: token totals ("last 5h: 422K in · 96K out") and the
@@ -3604,6 +3805,18 @@ enum UsageFooterText {
         if let usage { lines += ["", usageTooltip(usage, l10n: l10n)] }
         return lines.joined(separator: "\n")
     }
+
+    /// Codex's line tooltip: "Codex", each window with its reset and pace,
+    /// then when Codex logged them ("As of 14:05, from Codex's session logs").
+    static func codexLimitsTooltip(_ reading: CodexRateLimits.Reading, l10n: L10n, now: Date) -> String {
+        var lines = ["Codex" + (reading.planType.map { " · \($0.capitalized)" } ?? "")]
+        lines += reading.snapshot(now: now).ordered.map { limitLine($0, l10n: l10n, now: now) }
+        // A reading from an earlier day (no Codex turn since) names the day.
+        let today = Calendar.current.isDate(reading.observedAt, inSameDayAs: now)
+        let time = reading.observedAt.formatted(date: today ? .omitted : .abbreviated, time: .shortened)
+        lines.append(String(format: l10n["codex_limits_as_of"], time))
+        return lines.joined(separator: "\n")
+    }
 }
 
 /// The session list's footer (SessionListFooterContent): plan limits first
@@ -3612,19 +3825,27 @@ private struct SessionListFooter: View {
     var appState: AppState
     let showUsageStats: Bool
     let showClaudeQuota: Bool
+    let showCodexLimits: Bool
 
     var body: some View {
         let usage = UsageFooterText.shownUsage(appState.claudeUsage, enabled: showUsageStats)
         let snapshot = appState.claudeQuota.snapshot
         let error = appState.claudeQuota.lastError
+        let codex = appState.codexLimits
         let content = SessionListFooterContent.resolve(
             showClaudeQuota: showClaudeQuota,
             hasSnapshot: snapshot != nil,
             hasError: error != nil,
-            hasUsage: usage != nil
+            hasUsage: usage != nil,
+            showCodexLimits: showCodexLimits,
+            hasCodexLimits: codex != nil
         )
         if content.limits, let snapshot {
-            QuotaFooterLine(snapshot: snapshot, error: error, usage: usage)
+            QuotaFooterLine(
+                snapshot: snapshot, error: error, usage: usage,
+                title: content.namesProviders ? "Claude" : nil,
+                followedByLine: content.codexLimits
+            )
         }
         if content.tokens, let usage {
             UsageFooterLine(usage: usage)
@@ -3632,7 +3853,27 @@ private struct SessionListFooter: View {
         if content.quotaMessage, let error {
             QuotaFooterMessage(error: error)
         }
+        if content.codexLimits, let codex {
+            CodexLimitsFooterLine(reading: codex, followsLine: content.hasLineAboveCodex)
+        }
     }
+}
+
+/// The provider's name leading a limits line, when both providers show.
+private struct QuotaFooterTitle: View {
+    let title: String
+
+    var body: some View {
+        Text(title)
+            .fontWeight(.semibold)
+            .foregroundStyle(.white.opacity(0.75))
+            .frame(width: QuotaFooterTitle.width, alignment: .leading)
+            .lineLimit(1)
+    }
+
+    /// Fits "Claude" / "Codex" in the footer's monospaced font, so the two
+    /// lines' bars start in one column.
+    static let width: CGFloat = 40
 }
 
 /// Plan limits on one line, what can stop you first: each window's bar,
@@ -3642,6 +3883,10 @@ private struct QuotaFooterLine: View {
     let snapshot: ClaudeQuotaSnapshot
     let error: ClaudeQuotaClientError?
     let usage: ClaudeUsageScanner.Snapshot?
+    /// "Claude" when Codex's line shows too.
+    var title: String? = nil
+    /// Another limits line follows: less space below this one.
+    var followedByLine = false
     @ObservedObject private var l10n = L10n.shared
     @Environment(\.panelContentVisibility) private var visibility
 
@@ -3656,12 +3901,13 @@ private struct QuotaFooterLine: View {
                 snapshot, stale: error != nil, usage: usage, l10n: l10n, now: now
             )
             HStack(spacing: 8) {
+                if let title { QuotaFooterTitle(title: title) }
                 // Too narrow for every window with its countdown (long
                 // model name, large text): the countdowns go first, to the
                 // tooltip.
                 ViewThatFits(in: .horizontal) {
-                    windows(now: now, countdowns: true)
-                    windows(now: now, countdowns: false)
+                    QuotaFooterWindows(limits: snapshot.ordered, now: now, countdowns: true)
+                    QuotaFooterWindows(limits: snapshot.ordered, now: now, countdowns: false)
                 }
                 Spacer(minLength: 0)
                 if error != nil {
@@ -3677,7 +3923,7 @@ private struct QuotaFooterLine: View {
             .font(.system(size: 10, weight: .medium, design: .monospaced))
             .padding(.horizontal, 14)
             .padding(.top, 7)
-            .padding(.bottom, 9)
+            .padding(.bottom, followedByLine ? 2 : 9)
             .contentShape(Rectangle())
             .help(tooltip)
             // The tooltip is the whole story, tokens included.
@@ -3685,10 +3931,55 @@ private struct QuotaFooterLine: View {
             .accessibilityLabel(tooltip)
         }
     }
+}
 
-    private func windows(now: Date, countdowns: Bool) -> some View {
+/// Codex's limits, drawn like Claude's: a bar, percent and countdown per
+/// window. A window past its reset reads 0% (`CodexRateLimits.Reading`);
+/// when Codex logged the numbers is in the tooltip.
+private struct CodexLimitsFooterLine: View {
+    let reading: CodexRateLimits.Reading
+    /// Another footer line sits above: less space on top.
+    let followsLine: Bool
+    @ObservedObject private var l10n = L10n.shared
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 60)) { context in
+            let now = context.date
+            let limits = reading.snapshot(now: now).ordered
+            let tooltip = UsageFooterText.codexLimitsTooltip(reading, l10n: l10n, now: now)
+            HStack(spacing: 8) {
+                QuotaFooterTitle(title: "Codex")
+                ViewThatFits(in: .horizontal) {
+                    QuotaFooterWindows(limits: limits, now: now, countdowns: true)
+                    QuotaFooterWindows(limits: limits, now: now, countdowns: false)
+                }
+                Spacer(minLength: 0)
+            }
+            .font(.system(size: 10, weight: .medium, design: .monospaced))
+            .padding(.horizontal, 14)
+            .padding(.top, followsLine ? 2 : 7)
+            .padding(.bottom, 9)
+            .contentShape(Rectangle())
+            .help(tooltip)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(tooltip)
+        }
+    }
+}
+
+/// A limits line's windows side by side: label, bar with the even-pace
+/// tick, percent and, when there is room, the reset countdown.
+private struct QuotaFooterWindows: View {
+    let limits: [ClaudeQuotaLimit]
+    let now: Date
+    let countdowns: Bool
+    @ObservedObject private var l10n = L10n.shared
+
+    private static let barWidth = QuotaFooterLine.barWidth
+
+    var body: some View {
         HStack(spacing: 12) {
-            ForEach(Array(snapshot.ordered.enumerated()), id: \.offset) { _, limit in
+            ForEach(Array(limits.enumerated()), id: \.offset) { _, limit in
                 segment(limit, now: now, countdown: countdowns)
             }
         }
