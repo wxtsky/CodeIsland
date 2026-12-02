@@ -1,12 +1,15 @@
 import Foundation
 import CodeIslandCore
 
-/// One `SessionTitleStore` lookup: the provider's own session id, and the cwd
-/// a Claude transcript sits under.
+/// One `SessionTitleStore` lookup: the provider's own session id, the cwd
+/// a Claude transcript sits under (or the transcript path its hooks sent),
+/// and the Claude app's own id for a Code-tab session.
 struct ProviderTitleLookup: Sendable {
     let sessionId: String
     let provider: String
     let cwd: String?
+    var transcriptPath: String? = nil
+    var claudeDesktopSessionId: String? = nil
 }
 
 /// The reads AppState makes of an agent's own store for a card it already
@@ -17,8 +20,8 @@ struct ProviderTitleLookup: Sendable {
 /// a test process reads nothing (`inert`) unless a test installs readers
 /// (`AppState.storeReaders`).
 struct SessionStoreReaders: Sendable {
-    /// The card's title in its provider's store (Codex's thread index, a
-    /// Claude transcript's custom / AI title).
+    /// The card's title in its provider's store (Codex's thread index, the
+    /// Claude app's Code tab title, a Claude transcript's custom / AI title).
     var title: @Sendable (_ lookup: ProviderTitleLookup) -> ResolvedSessionTitle?
     /// The model the card's transcript or session store records.
     var model: @Sendable (_ sessionId: String, _ session: SessionSnapshot) -> String?
@@ -34,7 +37,11 @@ struct SessionStoreReaders: Sendable {
     var antigravityStoreStamp: @Sendable (_ databasePath: String) -> AntigravityStepReader.Stamp?
 
     static let live = SessionStoreReaders(
-        title: { SessionTitleStore.title(for: $0.sessionId, provider: $0.provider, cwd: $0.cwd) },
+        title: {
+            SessionTitleStore.title(
+                for: $0.sessionId, provider: $0.provider, cwd: $0.cwd, transcriptPath: $0.transcriptPath,
+                claudeDesktopSessionId: $0.claudeDesktopSessionId)
+        },
         model: { SessionDiscovery.readModelForSession(sessionId: $0, session: $1) },
         nativeAppFinishedTurn: { SessionDiscovery.nativeAppFinishedTurnTimestamp(sessionId: $0, session: $1) },
         cursorYoloMode: { CursorDiscovery.detectCursorYoloMode() },
