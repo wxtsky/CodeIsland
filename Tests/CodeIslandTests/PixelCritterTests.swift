@@ -52,6 +52,14 @@ final class PixelCritterTests: XCTestCase {
         XCTAssertNil(MascotOutcome.collapsed(status: .idle, lastTurnFailed: false, completionGlance: false))
     }
 
+    func testTheStillFrameOfTheThinkingCritterHasItsEyesOpen() {
+        // MascotTimeline draws t = 0 while animations are off.
+        XCTAssertFalse(PixelCritterView.isBlinking(at: 0))
+        XCTAssertTrue(PixelCritterView.isBlinking(at: 2.9))
+        XCTAssertTrue(PixelCritterView.isBlinking(at: 5.9))
+        XCTAssertFalse(PixelCritterView.isBlinking(at: 3.1))
+    }
+
     func testClassicIsTheDefaultAndDrawsNoCritter() {
         XCTAssertEqual(MascotStyle(setting: SettingsDefaults.mascotStyle), .classic)
         XCTAssertEqual(MascotStyle(setting: "something-else"), .classic)

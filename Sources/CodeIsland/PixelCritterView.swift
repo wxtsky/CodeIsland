@@ -129,6 +129,14 @@ struct PixelCritterView: View {
         for (x, y, w, h) in rects { ctx.fill(Path(g.r(x, y, w, h)), with: .color(c)) }
     }
 
+    /// The thinking critter blinks for 0.15 s at the end of every 3 s — not
+    /// at the start: with animations off (Reduce Motion, Animation Speed Off,
+    /// a settled island) a mascot holds its frame at t = 0, and that still
+    /// frame should not show the critter with its eyes shut.
+    static func isBlinking(at t: Double) -> Bool {
+        t.truncatingRemainder(dividingBy: 3.0) >= 2.85
+    }
+
     /// Square wave: true for the first half of each `period`.
     private static func on(_ t: Double, _ period: Double, phase: Double = 0) -> Bool {
         (t + phase).truncatingRemainder(dividingBy: period) < period / 2
@@ -182,7 +190,7 @@ struct PixelCritterView: View {
         case .thinking:
             // Eyes up, two dots rising in turn.
             figure(ctx, g, style, arms: .side)
-            openEyes(ctx, g, lookUp: true, blink: t.truncatingRemainder(dividingBy: 3.0) < 0.15)
+            openEyes(ctx, g, lookUp: true, blink: isBlinking(at: t))
             if on(t, 1.0) { px(ctx, g, inkC, [(11, 3, 1, 1)]) }
             if on(t, 1.0, phase: 0.5) { px(ctx, g, inkC, [(13, 0, 2, 2)]) }
         case .running:
