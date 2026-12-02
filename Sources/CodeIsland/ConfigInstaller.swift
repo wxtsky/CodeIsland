@@ -3463,13 +3463,13 @@ struct ConfigInstaller {
     // MARK: - pi Extension
 
     /// Current pi extension version — bump when codeisland-pi.ts changes.
-    private static let piExtensionVersion = "v7"
+    private static let piExtensionVersion = "v8"
 
     /// Current omp extension version — bump when codeisland-omp.ts changes.
     /// Kept independent of pi (OMP reuses the "CodeIsland pi extension" banner
     /// but ships its own resource file), so a pi-only bump does not false-flag
     /// healthy OMP installs as needing repair.
-    private static let ompExtensionVersion = "v11"
+    private static let ompExtensionVersion = "v12"
 
     private static func piExtensionSource() -> String? {
         if let url = Bundle.appModule.url(forResource: "codeisland-pi", withExtension: "ts", subdirectory: "Resources"),
@@ -3562,7 +3562,7 @@ struct ConfigInstaller {
 
     // MARK: - OpenClaw plugin (#235)
 
-    private static let openclawPluginVersion = "v2"
+    private static let openclawPluginVersion = "v3"
     private static let openclawPluginFiles = ["index.ts", "openclaw.plugin.json", "package.json"]
 
     private static func openclawPluginSource(_ file: String) -> String? {

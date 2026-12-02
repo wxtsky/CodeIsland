@@ -143,11 +143,15 @@ It works with **30+ AI coding tools**, installs its hooks for you, and keeps eve
 
 **Also covered:** Trae CN, Trae CLI / Trae CLI Next, Qoder CN, Qoder App, QoderWork and Qoder CLI, Cursor CLI, CodeBuddy CN, Claude Desktop (Code tab, and [Cowork](#cowork)), ZCode — plus any tool with Claude-style hooks, added as a **custom CLI** in Settings → Hooks.
 
+**Using kitty?** Switching to the session's tab needs kitty's remote control socket: add `allow_remote_control socket-only` and `listen_on unix:$TMPDIR/kitty-{kitty_pid}` to `kitty.conf`, then restart kitty. Without them a click only brings kitty forward — a GUI app has no terminal of its own to control kitty through. CodeIsland only uses a `unix:` socket of your own, never a TCP address.
+
+On Pi, the `ask_user_question` tool from `@juicesharp/rpiv-ask-user-question` is answered on the island too: pick options, tick several, or type your own answer there, and the terminal dialog closes. Its option previews stay in the terminal.
+
 **Several accounts?** Register extra Claude Code, Codex and Grok config directories (e.g. a second `CLAUDE_CONFIG_DIR`) in **Settings → Hooks**; each gets its own hooks and status, and sessions, transcripts and usage cover all of them.
 
 **Knows where it runs:** sessions inside **tmux**, **zellij**, **Herdr** or **T3 Code** get a chip next to the terminal badge, and click-to-jump goes to the right pane or thread.
 
-**Approvals & questions** can be answered from the island for tools whose hooks wait for a decision — Claude Code, Codex, Gemini CLI, Qoder, Qwen Code, Trae CLI Next, ZCode, OpenCode, MiMo Code / Xiaomi MiMo, Pi / Oh My Pi, DeepSeek Harness and others; MiniMax Code CLI for the 10 seconds mcode lets a hook wait. Tools whose hooks can't carry a decision (Google Antigravity, AiWork) are shown read-only, and approvals stay in their own UI.
+**Approvals & questions** can be answered from the island for tools whose hooks wait for a decision — Claude Code, Codex, Gemini CLI, Qoder, Qwen Code, Trae CLI Next, ZCode, OpenCode, MiMo Code / Xiaomi MiMo, Pi / Oh My Pi, DeepSeek Harness (when [configured for CodeIsland](#deepseek-harness)) and others; MiniMax Code CLI for the 10 seconds mcode lets a hook wait. Tools whose hooks can't carry a decision (Google Antigravity, AiWork) are shown read-only, and approvals stay in their own UI.
 
 <details>
 <summary><b>Where each integration is installed</b></summary>
@@ -179,7 +183,7 @@ CodeIsland writes these for you on launch (and repairs them if they drift); each
 | MiMo Code / Xiaomi MiMo | plugin at `~/.config/mimocode/plugins/codeisland.js` — [see below](#mimo) |
 | Pi / Oh My Pi | extension at `~/.pi/agent/extensions/codeisland.ts` / `~/.omp/agent/extensions/codeisland.ts` |
 | OpenClaw | plugin at `~/.openclaw/codeisland-plugin/` |
-| DeepSeek Harness | [dsh-island](https://github.com/cdxiaodong/dsh-island) plugin — see [below](#deepseek-harness) |
+| DeepSeek Harness | [dsh-island](https://github.com/cdxiaodong/dsh-island) plugin — [point it at CodeIsland](#deepseek-harness) |
 | AiWork | nothing to install — read from AiWork's local daemon |
 
 </details>
@@ -270,11 +274,24 @@ Gateway chats (Telegram, Discord, Slack, WhatsApp, email and the rest, and the A
 
 <br>
 
-DSH is plugin-native, so CodeIsland installs nothing. The [dsh-island](https://github.com/cdxiaodong/dsh-island) plugin listens to DSH's built-in events and writes them to CodeIsland's socket:
+DSH is plugin-native, so CodeIsland installs no hooks. The [dsh-island](https://github.com/cdxiaodong/dsh-island) plugin listens to DSH's built-in events and can send them to CodeIsland's hook socket. Its default setup also launches its own macOS menu-bar panel; to use CodeIsland only, point the plugin at CodeIsland and disable that panel.
+
+DeepSeek Harness Desktop uses the `desktop` profile. Launch the app once to initialize it, quit it fully, then install the plugin with the `dsh` command installed from Desktop's **Manage dsh Command…** menu (the npm-installed `dsh` cannot manage this profile):
 
 ```bash
-dsh plugin --profile <profile> add github:cdxiaodong/dsh-island
+dsh plugin --profile desktop add github:cdxiaodong/dsh-island
 ```
+
+Append this to `$DSH_HOME/profiles/desktop/cordis.patch.yml` (`~/.dsh/profiles/desktop/cordis.patch.yml` by default):
+
+```yaml
+- id: dsh-island
+  config:
+    socketPath: /tmp/codeisland-<uid>.sock
+    autoLaunchPanel: false
+```
+
+Replace `<uid>` with the output of `id -u`. For another DSH profile, use that profile name in both the install command and the patch path. Start CodeIsland before DSH: approvals are answered on the island, and events with no listener are dropped. CodeIsland detects DSH through `~/.dsh` (or `$DSH_HOME`) but cannot verify that the plugin is installed.
 
 </details>
 
@@ -335,7 +352,7 @@ CodeIsland installs lightweight hooks into each tool's own config. When the tool
 | Page | What's there |
 |------|--------------|
 | **General** | Language, launch at login, display selection |
-| **Behavior** | Auto-expand (approvals and questions separately), hover delay, smart suppress, completion style, follow-up reminders, session cleanup, silence rules, auto-approve, push notifications, webhook |
+| **Behavior** | Auto-expand (approvals and questions separately), hover delay, smart suppress, completion style, follow-up reminders, session cleanup, keep Mac awake while an agent is working, silence rules, auto-approve, push notifications, webhook |
 | **Appearance** | Panel size, notch width, font size, reply lines, open/close speed, project name, git branch, task progress, session recap, model label, usage stats, plan limits |
 | **Mascots** | Preview every character and its animations |
 | **Sound** | 8-bit sounds per event, volume, quiet hours, mute while away |

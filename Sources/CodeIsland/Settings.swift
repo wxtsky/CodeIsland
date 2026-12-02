@@ -46,6 +46,7 @@ enum SettingsKey {
     static let showProjectName = "showProjectName"      // false = cards lead with the session title instead of the folder
     static let autoExpandOnQuestion = "autoExpandOnQuestion"
     static let sessionTimeout = "sessionTimeout"
+    static let keepAwakeMode = "keepAwakeMode"  // KeepAwakeMode.rawValue
 
     // Display
     static let maxPanelHeight = "maxPanelHeight"
@@ -187,6 +188,7 @@ struct SettingsDefaults {
     static let showProjectName = true
     static let autoExpandOnQuestion = true
     static let sessionTimeout = 30
+    static let keepAwakeMode = KeepAwakeMode.off.rawValue
 
     static let maxPanelHeight = 560
     static let maxVisibleSessions = 5
@@ -293,6 +295,7 @@ class SettingsManager {
             SettingsKey.showProjectName: SettingsDefaults.showProjectName,
             SettingsKey.autoExpandOnQuestion: SettingsDefaults.autoExpandOnQuestion,
             SettingsKey.sessionTimeout: SettingsDefaults.sessionTimeout,
+            SettingsKey.keepAwakeMode: SettingsDefaults.keepAwakeMode,
             SettingsKey.maxPanelHeight: SettingsDefaults.maxPanelHeight,
             SettingsKey.maxVisibleSessions: SettingsDefaults.maxVisibleSessions,
             SettingsKey.sessionListDensity: SettingsDefaults.sessionListDensity,
@@ -422,6 +425,11 @@ class SettingsManager {
     var sessionTimeout: Int {
         get { defaults.integer(forKey: SettingsKey.sessionTimeout) }
         set { defaults.set(newValue, forKey: SettingsKey.sessionTimeout) }
+    }
+
+    var keepAwakeMode: KeepAwakeMode {
+        get { KeepAwakeMode(rawValue: defaults.string(forKey: SettingsKey.keepAwakeMode) ?? SettingsDefaults.keepAwakeMode) ?? .off }
+        set { defaults.set(newValue.rawValue, forKey: SettingsKey.keepAwakeMode) }
     }
 
     var maxPanelHeight: Int {

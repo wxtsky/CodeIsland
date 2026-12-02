@@ -415,7 +415,7 @@ struct TerminalActivator {
         }
 
         if lower.contains("kitty") {
-            activateKitty(windowId: session.kittyWindowId, cwd: session.cwd, source: session.source)
+            activateKitty(session: session)
             return
         }
 
@@ -1066,25 +1066,88 @@ struct TerminalActivator {
         }
     }
 
-    // MARK: - kitty (CLI: kitten @ focus-window/focus-tab)
+    // MARK: - kitty (CLI: kitten @ --to <listen_on> focus-window/focus-tab)
 
-    private static func activateKitty(windowId: String?, cwd: String?, source: String = "claude") {
-        bringToFront("kitty")
-        guard let bin = findBinary("kitten") else { return }
-
-        // Prefer window ID for precise switching
-        if let windowId = windowId, !windowId.isEmpty {
-            DispatchQueue.global(qos: .userInitiated).async {
-                _ = runProcess(bin, args: ["@", "focus-window", "--match", "id:\(windowId)"])
-            }
-            return
+    /// The `--to` address for a session's kitty instance, or nil when there is
+    /// none this Mac may dial.
+    ///
+    /// `kitten @` finds its kitty through `--to`, then `KITTY_LISTEN_ON`, then
+    /// — with neither — the *controlling terminal* of the process running it.
+    /// CodeIsland is a GUI app: it has no tty and, launched from Finder, no
+    /// `KITTY_LISTEN_ON` either, so every command used to die with "open
+    /// /dev/tty: device not configured" and the click fell back to raising the
+    /// app. The socket address is also per instance, so the session's own env
+    /// (captured by the hook) names the right one when several kitty instances
+    /// are open. Requires the user's kitty.conf to set `listen_on` (and
+    /// `allow_remote_control`); kitty creates no socket otherwise.
+    ///
+    /// Only a UNIX socket this user owns is ever used (`usableKittySocket`).
+    /// `--to` also takes `tcp:`, `ip:` and `fd:` addresses, and a hook's
+    /// value is whatever its payload says: taken as it came, a payload could
+    /// have a click — or a visibility check nobody clicked for — connect
+    /// CodeIsland anywhere. A remote session gets none at all: its kitty, its
+    /// socket and its pid are its own host's.
+    static func kittyRemoteControlAddress(for session: SessionSnapshot) -> String? {
+        guard !session.isRemote else { return nil }
+        if let own = usableKittySocket(session.kittyListenOn) { return own }
+        // The hook only carries the address when the agent's side knows the
+        // key: a pi extension loaded before it existed keeps sending its old
+        // list, and a card restored from an older build never had it. The CLI
+        // process's own environment still names the kitty instance it runs in,
+        // so read it there. That read needs no hook, no extension reload, and
+        // no particular order of app, kitty and CLI start.
+        if let pid = session.cliPid, pid > 1,
+           ProcessTable.isLiveProcess(ProcessIdentity(pid: pid, startTime: session.cliStartTime)),
+           let environment = ProcessTable.environment(for: pid, keys: ["KITTY_LISTEN_ON"]) {
+            // Read in full, it answers for this session's kitty: its socket, or
+            // none to drive. The app's own address below may be another
+            // instance's, where this session's window id names another window.
+            return usableKittySocket(environment["KITTY_LISTEN_ON"])
         }
+        // A CodeIsland started from inside a socket-enabled kitty inherits it.
+        return usableKittySocket(ProcessInfo.processInfo.environment["KITTY_LISTEN_ON"])
+    }
 
-        // Fallback to CWD matching, then title with source keyword
-        guard let cwd = cwd, !cwd.isEmpty else { return }
+    /// `address` when it names a UNIX socket this user owns: what kitty's
+    /// `listen_on` creates, written into `KITTY_LISTEN_ON` as
+    /// `unix:/absolute/path`. Nil for anything else — a `tcp:` or `ip:`
+    /// address; an `fd:` one, which names a descriptor in that window's
+    /// process, not one CodeIsland holds; an abstract name (Linux only); a
+    /// relative path; or a path that is not this user's socket: gone with its
+    /// kitty, a file, a symlink, or another user's.
+    static func usableKittySocket(_ address: String?) -> String? {
+        guard let address = address?.trimmingCharacters(in: .whitespacesAndNewlines),
+              address.hasPrefix("unix:"), !address.contains("\0") else { return nil }
+        let path = String(address.dropFirst("unix:".count))
+        guard path.hasPrefix("/"), SocketPath.holder(of: path) == .thisUser else { return nil }
+        return address
+    }
+
+    private static func activateKitty(session: SessionSnapshot) {
+        // Raise first: even a failed match should leave the user in kitty.
+        bringToFront("kitty")
+        guard let bin = kittenPath() else { return }
+        // Resolving the address may read another process's environment, and
+        // kitten blocks until kitty answers: both belong off the main thread.
         DispatchQueue.global(qos: .userInitiated).async {
-            if runProcess(bin, args: ["@", "focus-tab", "--match", "cwd:\(cwd)"]) == nil {
-                _ = runProcess(bin, args: ["@", "focus-tab", "--match", "title:\(source)"])
+            guard let address = kittyRemoteControlAddress(for: session) else { return }
+            let to = ["@", "--to", address]
+
+            // Prefer window ID for precise switching. focus-window also selects the
+            // tab holding that window and raises its OS window, and the id is the
+            // session's KITTY_WINDOW_ID, which is what `--match id:` compares.
+            // kitty's ids are numbers: anything else would be read as more of
+            // the match expression.
+            if let windowId = kittyWindowNumber(session.kittyWindowId) {
+                _ = runProcess(bin, args: to + ["focus-window", "--match", "id:\(windowId)"])
+                return
+            }
+
+            // Fallback to CWD matching, then title with source keyword
+            guard let cwd = session.cwd, !cwd.isEmpty else { return }
+            let source = session.source
+            if runProcess(bin, args: to + ["focus-tab", "--match", kittyMatchTerm("cwd", literal: cwd)]) == nil {
+                _ = runProcess(bin, args: to + ["focus-tab", "--match", kittyMatchTerm("title", literal: source)])
             }
         }
     }
@@ -1107,6 +1170,53 @@ struct TerminalActivator {
         DispatchQueue.global(qos: .userInitiated).async {
             _ = runProcess(bin, args: args)
         }
+    }
+
+    /// Where kitty's CLI may be, absolute paths only: Homebrew links it into
+    /// its bin folder, while kitty's own installer leaves it inside kitty.app
+    /// (its docs suggest a link in ~/.local/bin, which a fixed list can't
+    /// know). Without the bundle, a kitty installed from its disk image only
+    /// ever came to the front.
+    static let kittenCandidates: [String] = [
+        "/opt/homebrew/bin/kitten",
+        "/usr/local/bin/kitten",
+        "/usr/bin/kitten",
+        "/Applications/kitty.app/Contents/MacOS/kitten",
+        NSHomeDirectory() + "/Applications/kitty.app/Contents/MacOS/kitten",
+    ]
+
+    /// The first of `kittenCandidates` that can be run.
+    static func kittenPath(
+        isExecutable: (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) }
+    ) -> String? {
+        kittenCandidates.first(where: isExecutable)
+    }
+
+    /// The session's kitty window id as kitty's `id:` match takes it.
+    static func kittyWindowNumber(_ windowId: String?) -> Int? {
+        guard let value = windowId?.trimmingCharacters(in: .whitespacesAndNewlines),
+              let number = Int(value), number > 0 else { return nil }
+        return number
+    }
+
+    /// A `--match` term that finds `text` as it is written. kitty compiles the
+    /// value as a regular expression and searches the field with it, so a
+    /// folder name with a `+`, `(` or `$` in it would match the wrong tab or
+    /// nothing at all. Before that, kitty's query parser splits the expression
+    /// at spaces and reads `\\`, `\"`, `\(` and `\)` as escapes of its own,
+    /// dropping their backslash: a regex-escaped `(` reached the regex bare,
+    /// and a folder with a space in it was no term at all. So the value is
+    /// regex-escaped, then quoted for the parser.
+    static func kittyMatchTerm(_ field: String, literal text: String) -> String {
+        var pattern = ""
+        for character in text {
+            if "\\^$.[]|()?*+{}".contains(character) { pattern.append("\\") }
+            pattern.append(character)
+        }
+        let quoted = pattern
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+        return "\(field):\"\(quoted)\""
     }
 
     // MARK: - Orca (CLI: orca terminal switch)
