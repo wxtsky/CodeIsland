@@ -133,6 +133,7 @@ struct DiagnosticsExporter {
                 "maxVisibleSessions": UserDefaults.standard.integer(forKey: SettingsKey.maxVisibleSessions),
                 "listOnlyClaudeDesktopSessions": UserDefaults.standard.bool(forKey: SettingsKey.listOnlyClaudeDesktopSessions),
                 "mascotSpeed": UserDefaults.standard.integer(forKey: SettingsKey.mascotSpeed),
+                "mascotStyle": UserDefaults.standard.string(forKey: SettingsKey.mascotStyle) ?? SettingsDefaults.mascotStyle,
                 "displayChoice": UserDefaults.standard.string(forKey: SettingsKey.displayChoice) ?? "auto",
                 "keepAwakeMode": UserDefaults.standard.string(forKey: SettingsKey.keepAwakeMode) ?? SettingsDefaults.keepAwakeMode,
                 "trackGeminiDesktop": UserDefaults.standard.bool(forKey: SettingsKey.trackGeminiDesktop),
