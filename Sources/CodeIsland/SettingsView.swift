@@ -437,6 +437,7 @@ private struct BehaviorPage: View {
     @AppStorage(SettingsKey.hideInFullscreen) private var hideInFullscreen = SettingsDefaults.hideInFullscreen
     @AppStorage(SettingsKey.hideWhenNoSession) private var hideWhenNoSession = SettingsDefaults.hideWhenNoSession
     @AppStorage(SettingsKey.smartSuppress) private var smartSuppress = SettingsDefaults.smartSuppress
+    @AppStorage(SettingsKey.permissionOnlyMode) private var permissionOnlyMode = SettingsDefaults.permissionOnlyMode
     @AppStorage(SettingsKey.collapseOnMouseLeave) private var collapseOnMouseLeave = SettingsDefaults.collapseOnMouseLeave
     @AppStorage(SettingsKey.autoCollapseAfterSessionJump) private var autoCollapseAfterSessionJump = SettingsDefaults.autoCollapseAfterSessionJump
     @AppStorage(SettingsKey.autoExpandOnPermission) private var autoExpandOnPermission = SettingsDefaults.autoExpandOnPermission
@@ -518,6 +519,12 @@ private struct BehaviorPage: View {
                     animation: .smartSuppress
                 )
                 BehaviorToggleRow(
+                    title: l10n["permission_only_mode"],
+                    desc: l10n["permission_only_mode_desc"],
+                    isOn: $permissionOnlyMode,
+                    animation: .smartSuppress
+                )
+                BehaviorToggleRow(
                     title: l10n["collapse_on_mouse_leave"],
                     desc: l10n["collapse_on_mouse_leave_desc"],
                     isOn: $collapseOnMouseLeave,
@@ -530,15 +537,20 @@ private struct BehaviorPage: View {
                     animation: .clickJumpCollapse
                 )
                 VStack(alignment: .leading, spacing: 2) {
-                    Picker(l10n["completion_notification"], selection: $completionStyle) {
+                    // Open Only for Decisions pops nothing for a finished
+                    // turn: the picker says so, and keeps the user's own
+                    // choice for when the mode is off again.
+                    Picker(l10n["completion_notification"], selection: permissionOnlyMode
+                           ? .constant(AppState.CompletionStyle.off.rawValue) : $completionStyle) {
                         Text(l10n["completion_style_expand"]).tag(AppState.CompletionStyle.expand.rawValue)
                         Text(l10n["completion_style_glance"]).tag(AppState.CompletionStyle.glance.rawValue)
                         Text(l10n["completion_style_off"]).tag(AppState.CompletionStyle.off.rawValue)
                     }
+                    .disabled(permissionOnlyMode)
                     .onChange(of: completionStyle) { _, newValue in
                         UserDefaults.standard.set(newValue, forKey: SettingsKey.completionNotificationStyle)
                     }
-                    Text(l10n["completion_notification_desc"])
+                    Text(l10n[permissionOnlyMode ? "completion_notification_permission_only" : "completion_notification_desc"])
                         .font(.system(size: 11))
                         .foregroundStyle(.tertiary)
                 }
