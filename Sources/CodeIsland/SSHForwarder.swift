@@ -1,4 +1,5 @@
 import Foundation
+import os.log
 
 @MainActor
 final class SSHForwarder {
@@ -18,9 +19,26 @@ final class SSHForwarder {
 
     var onStatusChange: ((Status) -> Void)?
 
+    nonisolated private static let log = Logger(subsystem: "com.codeisland", category: "SSHForwarder")
+
+    private let ssh: RemoteSSH
+    /// How long the cleanup before a tunnel may take: its ConnectTimeout
+    /// bounds only reaching the host, not a link that dies after that.
+    private let cleanupTimeout: TimeInterval
+    /// How long a tunnel that is told to stop gets before SIGKILL.
+    private let terminateGrace: TimeInterval
     private var process: Process?
     private var stderrPipe: Pipe?
     private var generation: UInt64 = 0
+    /// The cleanup in flight before the tunnel starts: a disconnect or a
+    /// newer connect stops it, and its ssh with it.
+    private var cleanup: Task<Void, Never>?
+
+    init(ssh: RemoteSSH = .system, cleanupTimeout: TimeInterval = 15, terminateGrace: TimeInterval = 3) {
+        self.ssh = ssh
+        self.cleanupTimeout = cleanupTimeout
+        self.terminateGrace = terminateGrace
+    }
 
     func connect(host: RemoteHost, localSocketPath: String, remoteSocketPath: String) {
         disconnect()
@@ -38,40 +56,61 @@ final class SSHForwarder {
         // Remove any stale remote socket left over from a previous tunnel before
         // opening this one. macOS system SSH (LibreSSL) does not honour
         // StreamLocalBindUnlink=yes for -R forwarding, so a leftover socket causes
-        // "remote port forwarding failed" on reconnect (#206). The cleanup spawns
-        // its own short-lived SSH; run it off the main thread because a blocking
-        // ConnectTimeout would otherwise freeze the menu-bar UI for seconds when the
-        // host is unreachable. The tunnel starts only after cleanup returns, so the
-        // -R bind never races the leftover socket.
+        // "remote port forwarding failed" on reconnect (#206). The cleanup is its
+        // own short-lived ssh, run without holding any thread
+        // (`RemoteCommandRunner`) and stopped at `cleanupTimeout`: it used to be
+        // waited for with no limit, and a link that died after ssh had reached
+        // the host left the host connecting for good (#394). The tunnel starts
+        // once the cleanup has ended, however it ended, so the -R bind never
+        // races the leftover socket.
         let cleanupArguments = Self.cleanupArguments(host: host, remoteSocketPath: remoteSocketPath)
-        let cleanupEnvironment = buildEnvironment(host: host)
-        DispatchQueue.global(qos: .userInitiated).async {
-            Self.runCleanup(arguments: cleanupArguments, environment: cleanupEnvironment)
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                // A newer connect()/disconnect() may have superseded this attempt
-                // while the cleanup SSH was in flight — bail if so.
-                guard self.generation == currentGeneration else { return }
-                guard case .connecting = self.status else { return }
-                self.startTunnel(
-                    host: host,
-                    localSocketPath: localSocketPath,
-                    remoteSocketPath: remoteSocketPath,
-                    generation: currentGeneration
-                )
+        let cleanupEnvironment = Self.environment(for: host)
+        let ssh = self.ssh
+        let cleanupTimeout = self.cleanupTimeout
+        cleanup = Task { [weak self] in
+            let clock = ContinuousClock()
+            let started = clock.now
+            let result = await ssh.runner.run(
+                ssh.executable,
+                arguments: cleanupArguments,
+                environment: cleanupEnvironment,
+                timeout: cleanupTimeout
+            )
+            let ms = Int((started.duration(to: clock.now) / .milliseconds(1)).rounded())
+            switch result.interruption {
+            case .cancelled:
+                // A disconnect or a newer connect took over.
+                return
+            case .timedOut:
+                Self.log.error("remote \(host.id, privacy: .public) stale socket cleanup: no answer within \(RemoteInstaller.seconds(cleanupTimeout), privacy: .public) s, stopped")
+            case .launchFailed:
+                Self.log.error("remote \(host.id, privacy: .public) stale socket cleanup: ssh could not start")
+            case nil:
+                Self.log.notice("remote \(host.id, privacy: .public) stale socket cleanup: exit \(result.exitCode) after \(ms) ms")
             }
+            // A newer connect()/disconnect() may have superseded this attempt
+            // while the cleanup was in flight — bail if so.
+            guard let self, !Task.isCancelled, self.generation == currentGeneration else { return }
+            self.cleanup = nil
+            guard case .connecting = self.status else { return }
+            self.startTunnel(
+                host: host,
+                localSocketPath: localSocketPath,
+                remoteSocketPath: remoteSocketPath,
+                generation: currentGeneration
+            )
         }
     }
 
     /// Launch the long-lived `ssh -N -R` tunnel process. Always invoked on the main
-    /// actor, after `runCleanup` has cleared any leftover remote socket.
+    /// actor, once the cleanup of any leftover remote socket has ended.
     private func startTunnel(host: RemoteHost, localSocketPath: String, remoteSocketPath: String, generation currentGeneration: UInt64) {
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
+        process.executableURL = ssh.executable
         process.arguments = Self.tunnelArguments(host: host, localSocketPath: localSocketPath, remoteSocketPath: remoteSocketPath)
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = FileHandle.nullDevice
-        process.environment = buildEnvironment(host: host)
+        process.environment = Self.environment(for: host)
 
         let stderr = Pipe()
         process.standardError = stderr
@@ -89,6 +128,7 @@ final class SSHForwarder {
                 self.process = nil
                 if case .disconnected = self.status { return }
                 let code = proc.terminationStatus
+                Self.log.notice("remote \(host.id, privacy: .public) tunnel: ssh exited (\(code))")
                 self.status = .failed("ssh exited (\(code))")
             }
         }
@@ -116,13 +156,16 @@ final class SSHForwarder {
     }
 
     func disconnect() {
+        // The cleanup before a tunnel, if it is still running, and its ssh.
+        cleanup?.cancel()
+        cleanup = nil
         stderrPipe?.fileHandleForReading.readabilityHandler = nil
         stderrPipe = nil
 
         if let process {
             status = .disconnected
             if process.isRunning {
-                process.terminate()
+                Self.stop(process, grace: terminateGrace)
             }
         } else {
             status = .disconnected
@@ -130,33 +173,32 @@ final class SSHForwarder {
         self.process = nil
     }
 
-    /// Remove a stale Unix-domain socket on the remote host before forwarding by
-    /// running `rm -f <remoteSocketPath>` over its own short-lived SSH.
-    ///
-    /// macOS system SSH (`/usr/bin/ssh`, LibreSSL build) ignores
-    /// `StreamLocalBindUnlink=yes` for `-R` (remote) forwarding.  When a tunnel
-    /// drops the listen socket is left behind and reconnect fails with
-    /// "remote port forwarding failed for listen path …".  A quick `rm -f`
-    /// over SSH sidesteps the issue.  See issue #206.
-    ///
-    /// `nonisolated` so it can run on a background queue: it touches no actor
-    /// state — only the value-type `arguments`/`environment` handed in — and
-    /// blocks on `waitUntilExit()`, which must never run on the main thread.
-    nonisolated private static func runCleanup(arguments: [String], environment: [String: String]) {
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
-        proc.arguments = arguments
-        proc.standardInput = FileHandle.nullDevice
-        proc.standardOutput = FileHandle.nullDevice
-        proc.standardError = FileHandle.nullDevice
-        proc.environment = environment
-
-        try? proc.run()
-        proc.waitUntilExit()
+    /// Stops a tunnel: SIGTERM, then SIGKILL `grace` later if it is still
+    /// there — to ssh and to what it started (its process group: a
+    /// ProxyCommand, a ProxyJump's ssh). A tunnel left running would keep
+    /// the host's socket there bound to a forward nobody reads.
+    nonisolated private static func stop(_ process: Process, grace: TimeInterval) {
+        let pid = process.processIdentifier
+        guard pid > 0 else { return }
+        // Process starts every child as the leader of a process group of
+        // its own; a group of any other id is never this app's.
+        killpg(pid, SIGTERM)
+        process.terminate()
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + grace) {
+            // Not once it has exited: its pid may be another's by now.
+            guard process.isRunning else { return }
+            log.notice("a tunnel ignored SIGTERM; sending SIGKILL")
+            killpg(pid, SIGKILL)
+            kill(pid, SIGKILL)
+        }
     }
 
-    /// Build SSH arguments that remove a stale remote socket file.
-    /// Extracted for testability.  See `cleanupStaleRemoteSocket`.
+    /// Build SSH arguments that remove a stale remote socket file (#206):
+    /// macOS system SSH (`/usr/bin/ssh`, LibreSSL build) ignores
+    /// `StreamLocalBindUnlink=yes` for `-R` (remote) forwarding, so a socket
+    /// a dropped tunnel left behind makes the reconnect fail with "remote
+    /// port forwarding failed for listen path …". A quick `rm -f` over its
+    /// own short-lived ssh sidesteps it.
     static func cleanupArguments(host: RemoteHost, remoteSocketPath: String) -> [String] {
         var args: [String] = [
             "-o", "BatchMode=yes",
@@ -227,8 +269,11 @@ final class SSHForwarder {
     /// agents fronted by a password manager (1Password, Bitwarden, etc.) can sign
     /// the handshake even when the GUI app didn't inherit the env var from a shell.
     /// See issue #81.
-    private func buildEnvironment(host: RemoteHost) -> [String: String] {
-        var env = ProcessInfo.processInfo.environment
+    nonisolated static func environment(
+        for host: RemoteHost,
+        base: [String: String] = ProcessInfo.processInfo.environment
+    ) -> [String: String] {
+        var env = base
         let trimmed = host.authSocket.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty {
             let expanded = (trimmed as NSString).expandingTildeInPath
