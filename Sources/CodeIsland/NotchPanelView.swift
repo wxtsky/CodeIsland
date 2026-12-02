@@ -1181,6 +1181,10 @@ private struct ExpandedHeaderControls: View {
                                 tooltip: l10n["remove_idle_sessions_help"],
                                 accessibilityTitle: l10n["remove_idle_sessions"]) {
                     appState.toggleIdleSessionRemovalRequest()
+                    // A confirmation Esc cancels: the island takes the
+                    // keyboard for it, or the Esc goes to the app in front
+                    // (in a terminal, it stops the agent's turn).
+                    if appState.pendingIdleSessionRemoval != nil { PanelKeyboard.take() }
                 }
                 .accessibilityIdentifier("removeIdleSessions")
                 .transition(.opacity)
