@@ -5075,7 +5075,7 @@ private struct SessionCard: View, Equatable {
                         .foregroundStyle(SessionCardStatus.needsYou.color)
                     Text(asked.text)
                         .font(.system(size: fontSize, weight: .medium, design: .monospaced))
-                        .foregroundStyle(.white.opacity(0.85))
+                        .foregroundStyle(Palette.ink(0.85))
                         .lineLimit(2)
                         .truncationMode(.tail)
                 }
@@ -5087,7 +5087,7 @@ private struct SessionCard: View, Equatable {
                             .hidden()
                         Text(asked.options.joined(separator: " · "))
                             .font(.system(size: max(10, fontSize - 1), design: .monospaced))
-                            .foregroundStyle(.white.opacity(0.6))
+                            .foregroundStyle(Palette.ink(0.6))
                             .lineLimit(1)
                             .truncationMode(.tail)
                     }

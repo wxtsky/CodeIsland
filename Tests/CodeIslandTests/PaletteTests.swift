@@ -87,6 +87,23 @@ final class PaletteTests: XCTestCase {
         assertSame(Palette.current.panel, .black, "panel")
     }
 
+    /// The panel's text takes the theme's ink (`Palette.ink`): plain white
+    /// stays white beside the warm theme's cream ink and under high
+    /// contrast's lift. The Claude Desktop next-step question (#418) came
+    /// after the palette and drew its question and options in plain white.
+    func testPanelTextIsDrawnInTheThemesInk() throws {
+        let source = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources/CodeIsland/NotchPanelView.swift")
+        let lines = try String(contentsOf: source, encoding: .utf8).components(separatedBy: "\n")
+        XCTAssertGreaterThan(lines.count, 1000)
+        for (number, line) in lines.enumerated() where !line.trimmingCharacters(in: .whitespaces).hasPrefix("//") {
+            for literal in [".foregroundStyle(.white", ".foregroundColor(.white", ".foregroundStyle(Color.white"] {
+                XCTAssertFalse(line.contains(literal), "NotchPanelView.swift:\(number + 1) draws plain white: \(line)")
+            }
+        }
+    }
+
     func testThemeDefaultsToDefaultAndPersists() {
         let sandbox = DefaultsSandbox(keys: [SettingsKey.islandTheme])
         defer { sandbox.restore() }
