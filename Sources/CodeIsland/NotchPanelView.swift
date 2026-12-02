@@ -46,13 +46,18 @@ enum NotchHoverInteraction {
     static let prehoverWidthDelta: CGFloat = 7
     static let prehoverScale: CGFloat = 1.004
 
-    /// Zero opens synchronously. Positive values retain the prehover animation.
+    /// User-tunable range for `expandDelay` (Settings → Behavior). 0 opens the
+    /// list as the pointer arrives, for those who want that; every pass of
+    /// the pointer toward the menu bar then opens it too, which is why the
+    /// default waits. Past 1s the island stops feeling like it responds to
+    /// hover at all.
     static let expandDelayRange: ClosedRange<TimeInterval> = 0...1.0
     static let expandDelayStep: TimeInterval = 0.05
 
     /// The stored preference, clamped into `expandDelayRange`. A value written
-    /// by hand (`defaults write`) or a corrupt one must never yield a zero or
-    /// negative timer interval, so non-finite input falls back to the default.
+    /// by hand (`defaults write`) or a corrupt one must never yield a negative
+    /// timer interval (0 means no timer: the list opens on entry), so
+    /// non-finite input falls back to the default.
     static func expandDelay(forSetting raw: Double) -> TimeInterval {
         guard raw.isFinite else { return expandDelay }
         return min(max(raw, expandDelayRange.lowerBound), expandDelayRange.upperBound)
@@ -250,8 +255,12 @@ struct NotchPanelView: View {
         )
     }
 
-    private func expandOnHover(immediately: Bool) {
-        guard isHovered, NotchHoverInteraction.hoverExpansionMayReplace(appState.surface) else { return }
+    /// Opens the session list from a hover: once the delay has run, or as
+    /// the pointer arrives at 0.00 s.
+    private func expandOnHover() {
+        // Guard: mouse may have left during the delay
+        guard isHovered else { return }
+        guard NotchHoverInteraction.hoverExpansionMayReplace(appState.surface) else { return }
         if hapticOnHover {
             let performer = NSHapticFeedbackManager.defaultPerformer
             switch hapticIntensity {
@@ -266,12 +275,8 @@ struct NotchPanelView: View {
                 performer.perform(.alignment, performanceTime: .default)
             }
         }
-        var transaction = Transaction(animation: immediately ? nil : NotchAnimation.open)
-        // The panel also has an implicit surface animation. Disable that one
-        // for immediate hover without changing keyboard or completion cards.
-        transaction.disablesAnimations = immediately
-        withTransaction(transaction) {
-            hoverPhase = .expanded
+        hoverPhase = NotchHoverInteraction.nextPhase(from: hoverPhase, event: .expandDelayElapsed)
+        withAnimation(NotchAnimation.open) {
             appState.surface = .sessionList
             appState.cancelCompletionQueue()
             if appState.activeSessionId == nil {
@@ -536,13 +541,20 @@ struct NotchPanelView: View {
                     hoverTimer?.invalidate()
                     let delay = NotchHoverInteraction.expandDelay(forSetting: hoverExpandDelay)
                     if delay == 0 {
-                        expandOnHover(immediately: true)
+                        // 0.00 s: the list opens as the pointer arrives, so there
+                        // is no wait to acknowledge. It still opens the usual way.
+                        hoverTimer = nil
+                        hoverPhase = NotchHoverInteraction.nextPhase(from: hoverPhase, event: .mouseEntered)
+                        expandOnHover()
                     } else {
+                        // Immediate lightweight acknowledgement; a quick pass-through
+                        // only ever plays this first stage and reverses.
                         withAnimation(NotchAnimation.hoverPrehover) {
                             hoverPhase = NotchHoverInteraction.nextPhase(from: hoverPhase, event: .mouseEntered)
                         }
+                        // Delay full expansion to avoid accidental triggers
                         hoverTimer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { _ in
-                            Task { @MainActor in expandOnHover(immediately: false) }
+                            Task { @MainActor in expandOnHover() }
                         }
                     }
                 } else {
