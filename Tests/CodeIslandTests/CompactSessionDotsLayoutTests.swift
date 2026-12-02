@@ -5,6 +5,7 @@ import XCTest
 /// Bar"): a session that is doing or wanting something gets a filled dot in
 /// its status colour, a resting one (idle, done, stopped) a grey ring, and
 /// past eight sessions the rest collapse into `+N`.
+@MainActor
 final class CompactSessionDotsLayoutTests: XCTestCase {
 
     func testActiveStatusesFillAndRestingStatusesRing() {
@@ -42,6 +43,16 @@ final class CompactSessionDotsLayoutTests: XCTestCase {
         XCTAssertEqual(model.dots.count, CompactSessionDotsLayout.maxDots)
         XCTAssertEqual(model.dots.last?.id, "s7")
         XCTAssertEqual(model.overflow, 3)
+    }
+
+    func testTheSummaryNamesEachSessionWithItsStatusWord() {
+        let saved = L10n.shared.language
+        L10n.shared.language = "en"
+        defer { L10n.shared.language = saved }
+        let summary = CompactSessionDotsLayout.summary([
+            (name: "api", status: .needsYou), (name: "web", status: .stopped), (name: "docs", status: .error),
+        ])
+        XCTAssertEqual(summary, "api · NEEDS YOU\nweb · STOPPED\ndocs · ERROR")
     }
 
     func testNoSessionsDrawNothing() {

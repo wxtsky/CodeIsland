@@ -3368,6 +3368,14 @@ enum CompactSessionDotsLayout {
         }
     }
 
+    /// The tooltip and VoiceOver label: a line per session in the dots'
+    /// order, with the word its card shows. The colour alone doesn't say
+    /// which dot is which session, or what a dot means to someone who can't
+    /// tell the hues apart.
+    static func summary(_ sessions: [(name: String, status: SessionCardStatus)]) -> String {
+        sessions.map { "\($0.name) · \($0.status.label)" }.joined(separator: "\n")
+    }
+
     /// - Parameter sessions: session ids and statuses in the list's order.
     static func model(_ sessions: [(id: String, status: SessionCardStatus)], maxDots: Int = maxDots) -> Model {
         let shown = sessions.prefix(Swift.max(0, maxDots)).map { Dot(id: $0.id, status: $0.status) }
@@ -3381,13 +3389,18 @@ enum CompactSessionDotsLayout {
 /// row the same way it does for a badge.
 private struct CompactSessionDots: View {
     var appState: AppState
+    /// The summary spells out each status in the island's language.
+    @ObservedObject private var l10n = L10n.shared
 
     private static let dotSize: CGFloat = 6
 
     var body: some View {
-        let ids = appState.sessionListOrder()
-        let model = CompactSessionDotsLayout.model(ids.compactMap { id in
-            appState.sessions[id].map { (id: id, status: SessionCardStatus($0)) }
+        let sessions = appState.sessionListOrder().compactMap { id in
+            appState.sessions[id].map { (id: id, session: $0, status: SessionCardStatus($0)) }
+        }
+        let model = CompactSessionDotsLayout.model(sessions.map { (id: $0.id, status: $0.status) })
+        let summary = CompactSessionDotsLayout.summary(sessions.map {
+            (name: $0.session.headline(showProjectName: true).text, status: $0.status)
         })
         HStack(spacing: 3) {
             ForEach(model.dots) { dot in
@@ -3407,7 +3420,9 @@ private struct CompactSessionDots: View {
                     .foregroundStyle(.white.opacity(0.6))
             }
         }
-        .help(ids.compactMap { appState.sessions[$0]?.headline(showProjectName: true).text }.joined(separator: "\n"))
+        .help(summary)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(summary)
     }
 }
 
