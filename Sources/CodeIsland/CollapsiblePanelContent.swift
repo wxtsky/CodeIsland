@@ -91,9 +91,13 @@ struct CollapsiblePanelContent<Content: View>: View {
     @State private var settleTask: Task<Void, Never>?
 
     var body: some View {
-        RevealLayout(revealed: expanded ? 1 : 0, parked: !expanded && settledClosed) {
+        RevealLayout(revealed: expanded ? 1 : 0) {
             VStack(spacing: 0) { content }
                 .frame(width: width)
+                // Parking moves the content without animating: placed by the
+                // layout, the move back rode the open spring, so a reopened
+                // list flew in from its parking spot and bounced into place.
+                .modifier(ParkingOffset(y: !expanded && settledClosed ? -RevealLayout.parkingDistance : 0))
         }
         .opacity(expanded ? 1 : 0)
         .clipped()
@@ -129,11 +133,9 @@ struct CollapsiblePanelContent<Content: View>: View {
 /// `revealed` fraction of that height, top first. Opening and closing animate
 /// this one number: the subview is offered the same size on every frame, so
 /// SwiftUI reuses its measurement instead of laying the rows out again.
-/// `parked` places the subview far above its slot, outside any window, at
-/// the same size (moving it lays nothing out again).
 struct RevealLayout: Layout {
     var revealed: CGFloat
-    var parked = false
+    /// How far above its slot parked content waits, outside any window.
     static let parkingDistance: CGFloat = 100_000
 
     var animatableData: CGFloat {
@@ -148,7 +150,22 @@ struct RevealLayout: Layout {
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let y = parked ? bounds.minY - Self.parkingDistance : bounds.minY
-        subviews.first?.place(at: CGPoint(x: bounds.minX, y: y), anchor: .topLeading, proposal: proposal)
+        subviews.first?.place(at: CGPoint(x: bounds.minX, y: bounds.minY), anchor: .topLeading, proposal: proposal)
+    }
+}
+
+/// Moves content by `y` without any animation: no animatable data, so an
+/// animated transaction cannot interpolate the move, and moving lays nothing
+/// out again.
+struct ParkingOffset: GeometryEffect {
+    var y: CGFloat
+
+    var animatableData: EmptyAnimatableData {
+        get { EmptyAnimatableData() }
+        set {}
+    }
+
+    func effectValue(size: CGSize) -> ProjectionTransform {
+        ProjectionTransform(CGAffineTransform(translationX: 0, y: y))
     }
 }

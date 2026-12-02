@@ -164,6 +164,31 @@ final class RetainedPanelLifecycleTests: XCTestCase {
         XCTAssertEqual(seen.frame.minY, 32, accuracy: 0.5, "the content is back in its slot when opening starts")
     }
 
+    func testReopeningAParkedListDoesNotFlyInFromItsParkingSpot() throws {
+        // Parked out of the window after closing, the list was moved back
+        // under the open spring: it flew in from far away, overshot below its
+        // slot and bounced back up — a black panel, then rows sliding up.
+        let panel = try RealPanel(sessions: 8, notchHeight: 32)
+        defer { panel.close() }
+        panel.state.surface = .sessionList
+        panel.settle()
+        let scroll = try XCTUnwrap(panel.scrollView())
+        let slot = scroll.convert(scroll.bounds, to: panel.host).minY
+        withAnimation(NotchAnimation.close) { panel.state.surface = .collapsed }
+        panel.settle(CollapsiblePanelContent<EmptyView>.closingDuration + 0.3)
+
+        withAnimation(NotchAnimation.open) { panel.state.surface = .sessionList }
+        var samples: [CGFloat] = []
+        let end = Date().addingTimeInterval(0.6)
+        while Date() < end {
+            panel.host.layoutSubtreeIfNeeded()
+            if let s = panel.scrollView() { samples.append(s.convert(s.bounds, to: panel.host).minY) }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.008))
+        }
+        let strays = samples.filter { abs($0 - slot) > 0.5 }
+        XCTAssertTrue(strays.isEmpty, "the reopening list left its slot \(slot): \(strays.prefix(10))")
+    }
+
     func testQuickReopenKeepsTheContentInPlace() {
         final class Seen { var frame = CGRect.null }
         struct Scene: View {
