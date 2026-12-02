@@ -94,7 +94,8 @@ final class AppState {
             sessionRows = sessionRows.filter { sessions[$0.key] != nil }
         }
 
-        if hasSessions == sessions.isEmpty { hasSessions = !sessions.isEmpty }
+        let any = !sessions.isEmpty
+        if hasSessions != any { hasSessions = any }
         if totalSessionCount != sessions.count { totalSessionCount = sessions.count }
 
         guard removed || !changed.isEmpty else { return }

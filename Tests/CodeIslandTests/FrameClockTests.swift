@@ -291,6 +291,30 @@ final class FrameClockTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(seen.ticks.count, 15, "the clock stayed slow after the scroll")
     }
 
+    func testAClockChangingRateShowsTheTimeNowNotTheOtherRatesLastTick() {
+        // The half-rate beat sat unwatched since the last scroll: its time is
+        // from then, and a clock moving to it drew that moment first.
+        final class Seen { var times: [TimeInterval] = [] }
+        let visibility = PanelContentVisibility(isVisible: true), seen = Seen()
+        let clock = FrameClock(interval: 0.05) { now in
+            let _ = seen.times.append(now)
+            Text("tick")
+        }
+        .environment(\.panelContentVisibility, visibility)
+        let host = install(clock, size: CGSize(width: 100, height: 20))
+        visibility.isScrolling = true
+        settle(host, seconds: 0.3)
+        visibility.isScrolling = false
+        settle(host, seconds: 0.6)
+
+        seen.times = []
+        let switched = Date.timeIntervalSinceReferenceDate
+        visibility.isScrolling = true
+        settle(host, seconds: 0.3)
+        let first = seen.times.first ?? 0
+        XCTAssertGreaterThan(first, switched - 0.15, "the clock drew the half-rate beat's old time")
+    }
+
     func testSessionListKeepsItsScrollViewAcrossExpansionAndCollapse() throws {
         let state = AppState()
         for index in 0..<8 {

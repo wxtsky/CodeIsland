@@ -108,7 +108,8 @@ struct CollapsiblePanelContent<Content: View>: View {
         .environment(\.panelContentVisibility, visibility)
         .onChange(of: expanded, initial: true) { _, visible in
             visibility.isVisible = visible
-            if !visible { visibility.isScrolling = false }
+            // Opened or closed, the list isn't scrolling yet.
+            if visibility.isScrolling { visibility.isScrolling = false }
             settleTask?.cancel()
             settleTask = nil
             if visible {

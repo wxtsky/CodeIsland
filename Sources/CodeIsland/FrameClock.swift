@@ -53,7 +53,7 @@ private struct FrameClockFace<Content: View>: View {
     @State private var heldTime = Date.timeIntervalSinceReferenceDate
 
     var body: some View {
-        content(enabled ? beat.now : heldTime)
+        content(enabled ? beat.time : heldTime)
             // The ticker runs while some clock is on screen, and stops with the
             // last one: a still island schedules nothing. A clock moving to
             // another rate leaves the old beat for the new one.
@@ -81,6 +81,14 @@ final class FrameBeat {
 
     fileprivate init(steps: Int) {
         self.steps = steps
+    }
+
+    /// The latest tick's time — or the time now, for a beat no clock is
+    /// attached to yet: its last tick may be long gone (a clock moving to
+    /// another rate draws before it attaches).
+    fileprivate var time: TimeInterval {
+        let tick = now
+        return clocks == 0 ? Date.timeIntervalSinceReferenceDate : tick
     }
 
     fileprivate func attach() {

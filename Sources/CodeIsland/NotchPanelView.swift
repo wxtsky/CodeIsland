@@ -3016,6 +3016,13 @@ enum SessionListMetrics {
         min(height, scrollHeight(maxVisibleSessions: maxVisibleSessions) + 1)
     }
 
+    /// The height the list decides by: what it last redrew over (`counted`,
+    /// perhaps against a budget since changed), or the height last measured
+    /// counted against the budget now, whichever is taller.
+    static func decidingContentHeight(measured: CGFloat, counted: CGFloat, maxVisibleSessions: Int) -> CGFloat {
+        max(counted, countedContentHeight(measured, maxVisibleSessions: maxVisibleSessions))
+    }
+
     /// Scroll once there are more sessions than the setting shows — or fewer,
     /// but taller than the room budgeted for them: cards with a task list, an
     /// approval row or a recap run well past 90pt each, and four of them used
@@ -3068,8 +3075,17 @@ private struct SessionListView: View, Equatable {
     @AppStorage(SettingsKey.showProjectName) private var showProjectName = SettingsDefaults.showProjectName
     @AppStorage(SettingsKey.listOnlyClaudeDesktopSessions) private var desktopOnly = SettingsDefaults.listOnlyClaudeDesktopSessions
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// Natural height of the session cards, scrolling or not.
+    /// Natural height of the session cards, scrolling or not, as last
+    /// measured. Past the budget a card growing or shrinking changes nothing
+    /// the list decides, so that is kept out of its state.
+    @State private var measuredHeight = MeasuredHeight()
+    /// The measured height up to the budget it was measured against
+    /// (`countedContentHeight`): what redraws the list when it changes.
     @State private var contentHeight: CGFloat = 0
+
+    private final class MeasuredHeight {
+        var value: CGFloat = 0
+    }
     /// The footer's height, all its lines.
     @State private var footerHeight: CGFloat = 0
     /// The order on screen is held while the pointer is over the list.
@@ -3205,7 +3221,11 @@ private struct SessionListView: View, Equatable {
         let needsScroll = SessionListMetrics.needsScroll(
             isCompletionCard: onlySessionId != nil,
             sessionCount: totalSessionCount,
-            contentHeight: contentHeight + reserved,
+            // Counted again against the budget now: one that has since grown
+            // can't make a list that runs past it stop scrolling.
+            contentHeight: SessionListMetrics.decidingContentHeight(
+                measured: measuredHeight.value, counted: contentHeight, maxVisibleSessions: maxVisibleSessions
+            ) + reserved,
             maxVisibleSessions: maxVisibleSessions,
             density: density,
             room: cardRoom + reserved
@@ -3286,9 +3306,11 @@ private struct SessionListView: View, Equatable {
         // lays out at its natural height, so switching never flips it back.
         // Past the budget, a card growing or shrinking changes nothing the
         // list decides: it isn't handed the new height to redraw over.
-        .onGeometryChange(for: CGFloat.self) {
-            SessionListMetrics.countedContentHeight($0.size.height, maxVisibleSessions: maxVisibleSessions)
-        } action: { contentHeight = $0 }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+            measuredHeight.value = height
+            let counted = SessionListMetrics.countedContentHeight(height, maxVisibleSessions: maxVisibleSessions)
+            if contentHeight != counted { contentHeight = counted }
+        }
         // Cards needing you sort to the top — but not while the pointer is on
         // the list, where a card moving would put another under the cursor
         // just as it clicks. The list re-sorts once the pointer leaves. The
