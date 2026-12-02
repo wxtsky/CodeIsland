@@ -1,5 +1,5 @@
 // CodeIsland pi extension
-// version: v7
+// version: v8
 
 /**
  * @fileoverview CodeIsland Integration Extension.
@@ -56,6 +56,17 @@
  *   circuits. An island allow alone does not disable permission-gate — the marker
  *   is the coordination point. See companion skip check in permission-gate.ts.
  *
+ * Questions (@juicesharp/rpiv-ask-user-question):
+ *   That package opens its questionnaire as a terminal dialog. It also emits
+ *   `rpiv:ask-user:prompt` on the extension event bus and takes an answer back
+ *   on `rpiv:ask-user:answer`, so this extension mirrors the questionnaire into
+ *   CodeIsland's question card and answers it there. The terminal dialog stays
+ *   as the fallback: Skip, an unreachable CodeIsland, an RPC host's own dialogs
+ *   or an answer rpiv refuses all leave the question to it. Only the documented
+ *   event names are used, so pi without the package is unaffected. The card
+ *   carries choices and typed answers; option previews, notes and partial
+ *   submission stay in the terminal.
+ *
  * Installation:
  *   Drop this file in ~/.pi/agent/extensions/ — it is auto-discovered.
  *
@@ -105,8 +116,10 @@ export function socketIsOwnedByUser(
  * Bridge binary path. Used for blocking permission requests because Node's
  * half-close (`sock.end()`) causes NWConnection to close before the response
  * arrives on macOS; the bridge uses POSIX `shutdown(SHUT_WR)` which works.
+ * `$HOME` first, as Node's `homedir()` reads it: Bun's ignores it, so the
+ * extension's tests, which point HOME at a stand-in, ran the installed bridge.
  */
-const BRIDGE_PATH = `${homedir()}/.codeisland/codeisland-bridge`;
+const BRIDGE_PATH = `${process.env.HOME || homedir()}/.codeisland/codeisland-bridge`;
 
 /** Environment variable keys forwarded to CodeIsland for terminal detection. */
 const ENV_KEYS = [
@@ -116,6 +129,7 @@ const ENV_KEYS = [
   "TMUX",
   "TMUX_PANE",
   "KITTY_WINDOW_ID",
+  "KITTY_LISTEN_ON",
   "CMUX_SURFACE_ID",
   "CMUX_WORKSPACE_ID",
   "ZELLIJ_PANE_ID",
@@ -259,7 +273,7 @@ function sendToSocket(payload: object): Promise<boolean> {
 
 /**
  * Sends a JSON payload via the bridge binary and waits for CodeIsland's response.
- * Used exclusively for blocking permission/question requests.
+ * Used for blocking permission/question requests.
  *
  * @param payload    - Blocking request object.
  * @param timeoutMs  - Maximum wait time in milliseconds (default 30 s).
@@ -269,37 +283,313 @@ function sendAndWaitResponse(
   payload: object,
   timeoutMs = 30_000,
 ): Promise<Record<string, unknown> | null> {
-  return new Promise((resolve) => {
-    if (!existsSync(BRIDGE_PATH) || !socketIsOwnedByUser(SOCKET_PATH)) {
-      resolve(null);
-      return;
+  return sendAndWaitResponseCancellable(payload, timeoutMs).promise;
+}
+
+/**
+ * Same as {@link sendAndWaitResponse} but exposes a `cancel()` that kills the
+ * bridge child, so the island's card goes when the questionnaire is answered
+ * or closed on the terminal side.
+ *
+ * @returns The response promise, and a cancel that resolves it with `null`.
+ */
+function sendAndWaitResponseCancellable(
+  payload: object,
+  timeoutMs = 30_000,
+): { promise: Promise<Record<string, unknown> | null>; cancel: () => void } {
+  let resolveResponse!: (value: Record<string, unknown> | null) => void;
+  const promise = new Promise<Record<string, unknown> | null>((resolve) => {
+    resolveResponse = resolve;
+  });
+  let settled = false;
+  let child: ReturnType<typeof execFile> | undefined;
+
+  const settle = (value: Record<string, unknown> | null) => {
+    if (settled) return;
+    settled = true;
+    resolveResponse(value);
+  };
+
+  if (!existsSync(BRIDGE_PATH) || !socketIsOwnedByUser(SOCKET_PATH)) {
+    settle(null);
+    return { promise, cancel: () => {} };
+  }
+
+  try {
+    child = execFile(
+      BRIDGE_PATH,
+      [],
+      { timeout: timeoutMs, maxBuffer: 1_048_576 },
+      (error, stdout) => {
+        if (error) {
+          settle(null);
+          return;
+        }
+        try {
+          settle(JSON.parse(stdout));
+        } catch {
+          settle(null);
+        }
+      },
+    );
+    child.stdin!.write(JSON.stringify(payload));
+    child.stdin!.end();
+  } catch {
+    settle(null);
+  }
+
+  return {
+    promise,
+    cancel: () => {
+      if (child && child.pid) {
+        try {
+          child.kill("SIGKILL");
+        } catch {
+          // already gone
+        }
+      }
+      settle(null);
+    },
+  };
+}
+
+// ── ask_user_question (@juicesharp/rpiv-ask-user-question) ────────────────────
+
+/**
+ * Event channels of @juicesharp/rpiv-ask-user-question. Its stability policy
+ * keeps channel names immutable and payloads append-only, so the names and the
+ * fields read below stay valid without importing the package (it is optional —
+ * pi without it must load this extension unchanged).
+ */
+const RPIV_ASK_PROMPT_EVENT = "rpiv:ask-user:prompt";
+const RPIV_ASK_ANSWER_EVENT = "rpiv:ask-user:answer";
+const RPIV_ASK_ANSWER_RESULT_EVENT = "rpiv:ask-user:answer-result";
+const RPIV_ASK_BLOCKED_EVENT = "rpiv:ask-user:blocked";
+
+/** One option of a questionnaire, as `rpiv:ask-user:prompt` carries it. */
+export type RpivAskOption = {
+  label: string;
+  description?: string;
+  /** The prompt event names rich previews but withholds their content. */
+  hasPreview?: boolean;
+};
+
+/** One question of a questionnaire, as `rpiv:ask-user:prompt` carries it. */
+export type RpivAskQuestion = {
+  question: string;
+  header?: string;
+  multiSelect?: boolean;
+  options: RpivAskOption[];
+};
+
+/** One entry of `rpiv:ask-user:answer`. */
+export type RpivAskAnswerEntry = {
+  questionIndex: number;
+  optionIndexes?: number[];
+  text?: string;
+};
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/**
+ * The questions of an `rpiv:ask-user:prompt` payload, or `[]` when the payload
+ * is not one. Defensive: the package validates its own input, but this listener
+ * shares a bus with every other extension.
+ */
+export function rpivAskQuestions(payload: unknown): RpivAskQuestion[] {
+  if (!isRecord(payload) || !Array.isArray(payload.questions)) return [];
+  const questions: RpivAskQuestion[] = [];
+  for (const raw of payload.questions) {
+    if (!isRecord(raw) || typeof raw.question !== "string" || raw.question.length === 0) return [];
+    if (!Array.isArray(raw.options) || raw.options.length === 0) return [];
+    const options: RpivAskOption[] = [];
+    for (const rawOption of raw.options) {
+      if (!isRecord(rawOption) || typeof rawOption.label !== "string" || rawOption.label.length === 0) {
+        return [];
+      }
+      options.push({
+        label: rawOption.label,
+        ...(typeof rawOption.description === "string" ? { description: rawOption.description } : {}),
+        ...(rawOption.hasPreview === true ? { hasPreview: true } : {}),
+      });
     }
-    try {
-      const child = execFile(
-        BRIDGE_PATH,
-        [],
-        { timeout: timeoutMs, maxBuffer: 1_048_576 },
-        (error, stdout) => {
-          if (error) {
-            resolve(null);
-            return;
-          }
-          try {
-            resolve(JSON.parse(stdout));
-          } catch {
-            resolve(null);
-          }
-        },
-      );
-      child.stdin!.write(JSON.stringify(payload));
-      child.stdin!.end();
-    } catch {
-      resolve(null);
+    questions.push({
+      question: raw.question,
+      ...(typeof raw.header === "string" && raw.header.length > 0 ? { header: raw.header } : {}),
+      multiSelect: raw.multiSelect === true,
+      options,
+    });
+  }
+  return questions;
+}
+
+/**
+ * The `answers` keys CodeIsland derives from these questions: each question's
+ * text, and `_2`, `_3`… for a repeated one. Mirrors the app's
+ * `handleAskUserQuestion`, which keys Claude-style answers by question text.
+ */
+export function askUserQuestionAnswerKeys(questions: readonly RpivAskQuestion[]): string[] {
+  const used = new Set<string>();
+  return questions.map(({ question }) => {
+    let key = question;
+    if (used.has(key)) {
+      let suffix = 2;
+      while (used.has(`${question}_${suffix}`)) suffix += 1;
+      key = `${question}_${suffix}`;
     }
+    used.add(key);
+    return key;
   });
 }
 
-// ── Event builders ────────────────────────────────────────────────────────────
+/** Maps a questionnaire onto the Claude-style `AskUserQuestion` input CodeIsland reads. */
+export function mapAskQuestionsToCodeIsland(questions: readonly RpivAskQuestion[]) {
+  return questions.map((question) => ({
+    question: question.question,
+    ...(question.header ? { header: question.header } : {}),
+    multiSelect: question.multiSelect === true,
+    options: question.options.map((option) => ({
+      label: option.label,
+      // An empty description is kept as an empty one: CodeIsland pairs
+      // descriptions to options by position, so dropping one shifts the rest.
+      ...(typeof option.description === "string" ? { description: option.description } : {}),
+    })),
+  }));
+}
+
+export type CodeIslandAskOutcome =
+  | { kind: "unavailable" }
+  | { kind: "denied" }
+  | {
+      kind: "answered";
+      answers: Record<string, unknown>;
+      answerDetails: Record<string, unknown>;
+    };
+
+const isValidAnswerValue = (value: unknown): boolean => {
+  if (typeof value === "string") return value.length > 0;
+  return Array.isArray(value) && value.length > 0
+    && value.every((item) => typeof item === "string" && item.length > 0);
+};
+
+/**
+ * Reads CodeIsland's reply to an AskUserQuestion PermissionRequest. `deny` is
+ * the card's Skip; `unavailable` is any reply that decides nothing — CodeIsland
+ * not running, the hook gone, or a request the app drained.
+ */
+export function classifyCodeIslandAskResponse(
+  response: Record<string, unknown> | null,
+  expectedAnswerKeys?: readonly string[],
+): CodeIslandAskOutcome {
+  if (response === null) return { kind: "unavailable" };
+  const decision = (response.hookSpecificOutput as Record<string, unknown> | undefined)
+    ?.decision as Record<string, unknown> | undefined;
+  if (decision?.behavior === "deny") return { kind: "denied" };
+  if (decision?.behavior !== "allow") return { kind: "unavailable" };
+
+  const updatedInput = decision.updatedInput;
+  if (!isRecord(updatedInput) || !isRecord(updatedInput.answers)) {
+    return { kind: "unavailable" };
+  }
+  const answers = updatedInput.answers;
+  const keys = expectedAnswerKeys ?? Object.keys(answers);
+  if (keys.length === 0 || keys.some((key) => !isValidAnswerValue(answers[key]))) {
+    return { kind: "unavailable" };
+  }
+  return {
+    kind: "answered",
+    answers,
+    answerDetails: isRecord(updatedInput._codeislandAnswerDetails)
+      ? updatedInput._codeislandAnswerDetails
+      : {},
+  };
+}
+
+/**
+ * One question's picked labels and typed text. CodeIsland sends both structured
+ * (`_codeislandAnswerDetails`, pi only) and a display string; an older app sends
+ * only the string, which is read back against the authored labels.
+ */
+function islandAnswerPiece(
+  value: unknown,
+  details: unknown,
+  labels: readonly string[],
+): { selected: string[]; custom?: string } | null {
+  let selected: string[] = [];
+  let custom: string | undefined;
+  const structured = isRecord(details)
+    && (Array.isArray(details.selectedOptions) || typeof details.customInput === "string");
+
+  if (structured) {
+    if (Array.isArray(details.selectedOptions)) {
+      selected = details.selectedOptions.filter(
+        (label): label is string => typeof label === "string" && label.length > 0,
+      );
+    }
+    if (typeof details.customInput === "string") custom = details.customInput;
+  } else if (Array.isArray(value)) {
+    const values = value.filter((item): item is string => typeof item === "string" && item.length > 0);
+    selected = values.filter((item) => labels.includes(item));
+    const extras = values.filter((item) => !labels.includes(item));
+    if (extras.length > 0) custom = extras.join("\n");
+  } else if (typeof value === "string" && value.length > 0) {
+    if (labels.includes(value)) selected = [value];
+    else custom = value;
+  } else {
+    return null;
+  }
+
+  const trimmed = custom?.trim();
+  return { selected, ...(trimmed ? { custom: trimmed } : {}) };
+}
+
+/**
+ * CodeIsland's answer map → the entries `rpiv:ask-user:answer` takes, or `null`
+ * when the answers are not a complete, valid set for these questions. The
+ * package re-validates; `null` keeps us from sending one it would refuse.
+ */
+export function buildAskUserAnswerEntries(
+  questions: readonly RpivAskQuestion[],
+  answerKeys: readonly string[],
+  answers: Record<string, unknown>,
+  answerDetails: Record<string, unknown>,
+): RpivAskAnswerEntry[] | null {
+  const entries: RpivAskAnswerEntry[] = [];
+  for (let index = 0; index < questions.length; index += 1) {
+    const question = questions[index]!;
+    const answerKey = answerKeys[index]!;
+    const labels = question.options.map((option) => option.label);
+    const piece = islandAnswerPiece(answers[answerKey], answerDetails[answerKey], labels);
+    if (!piece) return null;
+
+    const optionIndexes: number[] = [];
+    for (const label of piece.selected) {
+      const optionIndex = labels.indexOf(label);
+      if (optionIndex < 0) return null;
+      if (!optionIndexes.includes(optionIndex)) optionIndexes.push(optionIndex);
+    }
+
+    if (question.multiSelect === true) {
+      if (optionIndexes.length === 0 && piece.custom === undefined) return null;
+      entries.push({
+        questionIndex: index,
+        ...(optionIndexes.length > 0 ? { optionIndexes } : {}),
+        ...(piece.custom !== undefined ? { text: piece.custom } : {}),
+      });
+      continue;
+    }
+
+    if (optionIndexes.length === 1 && piece.custom === undefined) {
+      entries.push({ questionIndex: index, optionIndexes });
+    } else if (optionIndexes.length === 0 && piece.custom !== undefined) {
+      entries.push({ questionIndex: index, text: piece.custom });
+    } else {
+      return null;
+    }
+  }
+  return entries;
+}
 
 /**
  * Builds the base fields required on every CodeIsland event payload.
@@ -331,6 +621,8 @@ function base(
 
 /** Capitalises the first character of a tool name for display. */
 function displayToolName(name: string): string {
+  // rpiv-ask-user-question's tool reads as one word in the island's cards.
+  if (name === "ask_user_question") return "AskUserQuestion";
   return name.charAt(0).toUpperCase() + name.slice(1);
 }
 
@@ -373,6 +665,23 @@ export default function codeislandExtension(pi: ExtensionAPI) {
   let subagentType = DEFAULT_SUBAGENT_TYPE;
 
   /**
+   * This pi's inter-extension event bus. Every pi with the questionnaire
+   * package has one, but the extension loads on older builds too; the bus is
+   * only used when both listeners and emit are there.
+   */
+  const eventBus = (
+    pi as {
+      events?: {
+        on?: (channel: string, handler: (data: unknown) => void) => () => void;
+        emit?: (channel: string, data: unknown) => void;
+      };
+    }
+  ).events;
+  const emitEvent = (channel: string, data: unknown): void => {
+    eventBus?.emit?.(channel, data);
+  };
+
+  /**
    * Session IDs for which a blocking PermissionRequest is currently in flight.
    * Non-lifecycle events for these sessions are suppressed to prevent CodeIsland's
    * "answered externally" heuristic from auto-denying while the card is visible.
@@ -395,6 +704,55 @@ export default function codeislandExtension(pi: ExtensionAPI) {
    * whether its last run was aborted.
    */
   const unsettledTurns = new Map<string, { reply: string; aborted: boolean }>();
+
+  /**
+   * The session this extension instance runs for, as its handlers last saw it.
+   * The questionnaire's event bus carries no context of its own, and a bridge
+   * request needs the session id and cwd to reach the right card.
+   */
+  let sessionContext:
+    | { sessionId: string; cwd: string; mode: string }
+    | undefined;
+
+  function rememberContext(ctx: {
+    cwd?: string;
+    mode?: string;
+    sessionManager?: { getSessionId?: () => string };
+  }): void {
+    const sessionId = ctx.sessionManager?.getSessionId?.();
+    if (!sessionId) return;
+    sessionContext = {
+      sessionId,
+      cwd: ctx.cwd ?? sessionContext?.cwd ?? "",
+      mode: ctx.mode ?? sessionContext?.mode ?? "tui",
+    };
+  }
+
+  /**
+   * Questionnaires forwarded to CodeIsland and still waiting, by tool call id.
+   * A questionnaire closed in the terminal cancels its bridge, which drops the
+   * card: the hook going is how CodeIsland knows nobody is waiting on it.
+   */
+  const pendingAskBridges = new Map<string, { sessionId: string; cancel: () => void }>();
+  /** Per session, how many of those are in flight. */
+  const pendingAskSessions = new Map<string, number>();
+  /** The questionnaire bus subscriptions, dropped with the session. */
+  const unsubscribeAskEvents: Array<() => void> = [];
+
+  /** Whether the user, not the agent, is what this session waits on. */
+  function waitingOnHuman(sid: string): boolean {
+    return pendingPermissionSessions.has(sid) || (pendingAskSessions.get(sid) ?? 0) > 0;
+  }
+
+  function beginAsk(sid: string): void {
+    pendingAskSessions.set(sid, (pendingAskSessions.get(sid) ?? 0) + 1);
+  }
+
+  function endAsk(sid: string): void {
+    const remaining = (pendingAskSessions.get(sid) ?? 1) - 1;
+    if (remaining > 0) pendingAskSessions.set(sid, remaining);
+    else pendingAskSessions.delete(sid);
+  }
 
   /**
    * An event payload for this pi session. A pi-subagents child also names its
@@ -547,9 +905,117 @@ export default function codeislandExtension(pi: ExtensionAPI) {
     };
   }
 
+  // ── ask_user_question (@juicesharp/rpiv-ask-user-question) ────────────────
+
+  /**
+   * Waits for the user's answer on the island for one questionnaire, then
+   * answers the package over its event bus. The terminal dialog stays open
+   * meanwhile and wins whichever answer comes first; Skip, an unreachable
+   * CodeIsland or an answer rpiv refuses leaves the question entirely to it.
+   */
+  async function bridgeRpivAskUserQuestion(event: unknown): Promise<void> {
+    if (!isRecord(event) || typeof event.toolCallId !== "string") return;
+    if (typeof eventBus?.emit !== "function") return;
+    const toolCallId = event.toolCallId;
+    const questions = rpivAskQuestions(event);
+    if (questions.length === 0) return;
+
+    const context = sessionContext;
+    // An RPC host (VS Code pendant, Zed) walks the questionnaire through its
+    // own dialogs, which an answer from here cannot reach.
+    if (!context || context.mode === "rpc") return;
+
+    const { sessionId, cwd } = context;
+    const sid = `pi-${sessionId}`;
+    beginAsk(sid);
+    try {
+      // No SessionStart here: the tool's own `tool_call` hook ran first and
+      // sent it. Register the bridge in this same synchronous turn, too — the
+      // questionnaire's `blocked: false` follows the prompt on this bus, and a
+      // card registered after it would wait for an answer nobody will give.
+      const answerKeys = askUserQuestionAnswerKeys(questions);
+      const bridge = sendAndWaitResponseCancellable(
+        payload(sessionId, cwd, {
+          hook_event_name: "PermissionRequest",
+          tool_name: "AskUserQuestion",
+          tool_input: { questions: mapAskQuestionsToCodeIsland(questions) },
+          _pi_tool_call_id: toolCallId,
+          // The questionnaire's own terminal dialog stays usable in parallel,
+          // so Smart Suppress may keep this duplicate card closed.
+          _codeisland_native_ask_racing: true,
+        }),
+        86_400_000,
+      );
+      pendingAskBridges.set(toolCallId, { sessionId: sid, cancel: bridge.cancel });
+
+      const outcome = classifyCodeIslandAskResponse(await bridge.promise, answerKeys);
+      if (outcome.kind === "denied") {
+        // The card's Skip, which for a question denies the tool call.
+        emitEvent(RPIV_ASK_ANSWER_EVENT, {
+          toolCallId,
+          requestId: toolCallId,
+          cancel: true,
+        });
+        return;
+      }
+      if (outcome.kind !== "answered") return;
+
+      const answers = buildAskUserAnswerEntries(
+        questions,
+        answerKeys,
+        outcome.answers,
+        outcome.answerDetails,
+      );
+      if (!answers) return;
+      emitEvent(RPIV_ASK_ANSWER_EVENT, {
+        toolCallId,
+        requestId: toolCallId,
+        answers,
+      });
+    } finally {
+      pendingAskBridges.delete(toolCallId);
+      endAsk(sid);
+    }
+  }
+
+  /** Drops the island's card for a questionnaire that closed elsewhere. */
+  function cancelAskBridge(toolCallId: unknown): void {
+    if (typeof toolCallId !== "string") return;
+    pendingAskBridges.get(toolCallId)?.cancel();
+  }
+
+  const subscribeAskEvent = (
+    channel: string,
+    handler: (data: unknown) => void,
+  ): void => {
+    const unsubscribe = eventBus?.on?.(channel, handler);
+    if (typeof unsubscribe === "function") unsubscribeAskEvents.push(unsubscribe);
+  };
+
+  subscribeAskEvent(RPIV_ASK_PROMPT_EVENT, (event) => {
+    void bridgeRpivAskUserQuestion(event).catch(() => {
+      // A malformed payload or a dead bridge leaves the terminal dialog in charge.
+    });
+  });
+  // Answered, cancelled, or failed on the terminal side: the card goes.
+  subscribeAskEvent(RPIV_ASK_BLOCKED_EVENT, (event) => {
+    if (!isRecord(event) || event.active !== false) return;
+    cancelAskBridge(event.toolCallId);
+  });
+  // A verdict follows an answer, and ours is sent once our card has gone: a
+  // refusal while the card is still up was another bridge's attempt on this
+  // bus. Only an RPC host's own dialogs (`unsupported_host`) mean the card
+  // can never be answered here; a malformed or misplaced answer leaves the
+  // questionnaire open, and the card with it.
+  subscribeAskEvent(RPIV_ASK_ANSWER_RESULT_EVENT, (event) => {
+    if (!isRecord(event) || event.ok !== false || event.code !== "unsupported_host") return;
+    cancelAskBridge(event.toolCallId);
+  });
+
   // ── Session lifecycle ──────────────────────────────────────────────────────
 
   pi.on("session_start", async (_event, ctx) => {
+    rememberContext(ctx);
     // A child is announced with its first prompt (before_agent_start), once
     // pi-subagents has named it and its agent is known.
     if (parentSessionId) return;
@@ -559,16 +1025,23 @@ export default function codeislandExtension(pi: ExtensionAPI) {
 
   pi.on("session_shutdown", async (_event, ctx) => {
     const sessionId = ctx.sessionManager.getSessionId();
+    const sid = `pi-${sessionId}`;
+    for (const [toolCallId, bridge] of pendingAskBridges) {
+      if (bridge.sessionId === sid) cancelAskBridge(toolCallId);
+    }
+    for (const unsubscribe of unsubscribeAskEvents.splice(0)) unsubscribe();
     await sendToSocket(
       payload(sessionId, ctx.cwd, { hook_event_name: "SessionEnd" }),
     );
-    startedSessions.delete(`pi-${sessionId}`);
-    unsettledTurns.delete(`pi-${sessionId}`);
+    startedSessions.delete(sid);
+    unsettledTurns.delete(sid);
+    pendingAskSessions.delete(sid);
   });
 
   // ── Agent lifecycle ────────────────────────────────────────────────────────
 
   pi.on("before_agent_start", async (event, ctx) => {
+    rememberContext(ctx);
     const sessionId = ctx.sessionManager.getSessionId();
     const sid = `pi-${sessionId}`;
     if (parentSessionId) {
@@ -576,7 +1049,7 @@ export default function codeislandExtension(pi: ExtensionAPI) {
     }
     await ensureSessionStarted(sessionId, ctx.cwd);
 
-    if (pendingPermissionSessions.has(sid)) return;
+    if (waitingOnHuman(sid)) return;
 
     const prompt = event.prompt ?? "";
     await sendToSocket(
@@ -605,7 +1078,7 @@ export default function codeislandExtension(pi: ExtensionAPI) {
 
     await ensureSessionStarted(sessionId, ctx.cwd);
 
-    if (pendingPermissionSessions.has(sid)) return;
+    if (waitingOnHuman(sid)) return;
 
     await sendStop(sessionId, ctx.cwd, reply, aborted);
   });
@@ -623,7 +1096,7 @@ export default function codeislandExtension(pi: ExtensionAPI) {
 
     await ensureSessionStarted(sessionId, ctx.cwd);
 
-    if (pendingPermissionSessions.has(sid)) return;
+    if (waitingOnHuman(sid)) return;
 
     // `aborted` arrived in pi 1.1.0; before it, the turn's last run tells.
     const aborted = typeof event.aborted === "boolean" ? event.aborted : turn?.aborted === true;
@@ -633,6 +1106,7 @@ export default function codeislandExtension(pi: ExtensionAPI) {
   // ── Tool calls ─────────────────────────────────────────────────────────────
 
   pi.on("tool_call", async (event, ctx) => {
+    rememberContext(ctx);
     const sessionId = ctx.sessionManager.getSessionId();
     const sid = `pi-${sessionId}`;
     await ensureSessionStarted(sessionId, ctx.cwd);
@@ -707,7 +1181,7 @@ export default function codeislandExtension(pi: ExtensionAPI) {
     }
 
     // Non-blocking PreToolUse for all other tool calls.
-    if (!pendingPermissionSessions.has(sid)) {
+    if (!waitingOnHuman(sid)) {
       await sendToSocket(
         payload(sessionId, ctx.cwd, {
           hook_event_name: "PreToolUse",
@@ -725,7 +1199,7 @@ export default function codeislandExtension(pi: ExtensionAPI) {
     const sid = `pi-${sessionId}`;
     await ensureSessionStarted(sessionId, ctx.cwd);
 
-    if (pendingPermissionSessions.has(sid)) return;
+    if (waitingOnHuman(sid)) return;
 
     await sendToSocket(
       payload(sessionId, ctx.cwd, { hook_event_name: "PostToolUse" }),

@@ -79,6 +79,7 @@ final class UIGalleryHarness: XCTestCase {
         for (state, screen, wallpaper) in jobs {
             GallerySettings.reset()
             if state == .quota { GallerySettings.set(true, SettingsKey.showClaudeQuota, suiteOnly: true) }
+            if state == .dots { GallerySettings.set(true, SettingsKey.showSessionDots) }
             let demo = try await GalleryDemo.collapsed(state, lang: lang)
             defer { demo.release() }
             let name = "\(screen.name)-\(state.rawValue)" + (wallpaper == .light ? "-light" : "")
@@ -92,7 +93,9 @@ final class UIGalleryHarness: XCTestCase {
         struct Job { let name: String; let count: Int; let settings: [(String, Any)]; let quota: Bool
                      var wallpaper: StageWallpaper = .dark; var appearance: NSAppearance.Name = .darkAqua
                      /// The header's trash clicked: the confirmation banner over the list.
-                     var removeIdle = false }
+                     var removeIdle = false
+                     /// Codex's limits from a fixture reading, on a line under Claude's.
+                     var codex = false }
         var jobs = [
             Job(name: "1", count: 1, settings: [], quota: false),
             Job(name: "4", count: 4, settings: [], quota: false),
@@ -102,6 +105,8 @@ final class UIGalleryHarness: XCTestCase {
             Job(name: "8-remove-idle", count: 8, settings: [], quota: false, removeIdle: true),
             Job(name: "4-f16", count: 4, settings: [(SettingsKey.contentFontSize, 16)], quota: false),
             Job(name: "8-quota", count: 8, settings: [], quota: true),
+            Job(name: "8-quota-codex", count: 8, settings: [], quota: true, codex: true),
+            Job(name: "4-codex", count: 4, settings: [], quota: false, codex: true),
             Job(name: "8-status", count: 8, settings: [(SettingsKey.sessionGroupingMode, "status")], quota: false),
             Job(name: "8-cli", count: 8, settings: [(SettingsKey.sessionGroupingMode, "cli")], quota: false),
             Job(name: "4-compact", count: 4, settings: [(SettingsKey.sessionListDensity, "compact")], quota: false),
@@ -129,7 +134,11 @@ final class UIGalleryHarness: XCTestCase {
             GallerySettings.reset()
             for (key, value) in job.settings { GallerySettings.set(value, key) }
             if job.quota { GallerySettings.set(true, SettingsKey.showClaudeQuota, suiteOnly: true) }
-            let demo = try await GalleryDemo.list(count: job.count, lang: lang, quota: job.quota, removeIdle: job.removeIdle)
+            // Suite only: in the standard defaults it would send the panel's
+            // expansion to read the real Codex logs over the fixture.
+            if job.codex { GallerySettings.set(true, SettingsKey.showCodexLimits, suiteOnly: true) }
+            let demo = try await GalleryDemo.list(count: job.count, lang: lang, quota: job.quota,
+                                                  removeIdle: job.removeIdle, codex: job.codex)
             defer { demo.release() }
             try renderOnStage(demo, group: "list", name: job.name, lang: lang, screen: .macBook14,
                               layout: StageLayout(width: 700, bottomMargin: 40, menuItems: false),
@@ -361,6 +370,8 @@ enum CollapsedState: String, CaseIterable {
     case questionDismissed = "question-dismissed"
     case quota
     case glance
+    /// Session dots on: ten sessions in every status — eight dots and `+2`.
+    case dots
 }
 
 enum ApprovalKind: String, CaseIterable {
@@ -469,6 +480,14 @@ enum GalleryDemo {
             ClaudeQuotaLimit(kind: .weeklyScoped, percent: 81, severity: "warning",
                              resetsAt: now.addingTimeInterval(3 * 86_400), scopeLabel: "Opus"),
         ], fetchedAt: now))
+    }
+
+    private static func applyCodexLimits(_ state: AppState) {
+        let now = Date()
+        state.codexLimits = CodexRateLimits.Reading(limits: [
+            ClaudeQuotaLimit(kind: .session, percent: 33, resetsAt: now.addingTimeInterval(3 * 3600 + 600)),
+            ClaudeQuotaLimit(kind: .weeklyAll, percent: 23, resetsAt: now.addingTimeInterval(5 * 86_400)),
+        ], observedAt: now.addingTimeInterval(-240), planType: "plus")
     }
 
     // MARK: Sessions
@@ -588,12 +607,25 @@ enum GalleryDemo {
         let state = AppState()
         state.claudeUsage = usage()
         if kind == .empty { return GalleryDemoState(state: state) }
+        if kind == .dots {
+            // The list's eight sessions, plus two finished ones past the cap.
+            let demo = try await list(count: 8, lang: lang, quota: false)
+            for n in 1...2 {
+                var extra = session(source: "claude", project: "api-\(n)", branch: "main",
+                                    terminalBundleId: "com.mitchellh.ghostty", status: .idle, startedMinutesAgo: 90 + Double(n))
+                extra.lastUserPrompt = "Bump dependencies"
+                demo.state.sessions["dots-extra-\(n)"] = extra
+            }
+            demo.state.refreshDerivedState()
+            demo.state.surface = .collapsed
+            return demo
+        }
 
         var claude = claudeWorking(lang)
         var after: (() -> Void)?
         var release: () -> Void = {}
         switch kind {
-        case .empty: break
+        case .empty, .dots: break
         case .idle, .quota, .glance:
             claude.status = .idle
             claude.currentTool = nil
@@ -648,7 +680,8 @@ enum GalleryDemo {
 
     // MARK: Session list
 
-    static func list(count: Int, lang: GalleryLang, quota: Bool, removeIdle: Bool = false) async throws -> GalleryDemoState {
+    static func list(count: Int, lang: GalleryLang, quota: Bool, removeIdle: Bool = false,
+                     codex: Bool = false) async throws -> GalleryDemoState {
         let state = AppState()
         state.claudeUsage = usage()
         var sessions: [String: SessionSnapshot] = [:]
@@ -676,6 +709,7 @@ enum GalleryDemo {
             release = await DemoRequests.enqueuePermission(state, event: event)
         }
         if quota { applyQuota(state) }
+        if codex { applyCodexLimits(state) }
         state.refreshDerivedState()
         state.surface = .sessionList
         if removeIdle { state.toggleIdleSessionRemovalRequest() }

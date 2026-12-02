@@ -82,7 +82,8 @@ enum QuestionResolution {
     case hook(CheckedContinuation<Data, Never>)
     /// Reply to a Codex app-server `item/tool/requestUserInput` request.
     /// `answersByKey` maps each question's answerKey to the chosen answer
-    /// string(s); `nil` means the user skipped / the request was abandoned.
+    /// string(s); `nil` means the user skipped it. Only the user's answer or
+    /// skip calls it: a card the island drops on its own gets no reply.
     case codexAppServer((_ answersByKey: [String: [String]]?) -> Void)
 
     /// Resume a hook continuation; no-op for app-server resolutions.
@@ -108,6 +109,7 @@ struct QuestionRequest {
     /// The hook connection waiting on the answer (``HookServer``), nil when
     /// none does. When that hook is gone, this request goes, and no other.
     let hookConnectionId: UUID?
+    let codexRequestId: CodexRequestID?
 
     init(
         event: HookEvent,
@@ -115,7 +117,8 @@ struct QuestionRequest {
         resolution: QuestionResolution,
         isFromPermission: Bool = false,
         askUserQuestionState: AskUserQuestionState? = nil,
-        hookConnectionId: UUID? = nil
+        hookConnectionId: UUID? = nil,
+        codexRequestId: CodexRequestID? = nil
     ) {
         self.event = event
         self.question = askUserQuestionState?.items.first?.payload ?? question
@@ -123,6 +126,7 @@ struct QuestionRequest {
         self.isFromPermission = isFromPermission
         self.askUserQuestionState = askUserQuestionState
         self.hookConnectionId = hookConnectionId
+        self.codexRequestId = codexRequestId
     }
 
     /// Back-compat convenience for hook-originated questions.

@@ -32,6 +32,7 @@ enum SettingsKey {
     static let hideInFullscreen = "hideInFullscreen"
     static let hideWhenNoSession = "hideWhenNoSession"
     static let smartSuppress = "smartSuppress"
+    static let permissionOnlyMode = "permissionOnlyMode"  // the island opens by itself only for a decision
     static let collapseOnMouseLeave = "collapseOnMouseLeave"
     static let notchAnimationSpeed = "notchAnimationSpeed"
     static let autoCollapseAfterSessionJump = "autoCollapseAfterSessionJump"
@@ -40,16 +41,20 @@ enum SettingsKey {
     static let pluginSessionMode = "pluginSessionMode"  // "separate" | "merge" | "hide"
     // Read-only watch of Claude Desktop's Cowork / local Chat session store
     static let trackClaudeDesktopCowork = "trackClaudeDesktopCowork"
+    // Opt-in Accessibility read of Google's Gemini app (GeminiDesktopMonitor)
+    static let trackGeminiDesktop = "trackGeminiDesktop"
     static let hapticOnHover = "hapticOnHover"
     static let hapticIntensity = "hapticIntensity"      // 1=light, 2=medium, 3=strong
-    static let hoverExpandDelay = "hoverExpandDelay"    // seconds the pointer rests before the island opens (0.1–1.0)
+    static let hoverExpandDelay = "hoverExpandDelay"    // seconds the pointer rests before the island opens (0–1.0, zero opens immediately)
     static let showProjectName = "showProjectName"      // false = cards lead with the session title instead of the folder
     static let autoExpandOnQuestion = "autoExpandOnQuestion"
     static let sessionTimeout = "sessionTimeout"
+    static let keepAwakeMode = "keepAwakeMode"  // KeepAwakeMode.rawValue
 
     // Display
     static let maxPanelHeight = "maxPanelHeight"
     static let maxVisibleSessions = "maxVisibleSessions"
+    static let listOnlyClaudeDesktopSessions = "listOnlyClaudeDesktopSessions"  // hide Claude Code sessions run outside the desktop app
     static let sessionListDensity = "sessionListDensity"  // SessionListDensity raw value: "comfortable" | "compact"
     static let contentFontSize = "contentFontSize"
     static let aiMessageLines = "aiMessageLines"
@@ -89,6 +94,9 @@ enum SettingsKey {
     static let showClaudeQuota = "showClaudeQuota"
     static let claudeQuotaChip = "claudeQuotaChip"              // ClaudeQuotaChipMode raw value
 
+    // Codex plan limits (read from Codex's local session logs)
+    static let showCodexLimits = "showCodexLimits"
+
     // Completion notification: "expand" | "glance" | "off". Successor of the
     // boolean autoExpandOnCompletion — see AppState.completionStyle migration.
     static let completionNotificationStyle = "completionNotificationStyle"
@@ -111,12 +119,17 @@ enum SettingsKey {
 
     // Mascot
     static let mascotSpeed = "mascotSpeed"
+    /// "classic" or "critter": how Claude's and Codex's mascots are drawn.
+    static let mascotStyle = "mascotStyle"
 
     // Session grouping
     static let sessionGroupingMode = "sessionGroupingMode"
 
     // Tool status display
     static let showToolStatus = "showToolStatus"              // true = detailed, false = simple
+
+    // Collapsed bar: one dot per session instead of the active/total count
+    static let showSessionDots = "showSessionDots"
 
     // Island collapsed width scale (percentage: 50–150, default 100)
     static let collapsedWidthScale = "collapsedWidthScale"
@@ -174,6 +187,7 @@ struct SettingsDefaults {
     static let hideInFullscreen = true
     static let hideWhenNoSession = false
     static let smartSuppress = true
+    static let permissionOnlyMode = false
     static let collapseOnMouseLeave = true
     static let notchAnimationSpeed = NotchAnimationSpeed.normal
     static let autoCollapseAfterSessionJump = false
@@ -181,15 +195,18 @@ struct SettingsDefaults {
     static let autoExpandOnCompletion = true
     static let pluginSessionMode = "separate"
     static let trackClaudeDesktopCowork = true
+    static let trackGeminiDesktop = false
     static let hapticOnHover = false
     static let hapticIntensity = 1          // 1=light
     static let hoverExpandDelay = NotchHoverInteraction.expandDelay
     static let showProjectName = true
     static let autoExpandOnQuestion = true
     static let sessionTimeout = 30
+    static let keepAwakeMode = KeepAwakeMode.off.rawValue
 
     static let maxPanelHeight = 560
     static let maxVisibleSessions = 5
+    static let listOnlyClaudeDesktopSessions = false
     static let sessionListDensity = SessionListDensity.comfortable.rawValue
     static let contentFontSize = 11
     static let aiMessageLines = 1
@@ -216,6 +233,7 @@ struct SettingsDefaults {
     static let showUsageStats = true
     static let showClaudeQuota = false
     static let claudeQuotaChip = "auto"
+    static let showCodexLimits = false
 
     static let rotationInterval = 5
 
@@ -223,10 +241,13 @@ struct SettingsDefaults {
     static let showTaskProgress = true
 
     static let mascotSpeed = 100  // percentage: 0–300, 0 = silent
+    static let mascotStyle = MascotStyle.classic.rawValue
 
     static let sessionGroupingMode = "all"
 
     static let showToolStatus = true
+
+    static let showSessionDots = false
 
     static let collapsedWidthScale = 100  // percentage
 
@@ -280,6 +301,7 @@ class SettingsManager {
             SettingsKey.hideInFullscreen: SettingsDefaults.hideInFullscreen,
             SettingsKey.hideWhenNoSession: SettingsDefaults.hideWhenNoSession,
             SettingsKey.smartSuppress: SettingsDefaults.smartSuppress,
+            SettingsKey.permissionOnlyMode: SettingsDefaults.permissionOnlyMode,
             SettingsKey.collapseOnMouseLeave: SettingsDefaults.collapseOnMouseLeave,
             SettingsKey.notchAnimationSpeed: SettingsDefaults.notchAnimationSpeed,
             SettingsKey.autoCollapseAfterSessionJump: SettingsDefaults.autoCollapseAfterSessionJump,
@@ -287,14 +309,17 @@ class SettingsManager {
             SettingsKey.autoExpandOnCompletion: SettingsDefaults.autoExpandOnCompletion,
             SettingsKey.pluginSessionMode: SettingsDefaults.pluginSessionMode,
             SettingsKey.trackClaudeDesktopCowork: SettingsDefaults.trackClaudeDesktopCowork,
+            SettingsKey.trackGeminiDesktop: SettingsDefaults.trackGeminiDesktop,
             SettingsKey.hapticOnHover: SettingsDefaults.hapticOnHover,
             SettingsKey.hapticIntensity: SettingsDefaults.hapticIntensity,
             SettingsKey.hoverExpandDelay: SettingsDefaults.hoverExpandDelay,
             SettingsKey.showProjectName: SettingsDefaults.showProjectName,
             SettingsKey.autoExpandOnQuestion: SettingsDefaults.autoExpandOnQuestion,
             SettingsKey.sessionTimeout: SettingsDefaults.sessionTimeout,
+            SettingsKey.keepAwakeMode: SettingsDefaults.keepAwakeMode,
             SettingsKey.maxPanelHeight: SettingsDefaults.maxPanelHeight,
             SettingsKey.maxVisibleSessions: SettingsDefaults.maxVisibleSessions,
+            SettingsKey.listOnlyClaudeDesktopSessions: SettingsDefaults.listOnlyClaudeDesktopSessions,
             SettingsKey.sessionListDensity: SettingsDefaults.sessionListDensity,
             SettingsKey.contentFontSize: SettingsDefaults.contentFontSize,
             SettingsKey.aiMessageLines: SettingsDefaults.aiMessageLines,
@@ -320,12 +345,15 @@ class SettingsManager {
             SettingsKey.showUsageStats: SettingsDefaults.showUsageStats,
             SettingsKey.showClaudeQuota: SettingsDefaults.showClaudeQuota,
             SettingsKey.claudeQuotaChip: SettingsDefaults.claudeQuotaChip,
+            SettingsKey.showCodexLimits: SettingsDefaults.showCodexLimits,
             SettingsKey.rotationInterval: SettingsDefaults.rotationInterval,
             SettingsKey.maxToolHistory: SettingsDefaults.maxToolHistory,
             SettingsKey.showTaskProgress: SettingsDefaults.showTaskProgress,
             SettingsKey.mascotSpeed: SettingsDefaults.mascotSpeed,
+            SettingsKey.mascotStyle: SettingsDefaults.mascotStyle,
             SettingsKey.sessionGroupingMode: SettingsDefaults.sessionGroupingMode,
             SettingsKey.showToolStatus: SettingsDefaults.showToolStatus,
+            SettingsKey.showSessionDots: SettingsDefaults.showSessionDots,
             SettingsKey.collapsedWidthScale: SettingsDefaults.collapsedWidthScale,
             SettingsKey.esp32BridgeEnabled: SettingsDefaults.esp32BridgeEnabled,
             SettingsKey.esp32HeartbeatSeconds: SettingsDefaults.esp32HeartbeatSeconds,
@@ -399,6 +427,11 @@ class SettingsManager {
         set { defaults.set(newValue, forKey: SettingsKey.smartSuppress) }
     }
 
+    var permissionOnlyMode: Bool {
+        get { defaults.bool(forKey: SettingsKey.permissionOnlyMode) }
+        set { defaults.set(newValue, forKey: SettingsKey.permissionOnlyMode) }
+    }
+
     var collapseOnMouseLeave: Bool {
         get { defaults.bool(forKey: SettingsKey.collapseOnMouseLeave) }
         set { defaults.set(newValue, forKey: SettingsKey.collapseOnMouseLeave) }
@@ -422,6 +455,11 @@ class SettingsManager {
     var sessionTimeout: Int {
         get { defaults.integer(forKey: SettingsKey.sessionTimeout) }
         set { defaults.set(newValue, forKey: SettingsKey.sessionTimeout) }
+    }
+
+    var keepAwakeMode: KeepAwakeMode {
+        get { KeepAwakeMode(rawValue: defaults.string(forKey: SettingsKey.keepAwakeMode) ?? SettingsDefaults.keepAwakeMode) ?? .off }
+        set { defaults.set(newValue.rawValue, forKey: SettingsKey.keepAwakeMode) }
     }
 
     var maxPanelHeight: Int {
@@ -465,6 +503,11 @@ class SettingsManager {
     var rotationInterval: Int {
         get { defaults.integer(forKey: SettingsKey.rotationInterval) }
         set { defaults.set(newValue, forKey: SettingsKey.rotationInterval) }
+    }
+
+    var listOnlyClaudeDesktopSessions: Bool {
+        get { defaults.bool(forKey: SettingsKey.listOnlyClaudeDesktopSessions) }
+        set { defaults.set(newValue, forKey: SettingsKey.listOnlyClaudeDesktopSessions) }
     }
 
     var sessionGroupingMode: String {

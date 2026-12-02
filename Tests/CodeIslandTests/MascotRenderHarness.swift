@@ -63,8 +63,14 @@ final class MascotRenderHarness: XCTestCase {
         try FileManager.default.createDirectory(atPath: outDir, withIntermediateDirectories: true)
 
         for source in sources {
-            for (label, status) in statuses {
-                let sheet = MascotContactSheet(source: source, status: status, times: times)
+            var scenes: [(String, MascotAgentStatus, MascotOutcome?)] = statuses.map { ($0.0, $0.1, nil) }
+            if source.hasPrefix("critter-") {
+                // The Pixel critter draws thinking and running apart, and has
+                // the done / error poses the collapsed island gives it.
+                scenes += [("running", .running, nil), ("done", .idle, .done), ("error", .idle, .error)]
+            }
+            for (label, status, outcome) in scenes {
+                let sheet = MascotContactSheet(source: source, status: status, times: times, outcome: outcome)
                 let renderer = ImageRenderer(content: sheet)
                 renderer.scale = 4  // 4x for crisp pixel inspection
                 guard let cgImage = renderer.cgImage else {
@@ -437,6 +443,7 @@ private struct MascotContactSheet: View {
     let source: String
     let status: MascotAgentStatus
     let times: [Double]
+    var outcome: MascotOutcome? = nil
 
     var body: some View {
         HStack(spacing: 4) {
@@ -459,12 +466,16 @@ private struct MascotContactSheet: View {
 
     /// Direct routing (bypasses MascotView, which re-injects the live gate).
     private var mascot: some View {
-        Self.routedMascot(source: source, status: status, size: 54)
+        Self.routedMascot(source: source, status: status, size: 54, outcome: outcome)
     }
 
     @ViewBuilder
-    static func routedMascot(source: String, status: MascotAgentStatus, size: CGFloat) -> some View {
+    static func routedMascot(source: String, status: MascotAgentStatus, size: CGFloat,
+                             outcome: MascotOutcome? = nil) -> some View {
         switch source {
+        // The Pixel critter style (Settings → Mascots → Mascot Style).
+        case "critter-claude": PixelCritterView(status: status, outcome: outcome, size: size, style: .clawd)
+        case "critter-codex": PixelCritterView(status: status, outcome: outcome, size: size, style: .dex)
         case "codex": DexView(status: status, size: size)
         case "grok": GrokView(status: status, size: size)
         case "gemini": GeminiView(status: status, size: size)

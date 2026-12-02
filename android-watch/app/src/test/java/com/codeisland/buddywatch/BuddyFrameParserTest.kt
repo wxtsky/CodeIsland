@@ -137,4 +137,14 @@ class BuddyFrameParserTest {
     fun `stepfun accent color matches mac mascot palette`() {
         assertEquals(0xFF2EBFB3.toInt(), Mascot.STEPFUN.accentColor)
     }
+
+    @Test
+    fun `every source id up to 23 has a mascot of its own`() {
+        for (id in 0..23) {
+            assertEquals(id, Mascot.fromWireId(id).wireId)
+        }
+        assertEquals(Mascot.GROK, Mascot.fromWireId(16))
+        assertEquals(Mascot.MIMO, Mascot.fromWireId(23))
+        assertEquals(24, Mascot.entries.map { it.wireId }.toSet().size)
+    }
 }
