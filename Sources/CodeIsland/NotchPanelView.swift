@@ -3458,7 +3458,7 @@ struct SessionListFooterContent: Equatable {
     /// their line; otherwise (setting off, first fetch pending or failed) the
     /// token line shows as before, with the fetch error under it.
     /// Codex's limits come from its local logs and are independent of all
-    /// that: a line of their own once Codex has logged some today.
+    /// that: a line of their own once Codex has logged some in the last week.
     static func resolve(
         showClaudeQuota: Bool,
         hasSnapshot: Bool,
