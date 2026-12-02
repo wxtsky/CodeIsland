@@ -411,9 +411,7 @@ struct NotchPanelView: View {
                             )
                         }
                         .animation(reduceMotion ? nil : NotchAnimation.micro, value: appState.pendingIdleSessionRemoval != nil)
-                        // The shell still springs open. Fading the list keeps
-                        // its scroll container out of the blur/move transition.
-                        .transition(.opacity)
+                        .transition(.blurFade.combined(with: .move(edge: .top)))
                     case .collapsed:
                         EmptyView()
                     }
@@ -3121,9 +3119,8 @@ private struct SessionListView: View {
             }
         }
         .padding(.vertical, 4)
-        // Measure at the offered width even when the document view still has
-        // the previous height. The measurement drives the scrollable extent.
-        .fixedSize(horizontal: false, vertical: onlySessionId == nil)
+        // The same in both branches: inside the scroll view the content still
+        // lays out at its natural height, so switching never flips it back.
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
         // Cards needing you sort to the top — but not while the pointer is on
         // the list, where a card moving would put another under the cursor
@@ -3151,12 +3148,8 @@ private struct SessionListView: View {
 
         VStack(spacing: 0) {
             if needsScroll {
-                ThinScrollView(
-                    maxHeight: SessionListMetrics.scrollHeight(maxVisibleSessions: maxVisibleSessions) - reservedHeight,
-                    documentHeight: contentHeight
-                ) {
+                ThinScrollView(maxHeight: SessionListMetrics.scrollHeight(maxVisibleSessions: maxVisibleSessions) - reservedHeight) {
                     content
-                        .frame(maxHeight: .infinity, alignment: .top)
                 }
                 .clipShape(
                     UnevenRoundedRectangle(
@@ -3798,7 +3791,6 @@ private struct UsageSparkline: View {
 /// Thin overlay scrollbar via NSScrollView — ignores system "show scrollbar" preference.
 private struct ThinScrollView<Content: View>: NSViewRepresentable {
     let maxHeight: CGFloat
-    let documentHeight: CGFloat
     @ViewBuilder let content: Content
 
     /// The height cap, kept so it can follow `maxHeight` (the session list
@@ -3812,34 +3804,14 @@ private struct ThinScrollView<Content: View>: NSViewRepresentable {
     /// AppKit puts the system's preferred style back (legacy with a mouse
     /// attached or "Show scroll bars: Always") on its own schedule; a legacy
     /// scroller took 13pt off the session list's width until the next update.
-    final class OverlayScrollView: NSScrollView {
-        var documentHeight: CGFloat = 0 {
-            didSet {
-                if oldValue != documentHeight { sizeDocumentView() }
-            }
-        }
-
+    private final class OverlayScrollView: NSScrollView {
         override var scrollerStyle: NSScroller.Style {
             get { super.scrollerStyle }
             set { super.scrollerStyle = .overlay }
         }
-
-        override func layout() {
-            super.layout()
-            sizeDocumentView()
-        }
-
-        private func sizeDocumentView() {
-            guard let documentView else { return }
-            let height = documentHeight > 0 ? documentHeight : contentView.bounds.height
-            let size = NSSize(width: contentView.bounds.width, height: height)
-            if documentView.frame.size != size {
-                documentView.setFrameSize(size)
-            }
-        }
     }
 
-    func makeNSView(context: Context) -> OverlayScrollView {
+    func makeNSView(context: Context) -> NSScrollView {
         let scrollView = OverlayScrollView()
         scrollView.hasVerticalScroller = true
         scrollView.scrollerStyle = .overlay
@@ -3848,29 +3820,30 @@ private struct ThinScrollView<Content: View>: NSViewRepresentable {
         scrollView.scrollerKnobStyle = .light
 
         let hosting = NSHostingView(rootView: content)
-        // The clip view fixes the width and SwiftUI reports the height in one
-        // pass. Intrinsic sizing otherwise asks the whole list for its min,
-        // max and ideal size again during live updates and scrolling.
-        hosting.sizingOptions = []
+        hosting.translatesAutoresizingMaskIntoConstraints = false
         scrollView.documentView = hosting
-        scrollView.documentHeight = documentHeight
 
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         let maxHeightConstraint = scrollView.heightAnchor.constraint(lessThanOrEqualToConstant: maxHeight)
         context.coordinator.maxHeightConstraint = maxHeightConstraint
-        maxHeightConstraint.isActive = true
+        NSLayoutConstraint.activate([
+            hosting.leadingAnchor.constraint(equalTo: scrollView.contentView.leadingAnchor),
+            hosting.trailingAnchor.constraint(equalTo: scrollView.contentView.trailingAnchor),
+            maxHeightConstraint,
+        ])
 
         return scrollView
     }
 
-    func updateNSView(_ scrollView: OverlayScrollView, context: Context) {
-        scrollView.documentHeight = documentHeight
+    func updateNSView(_ scrollView: NSScrollView, context: Context) {
         if let hosting = scrollView.documentView as? NSHostingView<Content> {
             hosting.rootView = content
         }
         if let constraint = context.coordinator.maxHeightConstraint, constraint.constant != maxHeight {
             constraint.constant = maxHeight
         }
+        scrollView.scrollerStyle = .overlay
+        scrollView.verticalScroller?.controlSize = .mini
     }
 }
 
