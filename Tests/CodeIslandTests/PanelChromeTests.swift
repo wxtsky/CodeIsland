@@ -268,6 +268,19 @@ final class PanelChromeTests: XCTestCase {
         }
     }
 
+    func testCodexTooltipNamesTheDayOfAReadingFromAnEarlierDay() {
+        withLanguage("en") {
+            let now = Date(timeIntervalSince1970: 1_800_000_000)
+            let logged = now.addingTimeInterval(-2 * 86_400)
+            let reading = CodexRateLimits.Reading(limits: [
+                ClaudeQuotaLimit(kind: .weeklyAll, percent: 40, resetsAt: now.addingTimeInterval(86_400)),
+            ], observedAt: logged)
+            let asOf = UsageFooterText.codexLimitsTooltip(reading, l10n: .shared, now: now)
+                .components(separatedBy: "\n").last ?? ""
+            XCTAssertTrue(asOf.contains(logged.formatted(date: .abbreviated, time: .omitted)), asOf)
+        }
+    }
+
     func testTokenUsageIsShownOnlyWhenOnAndNonEmpty() {
         XCTAssertNil(UsageFooterText.shownUsage(usage(), enabled: false))
         XCTAssertNil(UsageFooterText.shownUsage(nil, enabled: true))

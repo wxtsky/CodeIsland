@@ -4,7 +4,8 @@ import Foundation
 /// from Codex's own session logs — local files only, no network. Every
 /// `token_count` event Codex writes to `<CODEX_HOME>/sessions/YYYY/MM/DD/
 /// rollout-*.jsonl` carries the latest `rate_limits` it got from its server,
-/// so the newest such event across today's logs is the current reading.
+/// so the newest such event across the last week's logs is the current
+/// reading.
 ///
 /// The windows reuse `ClaudeQuotaLimit` so the footer draws them exactly like
 /// Claude's: same bar, colours, countdown and pace.
@@ -158,61 +159,91 @@ public enum CodexRateLimits {
         public init() {}
     }
 
-    /// Today's logs under each Codex home, plus yesterday's still written to
-    /// today (a session that started before midnight keeps its first day's
-    /// folder).
-    public static func candidateFiles(
+    /// How far back logs count: the weekly window. An older reading has
+    /// both windows reset since.
+    public static let lookbackDays = 7
+
+    /// A log that may hold the newest reading.
+    struct Candidate {
+        let path: String
+        let modified: Date
+        let size: UInt64
+    }
+
+    /// Logs written to in the last `lookbackDays`, newest first: those in
+    /// each Codex home's `sessions/YYYY/MM/DD` folders for those days (Codex
+    /// names the folder by the local date a session began), plus
+    /// `sessionLogs` — the logs of the Codex sessions on the island, since a
+    /// resumed session goes on writing to the folder of the day it began.
+    /// A session log is only taken from under a Codex home's `sessions`.
+    static func candidates(
         codexHomes: [String],
+        sessionLogs: [String] = [],
         now: Date = Date(),
         calendar: Calendar = .current
-    ) -> [String] {
+    ) -> [Candidate] {
         let fm = FileManager.default
         let dayStart = calendar.startOfDay(for: now)
-        var days = [dayStart]
-        if let yesterday = calendar.date(byAdding: .day, value: -1, to: dayStart) { days.append(yesterday) }
+        let oldest = calendar.date(byAdding: .day, value: -lookbackDays, to: now) ?? now
         var paths: [String] = []
         for home in codexHomes {
-            for day in days {
+            for back in 0...lookbackDays {
+                guard let day = calendar.date(byAdding: .day, value: -back, to: dayStart) else { continue }
                 let c = calendar.dateComponents([.year, .month, .day], from: day)
                 let dir = String(format: "%@/sessions/%04d/%02d/%02d", home, c.year ?? 0, c.month ?? 0, c.day ?? 0)
                 guard let names = try? fm.contentsOfDirectory(atPath: dir) else { continue }
-                for name in names where name.hasPrefix("rollout-") && name.hasSuffix(".jsonl") {
-                    let path = dir + "/" + name
-                    guard let mtime = (try? fm.attributesOfItem(atPath: path))?[.modificationDate] as? Date,
-                          mtime >= dayStart else { continue }
-                    paths.append(path)
-                }
+                paths += names.filter(isLogName).map { dir + "/" + $0 }
             }
         }
-        return paths
+        let sessionRoots = codexHomes.map { URL(fileURLWithPath: $0).standardizedFileURL.path + "/sessions/" }
+        paths += sessionLogs.filter { path in
+            let standardized = URL(fileURLWithPath: path).standardizedFileURL.path
+            return isLogName((standardized as NSString).lastPathComponent)
+                && sessionRoots.contains { standardized.hasPrefix($0) }
+        }
+        var seen = Set<String>()
+        var found: [Candidate] = []
+        for path in paths where seen.insert(URL(fileURLWithPath: path).standardizedFileURL.path).inserted {
+            guard let attributes = try? fm.attributesOfItem(atPath: path),
+                  let modified = attributes[.modificationDate] as? Date, modified >= oldest,
+                  let size = (attributes[.size] as? NSNumber)?.uint64Value else { continue }
+            found.append(Candidate(path: path, modified: modified, size: size))
+        }
+        return found.sorted { $0.modified > $1.modified }
     }
 
-    /// The newest reading across today's logs, or nil when Codex has logged
-    /// none today. Blocking file IO: call off the main thread.
+    private static func isLogName(_ name: String) -> Bool {
+        name.hasPrefix("rollout-") && name.hasSuffix(".jsonl")
+    }
+
+    /// The newest reading in the last week's logs, or nil when Codex has
+    /// logged none. Logs are read newest first, and the search stops at the
+    /// first log last written before the newest reading so far — nothing in
+    /// it can be newer — so a read usually opens one or two files. Blocking
+    /// file IO: call off the main thread.
     public static func read(
         codexHomes: [String],
+        sessionLogs: [String] = [],
         now: Date = Date(),
         calendar: Calendar = .current,
         cache: inout FileCache
     ) -> Reading? {
-        let paths = candidateFiles(codexHomes: codexHomes, now: now, calendar: calendar)
         var newest: Reading?
         var kept: [String: FileCache.Entry] = [:]
-        for path in paths {
-            guard let size = ((try? FileManager.default.attributesOfItem(atPath: path))?[.size] as? NSNumber)?.uint64Value
-            else { continue }
+        for file in candidates(codexHomes: codexHomes, sessionLogs: sessionLogs, now: now, calendar: calendar) {
+            if let newest, file.modified < newest.observedAt { break }
             let entry: FileCache.Entry
-            if let cached = cache.files[path], cached.size == size {
+            if let cached = cache.files[file.path], cached.size == file.size {
                 entry = cached
             } else {
-                entry = FileCache.Entry(size: size, reading: latest(inFileAt: path))
+                entry = FileCache.Entry(size: file.size, reading: latest(inFileAt: file.path))
             }
-            kept[path] = entry
+            kept[file.path] = entry
             if let reading = entry.reading, reading.observedAt > (newest?.observedAt ?? .distantPast) {
                 newest = reading
             }
         }
-        // Yesterday's files drop out of the cache once they stop counting.
+        // Logs no longer looked at drop out of the cache.
         cache.files = kept
         return newest
     }

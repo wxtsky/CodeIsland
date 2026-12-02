@@ -1283,9 +1283,15 @@ final class AppState {
         codexLimitsReadInFlight = true
         let cacheCopy = codexLimitsFileCache
         let homes = SessionDiscovery.codexStateRoots()
+        // The logs of the local Codex sessions on the island: a resumed one
+        // goes on writing to the folder of the day it began, which may be
+        // older than the folders the read looks through.
+        let sessionLogs = sessions.values.compactMap { s in
+            s.isCodex && !s.isRemote ? s.transcriptPath : nil
+        }
         Task.detached(priority: .utility) {
             var cache = cacheCopy
-            let reading = CodexRateLimits.read(codexHomes: homes, cache: &cache)
+            let reading = CodexRateLimits.read(codexHomes: homes, sessionLogs: sessionLogs, cache: &cache)
             let readCache = cache
             await MainActor.run { [weak self] in
                 guard let self else { return }

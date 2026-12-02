@@ -94,15 +94,46 @@ final class CodexRateLimitsTests: XCTestCase {
         XCTAssertEqual(reading?.limits.first?.percent, 33)
     }
 
-    func testYesterdaysLogCountsOnlyWhileWrittenToday() throws {
+    func testAnEarlierDaysLogCountsForAWeek() throws {
+        // No Codex turn since yesterday: yesterday's reading is still the
+        // latest (its 5h window reads 0% once past its reset).
         let yesterday = calendar.date(byAdding: .day, value: -1, to: noon)!
-        let path = try writeLog([tokenCountLine(at: noon.addingTimeInterval(-60), primary: 61)], day: yesterday, mtime: noon)
+        let path = try writeLog([tokenCountLine(at: yesterday, primary: 61)], day: yesterday, mtime: yesterday)
         var cache = CodexRateLimits.FileCache()
         XCTAssertEqual(CodexRateLimits.read(codexHomes: [home], now: noon, calendar: calendar, cache: &cache)?.limits.first?.percent, 61)
 
-        try FileManager.default.setAttributes([.modificationDate: yesterday], ofItemAtPath: path)
+        // Past the weekly window both windows have reset: nothing to show.
+        let lastWeek = calendar.date(byAdding: .day, value: -8, to: noon)!
+        try FileManager.default.setAttributes([.modificationDate: lastWeek], ofItemAtPath: path)
         XCTAssertNil(CodexRateLimits.read(codexHomes: [home], now: noon, calendar: calendar, cache: &cache))
         XCTAssertTrue(cache.files.isEmpty)
+    }
+
+    func testAResumedSessionsLogInAnOlderFolderCounts() throws {
+        // `codex resume` writes on to the log in the folder of the day the
+        // session began; the island passes the logs of its Codex sessions.
+        let began = calendar.date(byAdding: .day, value: -20, to: noon)!
+        let path = try writeLog([tokenCountLine(at: noon.addingTimeInterval(-30), primary: 44)], day: began, mtime: noon)
+        var cache = CodexRateLimits.FileCache()
+        XCTAssertNil(CodexRateLimits.read(codexHomes: [home], now: noon, calendar: calendar, cache: &cache))
+        XCTAssertEqual(CodexRateLimits.read(codexHomes: [home], sessionLogs: [path], now: noon, calendar: calendar,
+                                            cache: &cache)?.limits.first?.percent, 44)
+        // Only a rollout log under a Codex home's sessions folder is read.
+        let elsewhere = home + "/rollout-elsewhere.jsonl"
+        try (tokenCountLine(at: noon, primary: 99) + "\n").write(toFile: elsewhere, atomically: true, encoding: .utf8)
+        var fresh = CodexRateLimits.FileCache()
+        XCTAssertNil(CodexRateLimits.read(codexHomes: [home], sessionLogs: [elsewhere], now: noon, calendar: calendar, cache: &fresh))
+    }
+
+    func testTheReadStopsAtTheFirstLogWrittenBeforeTheNewestReading() throws {
+        let newest = try writeLog([tokenCountLine(at: noon.addingTimeInterval(-60), primary: 30)], day: noon,
+                                  name: "rollout-new.jsonl", mtime: noon.addingTimeInterval(-60))
+        try writeLog([tokenCountLine(at: noon.addingTimeInterval(-7200), primary: 10)], day: noon,
+                     name: "rollout-old.jsonl", mtime: noon.addingTimeInterval(-7200))
+        var cache = CodexRateLimits.FileCache()
+        XCTAssertEqual(CodexRateLimits.read(codexHomes: [home], now: noon, calendar: calendar, cache: &cache)?.limits.first?.percent, 30)
+        // The older log can hold nothing newer, so it was never opened.
+        XCTAssertEqual(Array(cache.files.keys), [newest])
     }
 
     func testOnlyCodexsOwnLimitCounts() throws {

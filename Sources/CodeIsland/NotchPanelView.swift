@@ -3582,7 +3582,9 @@ enum UsageFooterText {
     static func codexLimitsTooltip(_ reading: CodexRateLimits.Reading, l10n: L10n, now: Date) -> String {
         var lines = ["Codex" + (reading.planType.map { " · \($0.capitalized)" } ?? "")]
         lines += reading.snapshot(now: now).ordered.map { limitLine($0, l10n: l10n, now: now) }
-        let time = reading.observedAt.formatted(date: .omitted, time: .shortened)
+        // A reading from an earlier day (no Codex turn since) names the day.
+        let today = Calendar.current.isDate(reading.observedAt, inSameDayAs: now)
+        let time = reading.observedAt.formatted(date: today ? .omitted : .abbreviated, time: .shortened)
         lines.append(String(format: l10n["codex_limits_as_of"], time))
         return lines.joined(separator: "\n")
     }
