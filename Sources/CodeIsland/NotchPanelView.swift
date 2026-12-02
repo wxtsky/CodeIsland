@@ -131,6 +131,8 @@ struct NotchPanelView: View {
     @AppStorage(SettingsKey.hoverExpandDelay) private var hoverExpandDelay = SettingsDefaults.hoverExpandDelay
     @AppStorage(SettingsKey.showProjectName) private var showProjectName = SettingsDefaults.showProjectName
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The retained session list is built again in a new language.
+    @ObservedObject private var l10n = L10n.shared
 
     /// Delayed hover: prevents accidental expansion when mouse passes through
     @State private var hoverTimer: Timer?
@@ -285,6 +287,10 @@ struct NotchPanelView: View {
             }
             .animation(reduceMotion ? nil : NotchAnimation.micro, value: appState.pendingIdleSessionRemoval != nil)
         }
+        // Its words are read when its views are drawn, and a list kept across
+        // openings is not drawn afresh on each one: a status chip kept the old
+        // language until its session changed state.
+        .id(l10n.language)
     }
 
     var body: some View {

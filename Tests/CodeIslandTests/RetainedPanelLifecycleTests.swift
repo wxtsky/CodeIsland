@@ -309,6 +309,33 @@ final class RetainedPanelLifecycleTests: XCTestCase {
         XCTAssertEqual(SessionAgeTag.label(since: start, now: start.addingTimeInterval(90_000)), "1d")
     }
 
+    func testRetainedListTakesUpANewLanguage() throws {
+        // A status chip reads its word when it is drawn, and a list kept
+        // across openings is not drawn afresh on each one: switched to German
+        // while collapsed, it reopened in English.
+        let saved = L10n.shared.language
+        defer { L10n.shared.language = saved }
+        L10n.shared.language = "en"
+        let retained = try RealPanel(sessions: 3, notchHeight: 32)
+        defer { retained.close() }
+        retained.state.surface = .sessionList
+        retained.settle()
+        let english = try retained.pixels()
+        retained.state.surface = .collapsed
+        retained.settle()
+
+        L10n.shared.language = "de"
+        retained.state.surface = .sessionList
+        retained.settle()
+        let fresh = try RealPanel(sessions: 3, notchHeight: 32)
+        defer { fresh.close() }
+        fresh.state.surface = .sessionList
+        fresh.settle()
+        let german = try fresh.pixels()
+        XCTAssertNotEqual(english, german, "the two languages draw alike; the test proves nothing")
+        XCTAssertEqual(try retained.pixels(), german, "the retained list kept the old language")
+    }
+
     // MARK: - The real panel
 
     func testRetainedListStillFitsAWindowShorterThanItsBudget() throws {
@@ -406,6 +433,13 @@ final class RetainedPanelLifecycleTests: XCTestCase {
                 host.layoutSubtreeIfNeeded()
                 RunLoop.main.run(until: Date().addingTimeInterval(0.02))
             }
+        }
+
+        /// The panel as drawn, RGBA bytes.
+        func pixels() throws -> Data {
+            let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: rep)
+            return Data(bytes: try XCTUnwrap(rep.bitmapData), count: rep.bytesPerRow * rep.pixelsHigh)
         }
 
         func scrollView() -> NSScrollView? {
