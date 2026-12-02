@@ -250,6 +250,65 @@ final class RetainedPanelLifecycleTests: XCTestCase {
         XCTAssertTrue(atTop(), "the list reopened where it was left")
     }
 
+    func testMinuteScheduleTurnsOverOnItsAnchorsMinuteAndStopsWhilePaused() {
+        let anchor = Date(timeIntervalSinceReferenceDate: 1_000)
+        let start = anchor.addingTimeInterval(125)
+        var running = PanelMinuteSchedule(anchor: anchor, paused: false).entries(from: start, mode: .normal).makeIterator()
+        XCTAssertEqual(running.next(), start)
+        XCTAssertEqual(running.next(), anchor.addingTimeInterval(180))
+        XCTAssertEqual(running.next(), anchor.addingTimeInterval(240))
+        var paused = PanelMinuteSchedule(anchor: anchor, paused: true).entries(from: start, mode: .normal).makeIterator()
+        XCTAssertEqual(paused.next(), start)
+        XCTAssertNil(paused.next(), "a hidden list's clock still schedules updates")
+    }
+
+    func testHiddenMinuteClockWaitsAndCatchesUpWhenShown() {
+        final class Seen { var dates: [Date] = [] }
+        struct Clock: View {
+            let anchor: Date
+            let seen: Seen
+            @Environment(\.panelContentVisibility) private var visibility
+            var body: some View {
+                TimelineView(PanelMinuteSchedule(anchor: anchor, paused: visibility?.isVisible == false)) { context in
+                    let _ = seen.dates.append(context.date)
+                    Text("clock")
+                }
+            }
+        }
+        struct Scene: View {
+            let model: Model
+            let clock: Clock
+            var body: some View {
+                CollapsiblePanelContent(expanded: model.expanded, width: 300) { clock }
+            }
+        }
+        // The clock's minute turns over while the list is hidden.
+        let anchor = Date().addingTimeInterval(-59.3)
+        let model = Model(), seen = Seen()
+        model.expanded = true
+        let host = install(Scene(model: model, clock: Clock(anchor: anchor, seen: seen)))
+        pump(host, for: 0.2)
+        XCTAssertFalse(seen.dates.isEmpty)
+        model.expanded = false
+        pump(host, for: 0.2)
+        let hidden = seen.dates.count
+        pump(host, for: 1.0)
+        XCTAssertEqual(seen.dates.count, hidden, "a hidden clock still ticked")
+        model.expanded = true
+        pump(host, for: 0.3)
+        XCTAssertGreaterThanOrEqual(seen.dates.last ?? .distantPast, anchor.addingTimeInterval(60),
+                                    "the clock showed a stale minute when the list opened")
+    }
+
+    func testAgeTagCountsWholeMinutesFromTheStart() {
+        let start = Date(timeIntervalSinceReferenceDate: 5_000)
+        XCTAssertEqual(SessionAgeTag.label(since: start, now: start.addingTimeInterval(59)), "<1m")
+        XCTAssertEqual(SessionAgeTag.label(since: start, now: start.addingTimeInterval(60)), "1m")
+        XCTAssertEqual(SessionAgeTag.label(since: start, now: start.addingTimeInterval(3_599)), "59m")
+        XCTAssertEqual(SessionAgeTag.label(since: start, now: start.addingTimeInterval(7_200)), "2h")
+        XCTAssertEqual(SessionAgeTag.label(since: start, now: start.addingTimeInterval(90_000)), "1d")
+    }
+
     // MARK: - The real panel
 
     func testRetainedListStillFitsAWindowShorterThanItsBudget() throws {

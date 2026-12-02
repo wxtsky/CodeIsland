@@ -3606,12 +3606,14 @@ private struct QuotaFooterLine: View {
     let error: ClaudeQuotaClientError?
     let usage: ClaudeUsageScanner.Snapshot?
     @ObservedObject private var l10n = L10n.shared
+    @Environment(\.panelContentVisibility) private var visibility
 
     static let barWidth: CGFloat = 46
 
     var body: some View {
-        // Countdowns tick once a minute; the panel is only open briefly.
-        TimelineView(.periodic(from: .now, by: 60)) { context in
+        // Countdowns tick once a minute while the list is open, and not at
+        // all while it waits, collapsed.
+        TimelineView(PanelMinuteSchedule(paused: visibility?.isVisible == false)) { context in
             let now = context.date
             let tooltip = UsageFooterText.limitsTooltip(
                 snapshot, stale: error != nil, usage: usage, l10n: l10n, now: now
@@ -4474,7 +4476,7 @@ private struct SessionCard: View {
                     SessionTag(modelLabel, color: SessionMetadataStyle.modelTagColor, maxWidth: 120)
                         .help(session.model ?? modelLabel)
                 }
-                SessionTag(timeAgo(session.startTime))
+                SessionAgeTag(start: session.startTime)
                 TerminalBadge(session: session)
             }
         }
@@ -4886,13 +4888,6 @@ private struct SessionCard: View {
         await JumpAnimationHelper.runShake(offset: $failureShakeOffset)
     }
 
-    private func timeAgo(_ date: Date) -> String {
-        let seconds = Int(-date.timeIntervalSinceNow)
-        if seconds < 60 { return "<1m" }
-        if seconds < 3600 { return "\(seconds / 60)m" }
-        if seconds < 86400 { return "\(seconds / 3600)h" }
-        return "\(seconds / 86400)d"
-    }
 }
 
 // MARK: - Session card parts
@@ -5609,6 +5604,29 @@ private func monogramIcon(for source: String, size: CGFloat) -> NSImage {
     }
     image.size = NSSize(width: size, height: size)
     return image
+}
+
+/// How long ago the session started, on the card's header. It turns over on
+/// the minute while the list is open and waits while the list is hidden;
+/// drawn as part of the card it only changed when the card was drawn again,
+/// which a list kept across openings no longer does on every opening.
+struct SessionAgeTag: View {
+    let start: Date
+    @Environment(\.panelContentVisibility) private var visibility
+
+    var body: some View {
+        TimelineView(PanelMinuteSchedule(anchor: start, paused: visibility?.isVisible == false)) { context in
+            SessionTag(Self.label(since: start, now: context.date))
+        }
+    }
+
+    static func label(since start: Date, now: Date) -> String {
+        let seconds = Int(now.timeIntervalSince(start))
+        if seconds < 60 { return "<1m" }
+        if seconds < 3600 { return "\(seconds / 60)m" }
+        if seconds < 86400 { return "\(seconds / 3600)h" }
+        return "\(seconds / 86400)d"
+    }
 }
 
 private struct SessionTag: View {

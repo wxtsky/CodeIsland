@@ -30,6 +30,37 @@ private struct PanelContentHiddenAction: ViewModifier {
     }
 }
 
+/// Once a minute while the panel's content is on screen, on the minute of
+/// `anchor` (a session's age turns over on its own minute), and never while
+/// retained content is hidden: a TimelineView kept in the collapsed list
+/// would otherwise wake the island every minute for nobody to see. When the
+/// content shows again the timeline starts from the current minute.
+struct PanelMinuteSchedule: TimelineSchedule {
+    var anchor = Date(timeIntervalSinceReferenceDate: 0)
+    var paused: Bool
+
+    func entries(from startDate: Date, mode: TimelineScheduleMode) -> Entries {
+        Entries(upcoming: startDate, anchor: anchor, paused: paused)
+    }
+
+    struct Entries: Sequence, IteratorProtocol {
+        var upcoming: Date?
+        let anchor: Date
+        let paused: Bool
+
+        mutating func next() -> Date? {
+            guard let date = upcoming else { return nil }
+            if paused {
+                upcoming = nil
+            } else {
+                let minutes = (date.timeIntervalSince(anchor) / 60).rounded(.down) + 1
+                upcoming = anchor.addingTimeInterval(minutes * 60)
+            }
+            return date
+        }
+    }
+}
+
 extension View {
     /// Mirrors disappear cleanup when retained content is clipped shut.
     func onPanelContentHidden(perform action: @escaping () -> Void) -> some View {
