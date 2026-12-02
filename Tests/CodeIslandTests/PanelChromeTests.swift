@@ -251,6 +251,17 @@ final class PanelChromeTests: XCTestCase {
         XCTAssertFalse(alone.hasLineAboveCodex)
     }
 
+    func testAStackedCodexLineComesOutOfTheListsRoom() {
+        typealias C = SessionListFooterContent
+        // The window budgets one footer line: Codex's alone needs nothing more.
+        XCTAssertEqual(C(codexLimits: true).extraHeight, 0)
+        XCTAssertEqual(C(tokens: true).extraHeight, 0)
+        // Under Claude's limits or the token line, the list scrolls that much sooner.
+        XCTAssertEqual(C(limits: true, codexLimits: true).extraHeight, C.stackedCodexLineHeight)
+        XCTAssertEqual(C(tokens: true, codexLimits: true).extraHeight, C.stackedCodexLineHeight)
+        XCTAssertGreaterThan(C.stackedCodexLineHeight, 20)
+    }
+
     func testCodexTooltipNamesTheWindowsAndWhenCodexLoggedThem() {
         withLanguage("en") {
             let now = Date(timeIntervalSince1970: 1_800_000_000)

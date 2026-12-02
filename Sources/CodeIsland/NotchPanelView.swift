@@ -2974,6 +2974,20 @@ private struct SessionListView: View {
     @State private var orderFreeze = SessionOrderFreeze()
     @State private var thawTask: Task<Void, Never>?
 
+    /// Footer lines past the first (`SessionListFooterContent.extraHeight`).
+    /// Only Codex's line adds one, so nothing else is read while it's off.
+    private var footerExtraHeight: CGFloat {
+        guard onlySessionId == nil, showCodexLimits, appState.codexLimits != nil else { return 0 }
+        return SessionListFooterContent.resolve(
+            showClaudeQuota: showClaudeQuota,
+            hasSnapshot: appState.claudeQuota.snapshot != nil,
+            hasError: appState.claudeQuota.lastError != nil,
+            hasUsage: UsageFooterText.shownUsage(appState.claudeUsage, enabled: showUsageStats) != nil,
+            showCodexLimits: true,
+            hasCodexLimits: true
+        ).extraHeight
+    }
+
     private var density: SessionListDensity {
         // The completion card is one full card whatever the setting.
         onlySessionId == nil ? SessionListDensity(storedValue: densityRaw) : .comfortable
@@ -3042,10 +3056,12 @@ private struct SessionListView: View {
         let groups = groupedSessions
         let totalSessionCount = groups.reduce(0) { $0 + $1.ids.count }
         let density = self.density
+        // A second footer line comes out of the list's room, like the banner.
+        let reserved = reservedHeight + footerExtraHeight
         let needsScroll = SessionListMetrics.needsScroll(
             isCompletionCard: onlySessionId != nil,
             sessionCount: totalSessionCount,
-            contentHeight: contentHeight + reservedHeight,
+            contentHeight: contentHeight + reserved,
             maxVisibleSessions: maxVisibleSessions,
             density: density
         )
@@ -3145,7 +3161,7 @@ private struct SessionListView: View {
 
         VStack(spacing: 0) {
             if needsScroll {
-                ThinScrollView(maxHeight: SessionListMetrics.scrollHeight(maxVisibleSessions: maxVisibleSessions) - reservedHeight) {
+                ThinScrollView(maxHeight: SessionListMetrics.scrollHeight(maxVisibleSessions: maxVisibleSessions) - reserved) {
                     content
                 }
                 .clipShape(
@@ -3476,6 +3492,16 @@ struct SessionListFooterContent: Equatable {
 
     /// Whether any line shows above Codex's.
     var hasLineAboveCodex: Bool { limits || tokens || quotaMessage }
+
+    /// The Codex line's height under another footer line (its 10pt text and
+    /// padding, less the 7pt the line above gives up).
+    static let stackedCodexLineHeight: CGFloat = 24
+
+    /// Room the session list leaves for footer lines past the first. The
+    /// window budgets one (PanelHeightMetrics.desiredHeight); without this a
+    /// list just short of scrolling pushed the second line and the panel's
+    /// rounded bottom past the bottom of the window.
+    var extraHeight: CGFloat { codexLimits && hasLineAboveCodex ? Self.stackedCodexLineHeight : 0 }
 }
 
 /// The footer's words: token totals ("last 5h: 422K in · 96K out") and the
