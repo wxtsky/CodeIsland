@@ -67,6 +67,11 @@ struct LayoutOffer: Hashable {
     let width: CGFloat?
     let height: CGFloat?
 
+    /// Offers a layout remembers at most: a parent offering a new size on
+    /// every pass (a width being animated) starts the cache over instead
+    /// of growing it until the subview changes.
+    static let cacheLimit = 32
+
     init(_ proposal: ProposedViewSize) {
         width = proposal.width
         height = proposal.height
@@ -84,6 +89,7 @@ struct SizeCachingLayout: Layout {
         guard let subview = subviews.first else { return .zero }
         if let size = cache[LayoutOffer(proposal)] { return size }
         let size = subview.sizeThatFits(proposal)
+        if cache.count >= LayoutOffer.cacheLimit { cache.removeAll(keepingCapacity: true) }
         cache[LayoutOffer(proposal)] = size
         return size
     }
@@ -139,6 +145,7 @@ struct FairShareHStack: Layout {
         let height = cache.heights[LayoutOffer(proposal)] ?? zip(subviews, shares).map { subview, share in
             subview.sizeThatFits(ProposedViewSize(width: share.offer, height: proposal.height)).height
         }.max() ?? 0
+        if cache.heights.count >= LayoutOffer.cacheLimit { cache.heights.removeAll(keepingCapacity: true) }
         cache.heights[LayoutOffer(proposal)] = height
         return CGSize(width: shares.reduce(0) { $0 + $1.width } + gaps(subviews), height: height)
     }
@@ -166,6 +173,7 @@ struct FairShareHStack: Layout {
         if let known = cache.shares[proposed] { return known }
         guard let proposed else {
             let ideal = subviews.map { (offer: CGFloat?.none, width: $0.sizeThatFits(.unspecified).width) }
+            if cache.shares.count >= LayoutOffer.cacheLimit { cache.shares.removeAll(keepingCapacity: true) }
             cache.shares[nil] = ideal
             return ideal
         }
@@ -185,6 +193,7 @@ struct FairShareHStack: Layout {
             shares[index] = (offer, width)
             remaining -= width
         }
+        if cache.shares.count >= LayoutOffer.cacheLimit { cache.shares.removeAll(keepingCapacity: true) }
         cache.shares[proposed] = shares
         return shares
     }

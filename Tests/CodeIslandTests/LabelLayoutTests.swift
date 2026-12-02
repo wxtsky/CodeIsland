@@ -175,6 +175,9 @@ final class LabelLayoutTests: XCTestCase {
         }
         let long = "#a-much-longer-session-title"
         for slot in [CGFloat(600), 170] {
+            let short = titleWidth(in: slot, startingWith: "#short", then: nil)
+            XCTAssertGreaterThan(short, 0, "the label was never laid out")
+            XCTAssertGreaterThan(titleWidth(in: slot, startingWith: long, then: nil), short)
             XCTAssertEqual(
                 titleWidth(in: slot, startingWith: "#short", then: long),
                 titleWidth(in: slot, startingWith: long, then: nil),
@@ -227,6 +230,7 @@ final class LabelLayoutTests: XCTestCase {
             }
         }
         cycle()
+        XCTAssertGreaterThan(count.value, 0, "the row was never measured")
         count.value = 0
         cycle()
         XCTAssertEqual(count.value, 0, "the row measured its unchanged labels again")
