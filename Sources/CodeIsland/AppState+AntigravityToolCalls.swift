@@ -178,7 +178,10 @@ extension AppState {
             antigravityPromptSteps.removeValue(forKey: sessionId)
             noteDisplayOnlyWait(sessionId: sessionId, was: waitBefore)
         case .turnCut:
+            // Declined or cancelled by the user: the card reads stopped, as
+            // after Esc in any other agent, not done.
             snapshot.status = .idle
+            snapshot.interrupted = true
             snapshot.currentTool = nil
             snapshot.toolDescription = nil
             sessions[sessionId] = snapshot

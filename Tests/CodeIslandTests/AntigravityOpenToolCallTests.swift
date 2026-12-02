@@ -98,6 +98,25 @@ final class AntigravityOpenToolCallTests: XCTestCase {
         XCTAssertNil(appState.sessions[sessionId]?.currentTool)
     }
 
+    func testACutTurnReadsStoppedRatherThanDone() async throws {
+        let appState = appStateReadingNothing()
+        appState.storeReaders.antigravitySteps = { _, _ in .init(statuses: [17: 6], lastStepIndex: 17) }
+        try openQuietToolCall(in: appState, step: 17)
+
+        appState.checkAntigravityOpenToolCalls()
+        await waitUntil("the cancelled call left its card running") { appState.sessions[self.sessionId]?.status == .idle }
+        let session = try XCTUnwrap(appState.sessions[sessionId])
+        XCTAssertTrue(session.interrupted)
+        XCTAssertEqual(SessionCardStatus(session), .stopped)
+
+        // The next turn ends on its own terms.
+        appState.handleEvent(try agyEvent("PreToolUse", step: 20))
+        appState.handleEvent(try agyEvent("PostToolUse", step: 20))
+        appState.handleEvent(try agyEvent("Stop", step: nil, extra: ["fullyIdle": true]))
+        XCTAssertEqual(appState.sessions[sessionId]?.status, .idle)
+        XCTAssertEqual(appState.sessions[sessionId]?.interrupted, false)
+    }
+
     func testACallStillAtWorkLeavesItsCardRunning() async throws {
         let appState = appStateReadingNothing()
         let probe = StepReadProbe()
