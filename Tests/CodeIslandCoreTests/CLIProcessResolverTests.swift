@@ -123,6 +123,80 @@ final class CLIProcessResolverTests: XCTestCase {
         }
     }
 
+    private func chatGPTHelper(_ arguments: [String], executable: String = "/Applications/ChatGPT.app/Contents/Frameworks/Codex Framework.framework/Versions/158.0.8127.37/Helpers/Codex (Aperitif).app/Contents/MacOS/Codex (Aperitif)") -> ProcessAncestor {
+        ProcessAncestor(pid: 820, executablePath: executable, arguments: [executable] + arguments, bundleIdentifier: "com.openai.codex")
+    }
+    private let nodeServiceArguments = ["--type=utility", "--utility-sub-type=node.mojom.NodeService", "--lang=en-US"]
+
+    /// ChatGPT 26.1117 starts the app-server from an Electron Node-service
+    /// utility helper, not the main executable; it is still Desktop's.
+    func testAppServerStartedByChatGPTNodeServiceHelperIsDesktop() {
+        let chain = [bundledCodex(desktopArguments), chatGPTHelper(nodeServiceArguments), chatGPT]
+        XCTAssertEqual(CLIProcessResolver.codexDesktopTermBundle(ancestry: chain), "com.openai.codex")
+        XCTAssertEqual(
+            CLIProcessResolver.codexDesktopTermBundle(ancestry: [bundledCodex(desktopArguments), chatGPTHelper(nodeServiceArguments)]),
+            "com.openai.codex"
+        )
+        XCTAssertEqual(CLIProcessResolver.codexBundledProcessRole(ancestry: chain), .desktopHost)
+    }
+
+    /// The helper's name follows the engine, not ChatGPT: Chromium's
+    /// AperitifHelpers feature picks `Codex (Aperitif).app` or the pre-157
+    /// names, and an Electron build keeps `<Name> Helper.app` directly in
+    /// Contents/Frameworks. The Node-service arguments mark the host in each.
+    func testNodeServiceHelperIsDesktopWhateverItIsCalled() {
+        let helpers = [
+            "/Applications/ChatGPT.app/Contents/Frameworks/Codex Framework.framework/Versions/158.0.8127.89/Helpers/Codex (Aperitif).app/Contents/MacOS/Codex (Aperitif)",
+            "/Applications/ChatGPT.app/Contents/Frameworks/Codex Framework.framework/Versions/158.0.8127.89/Helpers/Codex (Service).app/Contents/MacOS/Codex (Service)",
+            "/Applications/ChatGPT.app/Contents/Frameworks/ChatGPT Framework.framework/Versions/A/Helpers/ChatGPT Helper.app/Contents/MacOS/ChatGPT Helper",
+            "/Applications/ChatGPT.app/Contents/Frameworks/ChatGPT Helper.app/Contents/MacOS/ChatGPT Helper",
+        ]
+        for helper in helpers {
+            let chain = [bundledCodex(desktopArguments), chatGPTHelper(nodeServiceArguments, executable: helper), chatGPT]
+            XCTAssertEqual(CLIProcessResolver.codexDesktopTermBundle(ancestry: chain), "com.openai.codex", helper)
+        }
+
+        let electronCodex = ProcessAncestor(
+            pid: 900,
+            executablePath: "/Applications/Codex.app/Contents/Resources/codex",
+            arguments: desktopArguments,
+            bundleIdentifier: "com.openai.codex"
+        )
+        let electronHelper = chatGPTHelper(
+            nodeServiceArguments,
+            executable: "/Applications/Codex.app/Contents/Frameworks/Codex Helper.app/Contents/MacOS/Codex Helper"
+        )
+        XCTAssertEqual(CLIProcessResolver.codexDesktopTermBundle(ancestry: [electronCodex, electronHelper]), "com.openai.codex")
+    }
+
+    /// Only the Node-service helper hosts the app-server: other helpers, or a
+    /// helper-like path outside Contents/Frameworks, are not Desktop.
+    func testOtherChatGPTHelpersAreNotDesktopHost() {
+        let cases: [(String, ProcessAncestor)] = [
+            ("renderer helper", chatGPTHelper(["--type=renderer"])),
+            ("GPU helper", chatGPTHelper(["--type=gpu-process"])),
+            ("network utility", chatGPTHelper(["--type=utility", "--utility-sub-type=network.mojom.NetworkService"])),
+            ("helper outside Frameworks", chatGPTHelper(
+                nodeServiceArguments,
+                executable: "/Applications/ChatGPT.app/Contents/Resources/Helpers/Fake.app/Contents/MacOS/Fake"
+            )),
+            ("framework executable outside a helper app", chatGPTHelper(
+                nodeServiceArguments,
+                executable: "/Applications/ChatGPT.app/Contents/Frameworks/Codex Framework.framework/Versions/158.0.8127.89/Helpers/app_mode_loader"
+            )),
+            // Nothing but the arguments marks the host, so a helper whose
+            // arguments could not be read is not taken for it.
+            ("helper's arguments unreadable", ProcessAncestor(
+                pid: 820,
+                executablePath: "/Applications/ChatGPT.app/Contents/Frameworks/Codex Framework.framework/Versions/158.0.8127.89/Helpers/Codex (Aperitif).app/Contents/MacOS/Codex (Aperitif)",
+                bundleIdentifier: "com.openai.codex"
+            )),
+        ]
+        for (name, parent) in cases {
+            XCTAssertNil(CLIProcessResolver.codexDesktopTermBundle(ancestry: [bundledCodex(desktopArguments), parent, chatGPT]), name)
+        }
+    }
+
     func testAppServerLaunchedByBundledToolIsNotDesktopHost() {
         let broker = ProcessAncestor(
             pid: 850,
