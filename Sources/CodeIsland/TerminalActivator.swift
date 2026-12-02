@@ -6,6 +6,27 @@ import CodeIslandCore
 /// Supports tab-level switching for: Ghostty, iTerm2, Terminal.app, WezTerm, kitty.
 /// Falls back to app-level activation for: Alacritty, Warp, Hyper, Tabby, Rio.
 struct TerminalActivator {
+    /// DeepSeek Harness desktop — an Electron app with a single window and no
+    /// terminal of its own. Sessions from it carry source `dsh`.
+    static let deepSeekHarnessBundleId = "com.deepseek.dsh"
+
+    /// True for a DeepSeek Harness desktop session: a `dsh` session that names
+    /// the app's bundle, or that names no terminal at all. The dsh-island plugin
+    /// writes DSH's events to the socket itself, with no `_term_bundle`,
+    /// `_term_app` or tty (the bridge, which adds them, never runs), and the
+    /// desktop app is where DSH sessions run. A `dsh` session that does name a
+    /// terminal — a plugin that forwards one for a terminal profile — keeps
+    /// that terminal's jump.
+    static func isDeepSeekHarnessDesktopSession(_ session: SessionSnapshot) -> Bool {
+        guard session.source == "dsh" else { return false }
+        if session.termBundleId == deepSeekHarnessBundleId { return true }
+        let namesATerminal = session.termBundleId != nil
+            || session.termApp?.isEmpty == false
+            || session.ttyPath != nil
+            || session.tmuxPane != nil
+        return !namesATerminal
+    }
+
     // Internal (not private) so support tests can assert a terminal is recognized,
     // matching sourceToNativeAppBundleId's visibility. See TeraxSupportTests.
     static let knownTerminals: [(name: String, bundleId: String)] = [
@@ -76,7 +97,8 @@ struct TerminalActivator {
     /// out of the map above so a running Codex.app can't steal a CLI session's
     /// jump; with no session there is no jump to steal.
     static func desktopAppBundleId(forSource source: String) -> String? {
-        sourceToNativeAppBundleId[source] ?? (source == "codex" ? AppState.codexAppBundleId : nil)
+        if source == "dsh" { return deepSeekHarnessBundleId }
+        return sourceToNativeAppBundleId[source] ?? (source == "codex" ? AppState.codexAppBundleId : nil)
     }
 
     /// Bundle IDs of apps that have both APP and CLI modes.
@@ -109,6 +131,11 @@ struct TerminalActivator {
         // most "claude" sessions are terminal CLI runs, and that fallback would
         // steal their click-to-jump whenever the desktop app happens to be open.
         "com.anthropic.claudefordesktop": "Claude",
+        // DeepSeek Harness desktop. Like Claude Desktop, deliberately NOT in
+        // sourceToNativeAppBundleId — a `dsh` session that names a terminal
+        // keeps its terminal jump; the early `dsh` branch in `activate`
+        // (isDeepSeekHarnessDesktopSession) handles the desktop app.
+        deepSeekHarnessBundleId: "DeepSeek Harness",
     ]
 
     static func activate(
@@ -146,6 +173,18 @@ struct TerminalActivator {
             return
         }
         if allowHerdr && activateHerdrIfAvailable(session: session, sessionId: sessionId) {
+            return
+        }
+
+        // DeepSeek Harness desktop: an Electron app with one window and no
+        // terminal, so app-level activation is the whole jump. It must happen
+        // before the generic terminal path — a desktop session has no TTY and
+        // would otherwise fall through to `detectRunningTerminal()` and raise
+        // an unrelated terminal (or nothing). `activateByBundleId` deliberately
+        // skips AppleScript, so the click needs no Automation permission and
+        // still switches Spaces like other Electron apps.
+        if isDeepSeekHarnessDesktopSession(session) {
+            activateByBundleId(deepSeekHarnessBundleId)
             return
         }
 

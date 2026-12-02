@@ -853,6 +853,9 @@ public struct SessionSnapshot: Sendable {
         // Claude Code Desktop (#211): local Code-tab sessions run the same engine
         // and fire the same ~/.claude/settings.json hooks as the CLI.
         "com.anthropic.claudefordesktop": "Claude",
+        // DeepSeek Harness desktop: a session that carries the app's bundle id
+        // shows the app's name instead of a terminal badge.
+        "com.deepseek.dsh": "DeepSeek Harness",
         "com.alipay.dtcoder.ide": "AiWork",
         // Xiaomi MiMo desktop — mainland and overseas ("AI") editions are
         // separate installs with their own bundle ids.
@@ -890,6 +893,11 @@ public struct SessionSnapshot: Sendable {
         // plugin's events carry the app's __CFBundleIdentifier.
         "com.xiaomi.mimo.desktop": "mimo",
         "com.xiaomi.mimo.desktop-ai": "mimo",
+        // DeepSeek Harness desktop: `dsh` + com.deepseek.dsh is the app's own
+        // session. The dsh-island plugin sends no bundle id today, so
+        // TerminalActivator also takes a `dsh` session that names no terminal
+        // for the app (isDeepSeekHarnessDesktopSession).
+        "com.deepseek.dsh": "dsh",
     ]
 
     /// Source id for the native app that owns `bundleId`, if any.
