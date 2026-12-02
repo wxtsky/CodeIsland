@@ -4674,6 +4674,17 @@ private struct SessionCard: View, Equatable {
             && appState.pendingQuestion(forSession: sessionId) != nil
             && appState.surface.questionSessionId != sessionId
     }
+    /// What a wait only its own app can answer asks, when the card names no
+    /// tool to show it by: Gemini Desktop's "needs your input — answer in
+    /// Gemini", a terminal's permission prompt before any tool step. Only the
+    /// words the wait itself came with (`displayOnlyWaitAsks`), never an
+    /// older step's description.
+    private var waitElsewhereDetail: String? {
+        guard session.status == .waitingApproval, approvalQueueIndex == nil, session.currentTool == nil,
+              case .permission(_, let detail?)? = appState.displayOnlyWaitAsks[sessionId] else { return nil }
+        let text = detail.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? nil : text
+    }
     private var cardStatus: SessionCardStatus { SessionCardStatus(session) }
     /// The completion card is a full card whatever the density.
     private var isCompactRow: Bool { density == .compact && !isCompletion }
@@ -4753,6 +4764,10 @@ private struct SessionCard: View, Equatable {
                 // Inline approval controls (when user keeps panel in session list)
                 if session.status == .waitingApproval, let idx = approvalQueueIndex {
                     approvalBlock(queueIndex: idx)
+                }
+
+                if let detail = waitElsewhereDetail {
+                    waitElsewhereRow(detail)
                 }
 
                 if showsExternalCursorQuestion {
@@ -5100,6 +5115,15 @@ private struct SessionCard: View, Equatable {
         }
     }
 
+    /// `waitElsewhereDetail`, in the colour of the other "answer it there" hints.
+    private func waitElsewhereRow(_ detail: String) -> some View {
+        Text(detail)
+            .font(.system(size: max(10, fontSize - 1), design: .monospaced))
+            .foregroundStyle(SessionCardStatus.needsYou.color.opacity(0.85))
+            .lineLimit(2)
+            .truncationMode(.tail)
+    }
+
     private var questionWaitingRow: some View {
         HStack(spacing: 8) {
             Text(L10n.shared["question_waiting_inline"])
@@ -5126,6 +5150,7 @@ private struct SessionCard: View, Equatable {
             || showsExternalQuestion
             || showsQuestionWaitingRow
             || session.currentTool != nil
+            || waitElsewhereDetail != nil
     }
 
     private var compactBody: some View {
@@ -5219,6 +5244,8 @@ private struct SessionCard: View, Equatable {
             nextStepQuestionBlock
         } else if showsQuestionWaitingRow {
             questionWaitingRow
+        } else if let detail = waitElsewhereDetail {
+            waitElsewhereRow(detail)
         } else if let tool = session.currentTool {
             HStack(spacing: 6) {
                 SessionToolChip(tool: tool, color: SessionCardStatus.needsYou.color, fontSize: fontSize)

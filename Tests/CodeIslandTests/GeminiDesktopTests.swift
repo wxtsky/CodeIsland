@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 import CodeIslandCore
 @testable import CodeIsland
@@ -102,6 +103,45 @@ final class GeminiDesktopTests: XCTestCase {
         try apply(tracker.update(["Trip": Chat(badge: .ready)]))
         XCTAssertEqual(state.sessions[id]?.status, .idle)
         XCTAssertEqual(state.sessions.count, 1)
+    }
+
+    /// The waiting card says what Gemini waits for and where to answer: the
+    /// card names no tool, and the message the wait came with ("Gemini needs
+    /// your input to continue — answer in Gemini") was nowhere on it, so it
+    /// read "Needs you" over an empty card.
+    @MainActor
+    func testANeedsAttentionCardSaysWhereToAnswer() throws {
+        _ = NSApplication.shared
+        func waitingCard() throws -> (AppState, String) {
+            let state = AppState()
+            var tracker = GeminiDesktop.Tracker()
+            for chats in [["Trip": Chat(badge: .working)], ["Trip": Chat(badge: .attention)]] {
+                for change in tracker.update(chats) {
+                    var payload = change.payload
+                    if change.needsAttention { payload["message"] = "Gemini needs your input to continue — answer in Gemini" }
+                    state.handleEvent(try XCTUnwrap(HookEvent(json: payload)))
+                }
+            }
+            let id = try XCTUnwrap(state.sessions.keys.first { $0.hasPrefix(GeminiDesktop.conversationSessionPrefix) })
+            XCTAssertEqual(state.displayOnlyWaitKind(forSession: id), .approval)
+            state.surface = .sessionList
+            return (state, id)
+        }
+        func panelHeight(_ state: AppState, density: String) throws -> CGFloat {
+            let panel = try RetainedPanelLifecycleTests.RealPanel(
+                state: state, notchHeight: 32, settings: [SettingsKey.sessionListDensity: density])
+            defer { panel.close() }
+            panel.settle()
+            return panel.height - (try panel.gapUnderPanel())
+        }
+        for density in ["comfortable", "compact"] {
+            let (state, id) = try waitingCard()
+            let saying = try panelHeight(state, density: density)
+            // The same card with nothing recorded of what the wait asks.
+            state.displayOnlyWaitAsks[id] = nil
+            XCTAssertGreaterThan(saying, try panelHeight(state, density: density) + 2,
+                                 "\(density): the waiting card doesn't say what Gemini waits for")
+        }
     }
 
     func testRapidTurnInSameChatHasItsOwnAnswer() {
