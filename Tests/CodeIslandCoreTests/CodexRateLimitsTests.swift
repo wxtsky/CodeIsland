@@ -130,6 +130,28 @@ final class CodexRateLimitsTests: XCTestCase {
         XCTAssertEqual(reading.limits[1].resetsAt?.timeIntervalSince(reading.observedAt) ?? 0, 172_800, accuracy: 0.001)
     }
 
+    func testTokenCountsWithoutLimitsEndTheTailRead() throws {
+        // Signed in with an API key, Codex logs `"rate_limits":null`: the
+        // tail read stops there instead of widening through the whole log.
+        let none = #"{"timestamp":"2026-01-01T00:00:00.000Z","type":"event_msg","payload":{"type":"token_count","info":null,"rate_limits":null}}"#
+        let filler = #"{"type":"response_item","payload":{"text":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}}"#
+        let far = try writeLog([tokenCountLine(at: noon, primary: 41)] + Array(repeating: filler, count: 400) + [none],
+                               day: noon, name: "rollout-far.jsonl")
+        XCTAssertNil(CodexRateLimits.latest(inFileAt: far, tailBytes: 1024))
+        // Within the part read, a reading before such a line still counts
+        // (a resumed session logs one before its first reply).
+        let near = try writeLog([tokenCountLine(at: noon, primary: 41), none], day: noon, name: "rollout-near.jsonl")
+        XCTAssertEqual(CodexRateLimits.latest(inFileAt: near, tailBytes: 64 * 1024)?.limits.first?.percent, 41)
+    }
+
+    func testTheTailReadStopsAtItsCap() throws {
+        let filler = #"{"type":"response_item","payload":{"text":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}}"#
+        let path = try writeLog([tokenCountLine(at: noon, primary: 41)] + Array(repeating: filler, count: 400), day: noon)
+        // ~30 KB after the reading: out of reach of a 16 KB cap.
+        XCTAssertNil(CodexRateLimits.latest(inFileAt: path, tailBytes: 1024, maxBytes: 16 * 1024))
+        XCTAssertEqual(CodexRateLimits.latest(inFileAt: path, tailBytes: 1024, maxBytes: 64 * 1024)?.limits.first?.percent, 41)
+    }
+
     func testCacheIsReusedUntilTheFileGrows() throws {
         let path = try writeLog([tokenCountLine(at: noon.addingTimeInterval(-120), primary: 20)], day: noon)
         var cache = CodexRateLimits.FileCache()

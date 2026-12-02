@@ -37,19 +37,37 @@ public enum CodexRateLimits {
 
     // MARK: Parsing
 
+    /// What one log line says about Codex's limits.
+    enum Line: Equatable {
+        /// A `token_count` event with at least one 5h or weekly window of
+        /// Codex's own limit.
+        case reading(Reading)
+        /// A `token_count` event with no limits: Codex has none to report
+        /// (signed in with an API key, or no reply yet since a resume).
+        case noLimits
+        /// Any other line — another event, another limit, a window length
+        /// the footer doesn't draw.
+        case other
+    }
+
     /// One JSONL line → a reading, when it is a `token_count` event with at
     /// least one 5h or weekly window of Codex's own limit.
     public static func parse(line: Data) -> Reading? {
+        if case .reading(let reading) = classify(line: line) { return reading }
+        return nil
+    }
+
+    static func classify(line: Data) -> Line {
         guard let obj = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
               let payload = obj["payload"] as? [String: Any],
-              payload["type"] as? String == "token_count",
-              let rateLimits = payload["rate_limits"] as? [String: Any],
-              let observedAt = ClaudeQuotaSnapshot.date(obj["timestamp"]) else { return nil }
+              payload["type"] as? String == "token_count" else { return .other }
+        guard let rateLimits = payload["rate_limits"] as? [String: Any] else { return .noLimits }
         // Codex tracks more than one limit: the account's own ("codex") and
         // others a model can be metered against (`codex_bengalfox`, say),
         // and logs whichever changed last. The footer draws the account's;
         // Codex before limit ids logged only that one.
-        if let id = rateLimits["limit_id"] as? String, id != "codex" { return nil }
+        if let id = rateLimits["limit_id"] as? String, id != "codex" { return .other }
+        guard let observedAt = ClaudeQuotaSnapshot.date(obj["timestamp"]) else { return .other }
         var limits: [ClaudeQuotaLimit] = []
         for (key, fallback) in [("primary", ClaudeQuotaLimit.Kind.session), ("secondary", .weeklyAll)] {
             guard let window = rateLimits[key] as? [String: Any],
@@ -68,39 +86,60 @@ public enum CodexRateLimits {
                 ?? (window["resets_in_seconds"] as? NSNumber).map { observedAt.addingTimeInterval($0.doubleValue) }
             limits.append(ClaudeQuotaLimit(kind: kind, percent: used, resetsAt: resetsAt))
         }
-        guard !limits.isEmpty else { return nil }
+        guard !limits.isEmpty else { return .other }
         limits.sort { $0.kind == .session && $1.kind != .session }
-        return Reading(limits: limits, observedAt: observedAt, planType: rateLimits["plan_type"] as? String)
+        return .reading(Reading(limits: limits, observedAt: observedAt, planType: rateLimits["plan_type"] as? String))
     }
 
     /// The last reading in a log's contents.
     public static func latest(in data: Data) -> Reading? {
-        let marker = Data("\"rate_limits\"".utf8)
-        for line in data.split(separator: UInt8(ascii: "\n")).reversed() where line.range(of: marker) != nil {
-            if let reading = parse(line: Data(line)) { return reading }
-        }
-        return nil
+        scan(data).reading
     }
+
+    /// The last reading in `data`, and whether any `token_count` event
+    /// turned up at all (with limits or without).
+    static func scan(_ data: Data) -> (reading: Reading?, sawTokenCount: Bool) {
+        let marker = Data("\"rate_limits\"".utf8)
+        var sawTokenCount = false
+        for line in data.split(separator: UInt8(ascii: "\n")).reversed() where line.range(of: marker) != nil {
+            switch classify(line: Data(line)) {
+            case .reading(let reading): return (reading, true)
+            case .noLimits: sawTokenCount = true
+            case .other: continue
+            }
+        }
+        return (nil, sawTokenCount)
+    }
+
+    /// Furthest back from a log's end `latest(inFileAt:)` reads. Codex logs a
+    /// `token_count` after every reply, so in practice the newest one is a
+    /// few kilobytes from the end; logs themselves run past 100 MB.
+    public static let maxTailBytes = 4 * 1024 * 1024
 
     /// The last reading in a log file. Logs grow to megabytes over a long
     /// session and the reading sits near the end, so this reads the tail and
-    /// widens only while no reading turns up.
-    public static func latest(inFileAt path: String, tailBytes: Int = 64 * 1024) -> Reading? {
+    /// widens only while no `token_count` event turns up, up to `maxBytes`.
+    /// Token counts without limits (an API-key sign-in) end the search: the
+    /// file has nothing further back worth reading the whole log for.
+    public static func latest(inFileAt path: String, tailBytes: Int = 64 * 1024,
+                              maxBytes: Int = maxTailBytes) -> Reading? {
         guard let handle = FileHandle(forReadingAtPath: path) else { return nil }
         defer { try? handle.close() }
         guard let size = try? handle.seekToEnd() else { return nil }
-        var window = UInt64(max(tailBytes, 1))
+        let limit = UInt64(max(maxBytes, 1))
+        var window = min(UInt64(max(tailBytes, 1)), limit)
         while true {
             let start = size > window ? size - window : 0
             guard (try? handle.seek(toOffset: start)) != nil,
-                  var data = try? handle.readToEnd() else { return nil }
+                  var data = try? handle.read(upToCount: Int(size - start)) else { return nil }
             // Mid-file, the first line is cut; drop it.
             if start > 0, let newline = data.firstIndex(of: UInt8(ascii: "\n")) {
                 data = data.subdata(in: data.index(after: newline)..<data.endIndex)
             }
-            if let reading = latest(in: data) { return reading }
-            if start == 0 { return nil }
-            window *= 4
+            let found = scan(data)
+            if let reading = found.reading { return reading }
+            if found.sawTokenCount || start == 0 || window >= limit { return nil }
+            window = min(window * 4, limit)
         }
     }
 
