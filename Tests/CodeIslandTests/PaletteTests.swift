@@ -36,6 +36,14 @@ final class PaletteTests: XCTestCase {
         assertSame(p.raisedSurface, Color(white: 0.13), "raisedSurface")
     }
 
+    func testOnlyWhatNeedsYouIsDrawnInTheNeedsYouColour() {
+        // The accent marks every reply (its dot, the live output's "$"): in
+        // the needs-you colour it would put that colour on every card.
+        for theme in IslandTheme.allCases {
+            XCTAssertNotEqual(theme.palette.accent, theme.palette.needsYou, "\(theme)")
+        }
+    }
+
     func testFullInkIsTheInkItself() {
         let sandbox = DefaultsSandbox(keys: [SettingsKey.islandTheme])
         defer { sandbox.restore() }

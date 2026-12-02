@@ -145,7 +145,9 @@ struct Palette {
         stopped: Color(white: 0.7),
         error: Color(red: 0.92, green: 0.48, blue: 0.48),
         alert: Color(red: 0.92, green: 0.50, blue: 0.50),
-        accent: Color(red: 1.0, green: 0.62, blue: 0.22),
+        // Grey, not the needs-you orange: the accent dots every reply, and
+        // in a list of greys an orange dot on each card read as "needs you".
+        accent: Color(white: 0.75),
         link: Color(red: 1.0, green: 0.62, blue: 0.22),
         allowFill: Color(white: 0.30),
         allowFillHover: Color(white: 0.34),
