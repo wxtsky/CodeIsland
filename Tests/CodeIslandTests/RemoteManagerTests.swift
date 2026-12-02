@@ -819,4 +819,60 @@ final class RemoteManagerTests: XCTestCase {
         XCTAssertEqual(manager.lastMessage[host.id], "installed")
         XCTAssertEqual(manager.connectionStatus[host.id], .connected)
     }
+
+    // MARK: - A connect always ends (#394)
+
+    /// A probe that never answers: the connect is stopped at its limit, the
+    /// host says so, and it is retried as a failed tunnel is — it no longer
+    /// sits at "Connecting…", which no wake or network change retried.
+    func testAConnectThatNeverFinishesIsStoppedAndRetried() async {
+        let (manager, gate, tunnels) = makeManager {
+            $0.connectTimeout = 0.3
+            $0.backoff = [0.2]
+        }
+        defer {
+            gate.release()
+            manager.shutdown()
+        }
+        let host = addHost(to: manager)
+        gate.holding = true
+        manager.connect(id: host.id)
+        await waitUntil { gate.started == 1 }
+
+        let message = String(format: L10n.shared["remote_connect_timed_out"], 1)
+        await waitUntil("the connect was never stopped") { manager.connectionStatus[host.id] == .failed(message) }
+        XCTAssertEqual(manager.reconnectPhase(id: host.id), .retryPending)
+        XCTAssertEqual(tunnels.connects, 0)
+        await waitUntil("the stopped connect was not retried") { gate.started == 2 }
+    }
+
+    /// The tunnel never comes up (its start is stuck): it is stopped with
+    /// the connect, and the host's socket on this Mac closed.
+    func testATunnelThatNeverComesUpIsStopped() async {
+        let sockets = FakeHookSockets()
+        let (manager, _, tunnels) = makeManager(sockets: sockets) { $0.connectTimeout = 0.3 }
+        defer { manager.shutdown() }
+        let host = addHost(to: manager, autoConnect: false)
+        await connect(host, on: manager, tunnels: tunnels)
+
+        let message = String(format: L10n.shared["remote_connect_timed_out"], 1)
+        await waitUntil("the connect was never stopped") { manager.connectionStatus[host.id] == .failed(message) }
+        XCTAssertEqual(tunnels.made[0].disconnects, 1, "the stuck tunnel was left")
+        XCTAssertNil(sockets.open[host.id], "the host's socket on this Mac was left open")
+        XCTAssertTrue(manager.wantsConnection(id: host.id), "a wake or Connect brings it back")
+    }
+
+    /// A connect that comes up in time keeps its tunnel past the limit.
+    func testAConnectUpInTimeIsLeftAlone() async {
+        let (manager, _, tunnels) = makeManager { $0.connectTimeout = 0.3 }
+        defer { manager.shutdown() }
+        let host = addHost(to: manager)
+        await connect(host, on: manager, tunnels: tunnels)
+        tunnels.made[0].report(.connected)
+        await waitUntil { manager.connectionStatus[host.id] == .connected }
+
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        XCTAssertEqual(manager.connectionStatus[host.id], .connected)
+        XCTAssertEqual(tunnels.made[0].disconnects, 0)
+    }
 }

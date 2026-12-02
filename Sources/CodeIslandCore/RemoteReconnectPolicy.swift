@@ -23,7 +23,10 @@ import Foundation
 /// - Offline, a failure does not use up an attempt: the host waits for the
 ///   network, with a slow re-check in case that report never comes.
 /// - A host that is connecting is left to finish, so a burst of wake and
-///   network events costs at most one connect per host.
+///   network events costs at most one connect per host. Every connect does
+///   finish: one still not up after `Config.connectTimeout` is stopped by
+///   the owner and reported as a failed tunnel (#394), so it never holds
+///   its host out of a recovery for good.
 /// - A host still up at wake is left alone. ssh's keepalives (15 s × 2) drop
 ///   a dead tunnel within about 45 s, and the retry then starts at the first,
 ///   short step; bouncing every tunnel on wake would also cut the ones that
@@ -46,6 +49,12 @@ public struct RemoteReconnectPolicy: Equatable, Sendable {
         public var stableAfter: TimeInterval = 120
         /// After a wake, give Wi-Fi, DHCP and VPNs a moment before connecting.
         public var wakeSettle: TimeInterval = 3
+        /// A connect still not up after this long is stopped and counts as a
+        /// failed attempt. Its steps have limits of their own — the check of
+        /// the socket's folder on the host 15 s, the cleanup before the
+        /// tunnel 15 s, ssh counting as up 0.35 s after it starts — so only
+        /// a connect stuck past all of them gets here.
+        public var connectTimeout: TimeInterval = 60
         /// Likewise after the network comes back.
         public var networkSettle: TimeInterval = 2
 

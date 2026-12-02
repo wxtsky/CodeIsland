@@ -63,6 +63,8 @@ final class RemoteManager: ObservableObject {
         let token: UInt64
         var probe: Task<Void, Never>?
         var install: Task<Void, Never>?
+        /// Stops the connect if it is still not up after `connectTimeout`.
+        var deadline: Task<Void, Never>?
     }
     private var connections: [String: Connection] = [:]
     private var lastConnectToken: UInt64 = 0
@@ -239,6 +241,15 @@ final class RemoteManager: ObservableObject {
         connectionStatus[id] = .connecting
         lastMessage[id] = host.displayAddress
 
+        // Whatever holds it up — the probe, the cleanup before the tunnel,
+        // ssh starting — the connect ends: up, failed, or stopped here.
+        let limit = reconnectPolicy.config.connectTimeout
+        connections[id]?.deadline = Task {
+            try? await Task.sleep(for: .seconds(limit))
+            guard !Task.isCancelled, self.connections[id]?.token == token else { return }
+            self.connectTimedOut(host, after: limit)
+        }
+
         connections[id]?.probe = Task {
             // The folder the island's socket goes in on the host, made and
             // checked before anything is forwarded there.
@@ -267,7 +278,19 @@ final class RemoteManager: ObservableObject {
         guard let connection = connections.removeValue(forKey: id) else { return }
         connection.probe?.cancel()
         connection.install?.cancel()
+        connection.deadline?.cancel()
         installRunning[id] = false
+    }
+
+    /// The connect is still not up after `limit`: it is stopped, and the
+    /// host fails as a tunnel that failed does, so the reconnect policy
+    /// brings it back — instead of "Connecting…" with nothing behind it,
+    /// which no wake or network change would have retried (#394).
+    private func connectTimedOut(_ host: RemoteHost, after limit: TimeInterval) {
+        guard connectionStatus[host.id] == .connecting else { return }
+        Self.log.error("remote \(host.id, privacy: .public) still connecting after \(RemoteInstaller.seconds(limit), privacy: .public) s: stopped")
+        let seconds = Int(limit.rounded(.up))
+        failConnect(host, message: String(format: L10n.shared["remote_connect_timed_out"], seconds))
     }
 
     /// The island's socket on the host is not one only the SSH user can
@@ -276,12 +299,19 @@ final class RemoteManager: ObservableObject {
     /// retried as a tunnel that failed is.
     private func failRemoteSocket(_ host: RemoteHost, _ failure: RemoteSocketCheckFailure) {
         Self.log.error("remote \(host.id, privacy: .public) socket on the host: \(String(describing: failure), privacy: .public)")
+        failConnect(host, message: failure.message(L10n.shared))
+    }
+
+    /// Ends the host's connect, stops its tunnel and closes its socket on
+    /// this Mac; the host fails with `message` and is retried as a tunnel
+    /// that failed is.
+    private func failConnect(_ host: RemoteHost, message: String) {
         endConnection(host.id)
         forwarders[host.id]?.disconnect()
         forwarders[host.id] = nil
         hookSockets?.close(hostId: host.id)
         remoteSocketPaths[host.id] = nil
-        handleStatusChange(.failed(failure.message(L10n.shared)), for: host)
+        handleStatusChange(.failed(message), for: host)
     }
 
     /// The host could not have a socket of its own: it does not connect,
@@ -321,10 +351,12 @@ final class RemoteManager: ObservableObject {
 
         switch status {
         case .connected:
+            endDeadline(host.id)
             reconnectPolicy.tunnelConnected(host.id, now: now())
             cancelScheduledReconnect(id: host.id)
             startInstall(for: host)
         case .failed(let message):
+            endDeadline(host.id)
             // The tunnel the install was for is gone; the retry installs anew.
             stopInstall(host.id)
             lastMessage[host.id] = message
@@ -461,6 +493,12 @@ final class RemoteManager: ObservableObject {
             guard !Task.isCancelled, self.connections[host.id]?.token == token else { return }
             self.installFinished(result, for: host, tunnel: tunnel)
         }
+    }
+
+    /// The connect is up, or has failed: it needs no deadline any more.
+    private func endDeadline(_ id: String) {
+        connections[id]?.deadline?.cancel()
+        connections[id]?.deadline = nil
     }
 
     private func stopInstall(_ id: String) {
