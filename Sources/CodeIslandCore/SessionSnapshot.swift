@@ -153,6 +153,8 @@ public struct SessionSnapshot: Sendable {
     public var zellijPaneId: String?    // Zellij pane id (numeric string) from ZELLIJ_PANE_ID env var
     public var zellijSessionName: String? // Zellij session name from ZELLIJ_SESSION_NAME env var
     public var weztermPaneId: String?   // WezTerm / Kaku pane id (numeric string) from WEZTERM_PANE env var
+    public var ternPaneId: String?      // Tern block id (numeric string) from TERN_PANE env var; the argument `tern focus` takes
+    public var ternWindowKey: String?   // Tern window key from TERN_WINDOW_KEY env var (empty for the first window)
     public var herdrPaneId: String?       // Herdr pane identifier (wN:pN)
     public var herdrSocketPath: String?   // Owning Herdr server socket
     public var herdrBinaryPath: String?   // Herdr executable captured from pane env
@@ -993,6 +995,7 @@ public struct SessionSnapshot: Sendable {
             if lower.contains("kitty") { return "Kitty" }
             if lower.contains("alacritty") { return "Alacritty" }
             if lower.contains("wezterm") { return "WezTerm" }
+            if lower == "so.stencil.tern" { return "Tern" }
             // IDE integrated terminals
             if lower.contains("vscode") || lower.contains("vscodium") { return "VS Code" }
             if lower == "com.trae.app" { return "Trae" }
@@ -1032,6 +1035,7 @@ public struct SessionSnapshot: Sendable {
         if lower.contains("warp") { return "Warp" }
         if lower.contains("alacritty") { return "Alacritty" }
         if lower.contains("kitty") { return "Kitty" }
+        if lower == "tern" { return "Tern" }
         if lower.contains("terminal") { return "Terminal" }
         return app
     }
@@ -1659,6 +1663,12 @@ private func applyHookEvent(
         if let weztermPane = event.rawJSON["_wezterm_pane"] as? String, !weztermPane.isEmpty {
             sessions[sessionId]?.weztermPaneId = weztermPane
         }
+        if let ternPane = event.rawJSON["_tern_pane"] as? String, !ternPane.isEmpty {
+            sessions[sessionId]?.ternPaneId = ternPane
+        }
+        if let ternWindowKey = event.rawJSON["_tern_window_key"] as? String, !ternWindowKey.isEmpty {
+            sessions[sessionId]?.ternWindowKey = ternWindowKey
+        }
         applyHerdrRoute(into: &sessions, sessionId: sessionId, event: event)
         if let supersetWs = event.rawJSON["_superset_workspace_id"] as? String, !supersetWs.isEmpty {
             sessions[sessionId]?.supersetWorkspaceId = supersetWs
@@ -1843,6 +1853,14 @@ private func applyEnvMetadata(into sessions: inout [String: SessionSnapshot], se
     if sessions[sessionId]?.zellijSessionName == nil,
        let name = env["ZELLIJ_SESSION_NAME"], !name.isEmpty {
         sessions[sessionId]?.zellijSessionName = name
+    }
+    if sessions[sessionId]?.ternPaneId == nil,
+       let pane = env["TERN_PANE"], !pane.isEmpty {
+        sessions[sessionId]?.ternPaneId = pane
+    }
+    if sessions[sessionId]?.ternWindowKey == nil,
+       let key = env["TERN_WINDOW_KEY"], !key.isEmpty {
+        sessions[sessionId]?.ternWindowKey = key
     }
     if sessions[sessionId]?.weztermPaneId == nil,
        let pane = env["WEZTERM_PANE"], !pane.isEmpty {
@@ -2161,6 +2179,13 @@ public func extractMetadata(into sessions: inout [String: SessionSnapshot], sess
     // WezTerm / Kaku pane id (injected by bridge from WEZTERM_PANE env var)
     if let weztermPane = event.rawJSON["_wezterm_pane"] as? String, !weztermPane.isEmpty {
         sessions[sessionId]?.weztermPaneId = weztermPane
+    }
+    // Tern block / window (injected by bridge from TERN_PANE / TERN_WINDOW_KEY env vars)
+    if let ternPane = event.rawJSON["_tern_pane"] as? String, !ternPane.isEmpty {
+        sessions[sessionId]?.ternPaneId = ternPane
+    }
+    if let ternWindowKey = event.rawJSON["_tern_window_key"] as? String, !ternWindowKey.isEmpty {
+        sessions[sessionId]?.ternWindowKey = ternWindowKey
     }
     applyHerdrRoute(into: &sessions, sessionId: sessionId, event: event)
     // Superset workspace / pane (injected by bridge from SUPERSET_* env vars). Presence routes

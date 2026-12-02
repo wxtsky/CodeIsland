@@ -153,6 +153,7 @@ public struct HookIntake {
         "CMUX_SURFACE_ID", "CMUX_WORKSPACE_ID",
         "ZELLIJ", "ZELLIJ_PANE_ID", "ZELLIJ_SESSION_NAME",
         "WEZTERM_PANE",
+        "TERN_PANE", "TERN_WINDOW_KEY",
         "HERDR_ENV", "HERDR_PANE_ID", "HERDR_SOCKET_PATH", "HERDR_BIN_PATH",
         "SUPERSET_WORKSPACE_ID", "SUPERSET_PANE_ID", "SUPERSET_TERMINAL_ID",
         "ORCA_TERMINAL_HANDLE", "ORCA_WORKTREE_ID",
@@ -600,6 +601,17 @@ public struct HookIntake {
         // WezTerm / Kaku pane id — both forks set WEZTERM_PANE; Kaku is a WezTerm fork (bundle id fun.tw93.kaku)
         if let weztermPane = env["WEZTERM_PANE"], !weztermPane.isEmpty {
             json["_wezterm_pane"] = weztermPane
+        }
+
+        // Tern (so.stencil.tern) exports the id of the block running the hook; that id is
+        // exactly the argument `tern focus <block>` takes, so click-to-jump can reach one
+        // pane. TERN_WINDOW_KEY is empty for the first window and set for the others, which
+        // is what keeps a block id unambiguous when several Tern windows are open.
+        if let ternPane = env["TERN_PANE"], !ternPane.isEmpty {
+            json["_tern_pane"] = ternPane
+            if let windowKey = env["TERN_WINDOW_KEY"], !windowKey.isEmpty {
+                json["_tern_window_key"] = windowKey
+            }
         }
 
         // Herdr injects an exact pane plus owning server socket into every managed pane.

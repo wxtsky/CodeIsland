@@ -36,6 +36,7 @@ struct TerminalActivator {
         ("WezTerm", "com.github.wez.wezterm"),
         ("Kaku", "fun.tw93.kaku"),
         ("kitty", "net.kovidgoyal.kitty"),
+        ("Tern", "so.stencil.tern"),
         ("Alacritty", "org.alacritty"),
         ("Terax", "app.crynta.terax"),
         ("Warp", "dev.warp.Warp-Stable"),
@@ -415,6 +416,16 @@ struct TerminalActivator {
 
         if lower.contains("kitty") {
             activateKitty(windowId: session.kittyWindowId, cwd: session.cwd, source: session.source)
+            return
+        }
+
+        // --- Tern (CLI: tern focus <block>) ---
+        // Tern sets TERM_PROGRAM=tern but leaves __CFBundleIdentifier empty, so it matched no
+        // branch and fell through to the generic fallback — which, when no known terminal was
+        // running, launched Terminal.app instead of the terminal the session lives in. TERN_PANE
+        // carries the exact block id `tern focus` takes; TERN_WINDOW_KEY disambiguates windows.
+        if session.termBundleId == ternBundleId || lower == "tern" || session.ternPaneId != nil {
+            activateTern(paneId: session.ternPaneId, windowKey: session.ternWindowKey)
             return
         }
 
@@ -1078,6 +1089,26 @@ struct TerminalActivator {
         }
     }
 
+    // MARK: - Tern (CLI: tern focus <block>)
+
+    static let ternBundleId = "so.stencil.tern"
+
+    /// Raise Tern and, when the hook carried TERN_PANE, switch its UI to that block.
+    /// The `tern` binary is looked up at fixed paths only (TernCLI.binary), never on
+    /// PATH or from the hook's TERN_EXE.
+    private static func activateTern(paneId: String?, windowKey: String?) {
+        // By bundle id: Tern's name would also match any running app whose
+        // bundle id merely contains "tern" (bringToFront's loose match).
+        activateByBundleId(ternBundleId)
+
+        guard let args = TernCLI.focusArguments(paneId: paneId, windowKey: windowKey),
+              let bin = TernCLI.binary() else { return }
+
+        DispatchQueue.global(qos: .userInitiated).async {
+            _ = runProcess(bin, args: args)
+        }
+    }
+
     // MARK: - Orca (CLI: orca terminal switch)
 
     static let orcaBundleId = "com.stablyai.orca"
@@ -1714,5 +1745,88 @@ struct TerminalActivator {
             kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: prompt
         ] as CFDictionary
         return AXIsProcessTrustedWithOptions(options)
+    }
+}
+
+/// Tern's command line, for the two things CodeIsland asks of it: show a block
+/// (`tern focus`) and tell whether a block is the one on screen
+/// (`tern ls --json`). The block id and the window key come from the hook's
+/// environment (TERN_PANE, TERN_WINDOW_KEY), so they are checked before they go
+/// on a command line, and the binary is found at fixed paths only.
+enum TernCLI {
+    /// A block id as Tern hands them out (TERN_PANE): digits.
+    static func blockId(_ raw: String?) -> String? {
+        guard let raw, !raw.isEmpty, raw.count <= 20,
+              raw.unicodeScalars.allSatisfy({ $0.isASCII && CharacterSet.decimalDigits.contains($0) })
+        else { return nil }
+        return raw
+    }
+
+    /// A window key for `--window`: a plain ASCII token. nil for the first
+    /// window, whose key is empty and which tern picks without one, and for
+    /// anything else — a value starting with `-` would read as another flag.
+    static func windowKey(_ raw: String?) -> String? {
+        guard let raw, !raw.isEmpty, raw.count <= 128, !raw.hasPrefix("-") else { return nil }
+        let token = raw.unicodeScalars.allSatisfy { scalar in
+            scalar.isASCII && (CharacterSet.alphanumerics.contains(scalar) || "._:-".unicodeScalars.contains(scalar))
+        }
+        return token ? raw : nil
+    }
+
+    /// `tern focus [--window KEY] BLOCK`, or nil without a usable block id.
+    static func focusArguments(paneId: String?, windowKey: String?) -> [String]? {
+        guard let block = blockId(paneId) else { return nil }
+        var args = ["focus"]
+        if let key = self.windowKey(windowKey) { args += ["--window", key] }
+        args.append(block)
+        return args
+    }
+
+    /// `tern ls --json` for the block's window: tern lists one window's
+    /// sessions, the first window's unless told otherwise.
+    static func listArguments(windowKey: String?) -> [String] {
+        var args = ["ls", "--json"]
+        if let key = self.windowKey(windowKey) { args += ["--window", key] }
+        return args
+    }
+
+    /// The `tern` binary: inside the app, the link Tern's installer puts in
+    /// ~/.local/bin, then Homebrew's and the system's places. Never PATH, and
+    /// never the TERN_EXE a hook reports.
+    static func binary(fileManager: FileManager = .default) -> String? {
+        let home = NSHomeDirectory()
+        return [
+            "/Applications/Tern.app/Contents/MacOS/tern",
+            home + "/Applications/Tern.app/Contents/MacOS/tern",
+            home + "/.local/bin/tern",
+            "/opt/homebrew/bin/tern",
+            "/usr/local/bin/tern",
+        ].first { fileManager.isExecutableFile(atPath: $0) }
+    }
+
+    /// Whether `block` is the one on screen in a `tern ls --json` listing:
+    /// the focused block of the shown tab of the shown session. Tern keeps a
+    /// focused block in every tab, hidden tabs included, so `focused` alone
+    /// would call a block in a background tab visible. A listing without
+    /// these fields tells nothing — not shown, and the notification goes out.
+    static func isBlockShown(_ block: String, inListing data: Data) -> Bool {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let sessions = root["sessions"] as? [[String: Any]] else { return false }
+        for session in sessions {
+            for tab in session["tabs"] as? [[String: Any]] ?? [] {
+                for candidate in tab["blocks"] as? [[String: Any]] ?? [] where idString(candidate["id"]) == block {
+                    return session["shown"] as? Bool == true
+                        && tab["shown"] as? Bool == true
+                        && candidate["focused"] as? Bool == true
+                }
+            }
+        }
+        return false
+    }
+
+    private static func idString(_ value: Any?) -> String? {
+        if let string = value as? String { return string }
+        if let number = value as? NSNumber { return number.stringValue }
+        return nil
     }
 }
