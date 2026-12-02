@@ -136,6 +136,25 @@ final class GeminiDesktopTests: XCTestCase {
         XCTAssertEqual(reversed.parse("Готово, A, B")?.1, .ready)
     }
 
+    // MARK: - Polling
+
+    /// Reads every 2 s only while Gemini is in front or a turn is running.
+    /// Idle in the background it is read every 10 s, and without
+    /// Accessibility access only the permission is checked.
+    func testPollingSlowsDownWhileGeminiWaitsInTheBackground() {
+        XCTAssertEqual(GeminiDesktop.pollInterval(trusted: true, geminiFrontmost: true, turnRunning: false), 2)
+        XCTAssertEqual(GeminiDesktop.pollInterval(trusted: true, geminiFrontmost: false, turnRunning: true), 2)
+        XCTAssertEqual(GeminiDesktop.pollInterval(trusted: true, geminiFrontmost: false, turnRunning: false), 10)
+        XCTAssertEqual(GeminiDesktop.pollInterval(trusted: false, geminiFrontmost: true, turnRunning: true), 10)
+
+        var tracker = GeminiDesktop.Tracker()
+        XCTAssertFalse(tracker.hasRunningTurn)
+        _ = tracker.update(["A": Chat(generating: true, window: 1, turn: "question")])
+        XCTAssertTrue(tracker.hasRunningTurn)
+        _ = tracker.update(["A": Chat(window: 1, turn: "question", reply: "answer")])
+        XCTAssertFalse(tracker.hasRunningTurn)
+    }
+
     // MARK: - Gemini's own strings
 
     /// Gemini 1.150's OMNICHAT_WINDOW_TITLE_WITH_SUBTITLE_FORMAT in a few of

@@ -56,6 +56,9 @@ enum GeminiDesktop {
             self.sessionIDsByTitle = sessionIDsByTitle
         }
 
+        /// A turn has started and not yet finished or been retired.
+        var hasRunningTurn: Bool { !active.isEmpty }
+
         private mutating func sessionID(for title: String) -> String {
             if let existing = sessionIDsByTitle[title] { return existing }
             let id = GeminiDesktop.conversationSessionPrefix + UUID().uuidString
@@ -535,22 +538,59 @@ enum GeminiDesktop {
 }
 
 extension GeminiDesktop {
-    /// Owns no timer on the UI thread. An isolated launch never starts this task.
+    /// Seconds until the next read while Gemini runs: 2 while it is the
+    /// frontmost app (a prompt can start any moment) or a turn is running,
+    /// 10 while it waits in the background. Without Accessibility access
+    /// the 10 s pass only checks for it.
+    static func pollInterval(trusted: Bool, geminiFrontmost: Bool, turnRunning: Bool) -> TimeInterval {
+        trusted && (geminiFrontmost || turnRunning) ? 2 : 10
+    }
+
+    /// Owns no timer on the UI thread. While Gemini isn't running it does
+    /// nothing at all: NSWorkspace's launch notification wakes it. An
+    /// isolated launch never starts this task.
     static func observe(sessionIDsByTitle: [String: String] = [:], deliver: @escaping @Sendable ([Change]) async -> Void) async {
+        let (launches, signal) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let center = NSWorkspace.shared.notificationCenter
+        let observers = [NSWorkspace.didLaunchApplicationNotification,
+                         NSWorkspace.didTerminateApplicationNotification].map { name in
+            center.addObserver(forName: name, object: nil, queue: nil) { note in
+                let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+                if app?.bundleIdentifier == bundleID { signal.yield() }
+            }
+        }
+        defer {
+            observers.forEach(center.removeObserver)
+            signal.finish()
+        }
+        var wake = launches.makeAsyncIterator()
         var tracker = Tracker(sessionIDsByTitle: sessionIDsByTitle)
-        var process: pid_t?
+        var app: NSRunningApplication?
         var reader: Reader?
+        var readPID: pid_t?
         while !Task.isCancelled {
-            let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first
-            let pid = app?.processIdentifier
-            if process != pid || !AXIsProcessTrusted() {
+            // Looked up when Gemini starts or stops, not on every read: the
+            // lookup asks LaunchServices about every running app.
+            if app?.isTerminated ?? true {
+                app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+                    .first { !$0.isTerminated }
+            }
+            let trusted = AXIsProcessTrusted()
+            let pid = trusted ? app?.processIdentifier : nil
+            if pid != readPID {
+                // Gemini quit or relaunched, or the permission was taken
+                // away: what was running ends without a chime.
                 let removals = tracker.reset()
                 if !removals.isEmpty { await deliver(removals) }
                 reader = nil
-                process = pid
+                readPID = pid
             }
-            if let pid, AXIsProcessTrusted() {
-                if reader == nil, let url = app?.bundleURL, let bundle = Bundle(url: url) {
+            guard let app else {
+                guard await wake.next() != nil else { return }
+                continue
+            }
+            if let pid {
+                if reader == nil, let url = app.bundleURL, let bundle = Bundle(url: url) {
                     reader = Reader(labels: Labels(bundle: bundle))
                 }
                 if let chats = reader?.read(pid: pid), !Task.isCancelled {
@@ -558,7 +598,9 @@ extension GeminiDesktop {
                     if !changes.isEmpty { await deliver(changes) }
                 }
             }
-            try? await Task.sleep(nanoseconds: pid == nil ? 8_000_000_000 : 2_000_000_000)
+            let interval = pollInterval(trusted: trusted, geminiFrontmost: app.isActive,
+                                        turnRunning: tracker.hasRunningTurn)
+            try? await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
         }
     }
 }
