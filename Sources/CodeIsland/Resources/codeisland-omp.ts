@@ -23,6 +23,12 @@
  *   jobs) with `willContinue`, and the turn's Stop waits for the run that
  *   ends it. A turn the user interrupted (Esc) is sent with `stop_reason:
  *   "interrupted"`, which CodeIsland ends without the completion chime.
+ *
+ * Failed turn (#404):
+ *   A turn that ends on an error rather than a reply (a provider error, an
+ *   overloaded or unknown model, retries run out) is sent as a StopFailure
+ *   carrying OMP's reason, as Claude Code reports one: CodeIsland rings its
+ *   error sound and marks the card, instead of "done".
  */
 
 import { execFile, execFileSync } from "node:child_process";
@@ -389,6 +395,19 @@ function extractLastAssistantText(
 export function interruptedByUser(messages: readonly unknown[]): boolean {
   const last = lastAssistant(messages);
   return last?.stopReason === "aborted" && last.errorMessage === "Interrupted by user";
+}
+
+/**
+ * Why the turn ended on an error instead of a reply, or undefined when it did
+ * not (#404): OMP ends a run whose request failed — a provider error, an
+ * overloaded or unknown model, its retries run out — on an assistant message
+ * with `stopReason: "error"` and the reason in its `errorMessage`; empty
+ * when it gave none. OMP's own Warp bridge reads a failed turn the same way.
+ */
+export function turnFailure(messages: readonly unknown[]): string | undefined {
+  const last = lastAssistant(messages);
+  if (last?.stopReason !== "error") return undefined;
+  return typeof last.errorMessage === "string" ? last.errorMessage.trim() : "";
 }
 
 export interface AskRaceSettlement<T> {
@@ -1026,12 +1045,28 @@ export default function codeislandExtension(pi: ExtensionAPI) {
     if (pendingPermissionSessions.has(sid)) return;
 
     const sessionName = pi.getSessionName();
+    const interrupted = interruptedByUser(event.messages);
+    const failure = interrupted ? undefined : turnFailure(event.messages);
+
+    if (failure !== undefined) {
+      // A turn that died is sent as Claude Code's StopFailure: CodeIsland
+      // rings the error sound and marks the card, not "done" (#404). Its
+      // text is what went wrong, not an earlier reply of the turn.
+      await sendToSocket(
+        payload(ctx, sessionId, {
+          hook_event_name: "StopFailure",
+          last_assistant_message: failure || undefined,
+          ...(sessionName ? { session_title: sessionName } : {}),
+        }),
+      );
+      return;
+    }
 
     await sendToSocket(
       payload(ctx, sessionId, {
         hook_event_name: "Stop",
         last_assistant_message: reply || undefined,
-        ...(interruptedByUser(event.messages) ? { stop_reason: "interrupted" } : {}),
+        ...(interrupted ? { stop_reason: "interrupted" } : {}),
         ...(sessionName ? { session_title: sessionName } : {}),
       }),
     );

@@ -544,6 +544,24 @@ final class PushNotifierTests: XCTestCase {
         XCTAssertEqual(body["body"] as? String, "API Error: Rate limit reached")
     }
 
+    /// pi's extension reports a failed turn as a StopFailure with pi's own
+    /// reason and no error class (#404): the push is that error, not "done".
+    func testAFailedPiTurnPushesItsReasonAsAnError() async throws {
+        let appState = AppState()
+        appState.handleEvent(try makeEvent([
+            "hook_event_name": "StopFailure",
+            "session_id": "pi-push-fail",
+            "_source": "pi",
+            "last_assistant_message": "No API key found for openai-codex",
+        ]))
+        await waitForRequests(1)
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertEqual(transport.requests.count, 1, "one push for the failed turn, not error + finished")
+        let body = try XCTUnwrap(sentBodies().first)
+        XCTAssertEqual(body["subtitle"] as? String, L10n.shared["push_msg_error"])
+        XCTAssertEqual(body["body"] as? String, "No API key found for openai-codex")
+    }
+
     /// Cowork turns end outside the hook reducer; they push all the same.
     func testCoworkTurnPushesItsReply() async throws {
         let appState = AppState()

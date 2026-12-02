@@ -32,6 +32,7 @@ delete process.env.PI_SUBAGENT_PARENT_SESSION;
 
 const {
   default: codeislandExtension,
+  runFailure,
   subagentAgentName,
   subagentParentSessionId,
 } = await import("../../Sources/CodeIsland/Resources/codeisland-pi?pi-subagent-tests");
@@ -94,6 +95,8 @@ const reply = (text: string, stopReason = "stop") => ({
   stopReason,
 });
 const failed = { role: "assistant", content: [], stopReason: "error", errorMessage: "overloaded" };
+/** A run that ended without a reply, and without an error: thinking only. */
+const silent = { role: "assistant", content: [{ type: "thinking", thinking: "…" }], stopReason: "stop" };
 
 describe("pi-subagents children (#378)", () => {
   test("a child names its parent's card and its agent on every payload", async () => {
@@ -233,7 +236,7 @@ describe("a turn ends once, at agent_settled (#386)", () => {
   test.each([
     ["a retried error", "retry", [[failed], [reply("Recovered.")]], "Recovered."],
     ["a queued follow-up", "queued", [[reply("First.")], [user("and then?"), reply("Second.")]], "Second."],
-    ["a last run with no reply", "no-reply", [[reply("Answer.")], [failed]], "Answer."],
+    ["a last run with no reply", "no-reply", [[reply("Answer.")], [silent]], "Answer."],
   ])("%s starts another run, and the turn still ends once", async (_, id, runs, last) => {
     const fire = loadExtension(`turn-${id}`, () => undefined, { settles: true });
 
@@ -310,11 +313,13 @@ describe("a turn ends once, at agent_settled (#386)", () => {
     expect(eventNames(payloads)).toEqual([
       "SessionStart",
       "UserPromptSubmit",
-      "Stop",
+      // Each run is a turn of its own there, so a failed one ends as one.
+      "StopFailure",
       "Stop",
       "UserPromptSubmit",
       "Stop",
     ]);
+    expect(payloads[2]).toMatchObject({ last_assistant_message: "overloaded" });
     expect(payloads[3]).toMatchObject({ last_assistant_message: "Recovered." });
     expect("stop_reason" in payloads[3]).toBe(false);
     expect(payloads[5]).toMatchObject({ stop_reason: "interrupted" });
@@ -356,5 +361,112 @@ describe("a turn ends once, at agent_settled (#386)", () => {
       expect(payload).toMatchObject({ _parent_session_id: "pi-parent-3", agent_type: "worker" });
     }
     expect(payloads[2]).toMatchObject({ last_assistant_message: "built" });
+  });
+});
+
+describe("a turn that failed ends as a failure (#404)", () => {
+  test("a turn whose last run failed is sent as a StopFailure with pi's reason", async () => {
+    const fire = loadExtension("fail-1", () => "Fix the build", { settles: true });
+
+    await fire("session_start", { reason: "startup" });
+    await fire("before_agent_start", { prompt: "fix the build" });
+    await fire("agent_end", { messages: [user("fix the build"), failed] });
+    await fire("agent_settled", { aborted: false });
+
+    const payloads = await allPayloadsFor("pi-fail-1", 3);
+    expect(eventNames(payloads)).toEqual(["SessionStart", "UserPromptSubmit", "StopFailure"]);
+    expect(payloads[2]).toMatchObject({
+      last_assistant_message: "overloaded",
+      session_title: "Fix the build",
+    });
+    expect("stop_reason" in payloads[2]).toBe(false);
+  });
+
+  test("retries that run out end the turn once, as a failure", async () => {
+    const fire = loadExtension("fail-retries", () => undefined, { settles: true });
+    const lastTry = { ...failed, errorMessage: "  503 upstream connect error  " };
+
+    await fire("before_agent_start", { prompt: "go" });
+    await fire("agent_end", { messages: [user("go"), failed] });
+    await fire("agent_end", { messages: [failed] });
+    await fire("agent_end", { messages: [lastTry] });
+    await fire("agent_settled", { aborted: false });
+
+    const payloads = await allPayloadsFor("pi-fail-retries", 3);
+    expect(eventNames(payloads)).toEqual(["SessionStart", "UserPromptSubmit", "StopFailure"]);
+    expect(payloads[2]).toMatchObject({ last_assistant_message: "503 upstream connect error" });
+  });
+
+  test("a failed run after an answer still fails the turn, without the earlier reply", async () => {
+    // A queued follow-up whose run died: the turn's last word is the error.
+    const fire = loadExtension("fail-after-reply", () => undefined, { settles: true });
+
+    await fire("before_agent_start", { prompt: "go" });
+    await fire("agent_end", { messages: [user("go"), reply("Answer.")] });
+    await fire("agent_end", { messages: [user("and then?"), { ...failed, errorMessage: undefined }] });
+    await fire("agent_settled", { aborted: false });
+
+    const payloads = await allPayloadsFor("pi-fail-after-reply", 3);
+    expect(eventNames(payloads)).toEqual(["SessionStart", "UserPromptSubmit", "StopFailure"]);
+    expect("last_assistant_message" in payloads[2]).toBe(false);
+  });
+
+  test("a turn the user aborted while it was failing ends interrupted, not failed", async () => {
+    const fire = loadExtension("fail-esc", () => undefined, { settles: true });
+
+    await fire("before_agent_start", { prompt: "go" });
+    await fire("agent_end", { messages: [user("go"), failed] });
+    await fire("agent_settled", { aborted: true });
+
+    const [, , stop] = await allPayloadsFor("pi-fail-esc", 3);
+    expect(stop).toMatchObject({ hook_event_name: "Stop", stop_reason: "interrupted" });
+  });
+
+  test("a failure does not outlive its turn", async () => {
+    const fire = loadExtension("fail-then-ok", () => undefined, { settles: true });
+
+    await fire("before_agent_start", { prompt: "go" });
+    await fire("agent_end", { messages: [user("go"), failed] });
+    await fire("agent_settled", { aborted: false });
+    await fire("before_agent_start", { prompt: "again" });
+    await fire("agent_end", { messages: [user("again"), reply("Done.")] });
+    await fire("agent_settled", { aborted: false });
+
+    const payloads = await allPayloadsFor("pi-fail-then-ok", 5);
+    expect(eventNames(payloads)).toEqual([
+      "SessionStart",
+      "UserPromptSubmit",
+      "StopFailure",
+      "UserPromptSubmit",
+      "Stop",
+    ]);
+    expect(payloads[4]).toMatchObject({ last_assistant_message: "Done." });
+  });
+
+  test("a pi-subagents child's failure is sent under its parent, which CodeIsland keeps quiet", async () => {
+    process.env.PI_SUBAGENT_PARENT_SESSION = "parent-fail";
+    const fire = loadExtension("child-fail", () => undefined, { settles: true });
+    delete process.env.PI_SUBAGENT_PARENT_SESSION;
+
+    await fire("before_agent_start", { prompt: "Task", systemPrompt: '<active_agent name="worker"/>' });
+    await fire("agent_end", { messages: [user("Task"), failed] });
+    await fire("agent_settled", { aborted: false });
+
+    const [, , stop] = await allPayloadsFor("pi-child-fail", 3);
+    expect(stop).toMatchObject({
+      hook_event_name: "StopFailure",
+      _parent_session_id: "pi-parent-fail",
+      agent_type: "worker",
+    });
+  });
+
+  test("reads a failed run off its last assistant message", () => {
+    expect(runFailure([user("go"), failed])).toBe("overloaded");
+    expect(runFailure([{ ...failed, errorMessage: undefined }])).toBe("");
+    expect(runFailure([failed, reply("Recovered.")])).toBeUndefined();
+    expect(runFailure([reply("Half", "aborted")])).toBeUndefined();
+    expect(runFailure([reply("Cut off", "length")])).toBeUndefined();
+    expect(runFailure([user("go")])).toBeUndefined();
+    expect(runFailure([])).toBeUndefined();
   });
 });

@@ -1681,6 +1681,44 @@ hooks:
         XCTAssertFalse(ConfigInstaller.isPiExtensionInstalled(piExtensionPath: piExtensionPath.path, fm: fm))
     }
 
+    /// A v7 pi / v11 OMP install sends a failed turn as a plain Stop, and the
+    /// island rings "done" for it (#404); both are replaced, not left healthy.
+    func testPiAndOmpInstallsThatReportFailedTurnsAsFinishedAreReplaced() throws {
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: tempDir) }
+        let piAgentDir = tempDir.appendingPathComponent(".pi/agent")
+        let piExtensionDir = piAgentDir.appendingPathComponent("extensions")
+        let piExtensionPath = piExtensionDir.appendingPathComponent("codeisland.ts")
+        let ompAgentDir = tempDir.appendingPathComponent(".omp/agent")
+        let ompExtensionDir = ompAgentDir.appendingPathComponent("extensions")
+        let ompExtensionPath = ompExtensionDir.appendingPathComponent("codeisland.ts")
+        try fm.createDirectory(at: piExtensionDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: ompExtensionDir, withIntermediateDirectories: true)
+        try "// CodeIsland pi extension\n// version: v7\n".write(to: piExtensionPath, atomically: true, encoding: .utf8)
+        try "// CodeIsland pi extension\n// version: v11\n// OMP-compatible install\n"
+            .write(to: ompExtensionPath, atomically: true, encoding: .utf8)
+
+        XCTAssertFalse(ConfigInstaller.isPiExtensionInstalled(piExtensionPath: piExtensionPath.path, fm: fm))
+        XCTAssertFalse(ConfigInstaller.isOmpExtensionInstalled(ompExtensionPath: ompExtensionPath.path, fm: fm))
+        XCTAssertTrue(ConfigInstaller.installPiExtension(
+            piAgentDir: piAgentDir.path,
+            piExtensionDir: piExtensionDir.path,
+            piExtensionPath: piExtensionPath.path,
+            fm: fm
+        ))
+        XCTAssertTrue(ConfigInstaller.installOmpExtension(
+            ompAgentDir: ompAgentDir.path,
+            ompExtensionDir: ompExtensionDir.path,
+            ompExtensionPath: ompExtensionPath.path,
+            fm: fm
+        ))
+        XCTAssertTrue(ConfigInstaller.isPiExtensionInstalled(piExtensionPath: piExtensionPath.path, fm: fm))
+        XCTAssertTrue(ConfigInstaller.isOmpExtensionInstalled(ompExtensionPath: ompExtensionPath.path, fm: fm))
+        XCTAssertTrue(try String(contentsOf: piExtensionPath).contains("\"StopFailure\""))
+        XCTAssertTrue(try String(contentsOf: ompExtensionPath).contains("\"StopFailure\""))
+    }
+
     func testOutdatedOmpExtensionsAreRewrittenToCurrentVersion() throws {
         let fm = FileManager.default
         let tempDir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)

@@ -31,6 +31,7 @@ process.env.HOME = dir;
 const {
   default: codeislandExtension,
   interruptedByUser,
+  turnFailure,
 } = await import("../../Sources/CodeIsland/Resources/codeisland-omp?turn-end-tests");
 
 afterAll(async () => {
@@ -119,6 +120,8 @@ const reply = (text: string, extra: Record<string, unknown> = {}) => ({
   ...extra,
 });
 const failed = { role: "assistant", content: [], stopReason: "error", errorMessage: "overloaded" };
+/** A run that ended without a reply, and without an error: thinking only. */
+const silent = { role: "assistant", content: [{ type: "thinking", thinking: "…" }], stopReason: "stop" };
 const interrupted = (text: string) =>
   reply(text, { stopReason: "aborted", errorMessage: "Interrupted by user" });
 
@@ -163,7 +166,7 @@ describe("a turn ends once, at the agent_end OMP does not go on from (#386)", ()
     const fire = session("turn-3");
 
     await fire("agent_end", { messages: [reply("Answer.")], willContinue: true });
-    await fire("agent_end", { messages: [reply("Answer."), failed] });
+    await fire("agent_end", { messages: [reply("Answer."), silent] });
 
     const payloads = await payloadsFor("pi-turn-3", 2);
     expect(eventNames(payloads)).toEqual(["SessionStart", "Stop"]);
@@ -200,7 +203,9 @@ describe("a turn ends once, at the agent_end OMP does not go on from (#386)", ()
     await fire("agent_end", { messages: [user("go"), failed, reply("Recovered.")] });
 
     const payloads = await payloadsFor("pi-legacy-1", 3);
-    expect(eventNames(payloads)).toEqual(["SessionStart", "Stop", "Stop"]);
+    // Each run is a turn of its own there, so a failed one ends as one.
+    expect(eventNames(payloads)).toEqual(["SessionStart", "StopFailure", "Stop"]);
+    expect(payloads[1]).toMatchObject({ last_assistant_message: "overloaded" });
     expect(payloads[2]).toMatchObject({ last_assistant_message: "Recovered." });
   });
 
@@ -219,5 +224,62 @@ describe("a turn ends once, at the agent_end OMP does not go on from (#386)", ()
       expect(payload).toMatchObject({ _parent_session_id: "pi-main-1", agent_type: "explore" });
     }
     expect(payloads[1]).toMatchObject({ last_assistant_message: "found" });
+  });
+});
+
+describe("a turn that failed ends as a failure (#404)", () => {
+  test("a turn that ends on an error is sent as a StopFailure with OMP's reason", async () => {
+    const fire = session("fail-1");
+    const runs = [user("fix the build"), failed];
+
+    await fire("before_agent_start", { prompt: "fix the build" });
+    await fire("agent_end", { messages: runs, willContinue: true });
+    await fire("agent_end", { messages: [...runs, { ...failed, errorMessage: " 529 overloaded_error " }] });
+
+    const payloads = await payloadsFor("pi-fail-1", 3);
+    expect(eventNames(payloads)).toEqual(["SessionStart", "UserPromptSubmit", "StopFailure"]);
+    expect(payloads[2]).toMatchObject({
+      last_assistant_message: "529 overloaded_error",
+      session_title: "Fix the build",
+    });
+    expect("stop_reason" in payloads[2]).toBe(false);
+  });
+
+  test("a failure with no reason still fails, without an earlier reply", async () => {
+    const fire = session("fail-2");
+
+    await fire("agent_end", { messages: [reply("Answer.")], willContinue: true });
+    await fire("agent_end", { messages: [reply("Answer."), { ...failed, errorMessage: undefined }] });
+
+    const [, stop] = await payloadsFor("pi-fail-2", 2);
+    expect(stop).toMatchObject({ hook_event_name: "StopFailure" });
+    expect("last_assistant_message" in stop).toBe(false);
+  });
+
+  test("a subagent's failure is sent under its parent, which CodeIsland keeps quiet", async () => {
+    const parent = session("main-fail", { kind: "main", id: "Main", name: "main", depth: 0 });
+    const child = session("sub-fail", { kind: "sub", id: "0-Task", name: "task", depth: 1, parentId: "Main" });
+
+    await parent("session_start");
+    await child("session_start");
+    await child("agent_end", { messages: [user("look"), failed] });
+
+    const [, stop] = await payloadsFor("pi-sub-fail", 2);
+    expect(stop).toMatchObject({
+      hook_event_name: "StopFailure",
+      _parent_session_id: "pi-main-fail",
+      agent_type: "task",
+    });
+  });
+
+  test("reads a failed turn off its last assistant message", () => {
+    expect(turnFailure([user("go"), failed])).toBe("overloaded");
+    expect(turnFailure([{ ...failed, errorMessage: undefined }])).toBe("");
+    expect(turnFailure([failed, reply("Recovered.")])).toBeUndefined();
+    expect(turnFailure([interrupted("Half")])).toBeUndefined();
+    expect(turnFailure([reply("Done", { stopReason: "aborted", errorMessage: "Request was aborted" })]))
+      .toBeUndefined();
+    expect(turnFailure([user("go")])).toBeUndefined();
+    expect(turnFailure([])).toBeUndefined();
   });
 });

@@ -69,6 +69,26 @@ final class TurnFailureSoundBehaviourTests: XCTestCase {
         XCTAssertEqual(appState.sessions["tf-turn"]?.status, .idle, "a failed turn is still a finished turn")
     }
 
+    /// pi has no StopFailure hook of its own: its extension sends one for a
+    /// turn whose last run ended on an error (#404). It used to send a plain
+    /// Stop, and the island rang "done" for a turn that never finished.
+    func testAFailedPiTurnRingsTheErrorJingleAndReadsError() throws {
+        let appState = AppState()
+        let pi: [String: Any] = ["session_id": "pi-tf-turn", "_source": "pi", "cwd": "/repo"]
+        appState.handleEvent(try event(pi.merging(["hook_event_name": "UserPromptSubmit", "prompt": "fix it"]) { $1 }))
+        played = []
+        appState.handleEvent(try event(pi.merging([
+            "hook_event_name": "StopFailure",
+            "last_assistant_message": "529 overloaded_error",
+        ]) { $1 }))
+
+        XCTAssertEqual(played, ["8bit_error"], "a failed pi turn is not a finished one")
+        let session = try XCTUnwrap(appState.sessions["pi-tf-turn"])
+        XCTAssertEqual(session.status, .idle)
+        XCTAssertTrue(session.lastTurnFailed, "the card reads ERROR until the next prompt")
+        XCTAssertEqual(session.lastAssistantMessage, "529 overloaded_error")
+    }
+
     func testRepeatedTurnFailuresInOneSessionRingOnce() throws {
         let appState = AppState()
         for _ in 0..<3 {
