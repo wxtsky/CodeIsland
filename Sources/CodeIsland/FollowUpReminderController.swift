@@ -385,10 +385,12 @@ final class FollowUpReminderController {
 
     /// Smart Suppress's question: is this session's own terminal tab in
     /// front? Same setting, same detectors — app level first, tab level only
-    /// when the app is frontmost.
+    /// when the app is frontmost. Smart Suppress's own answer, not whether
+    /// a card may open: "Open Only for Decisions" lets the card past it, but
+    /// the user at the agent's terminal still needs no nudge.
     private func isSessionInFront(sessionId: String) async -> Bool {
         guard let appState, let session = appState.sessions[sessionId] else { return false }
-        if appState.shouldAutoOpenPendingSurface(for: sessionId, isTerminalFrontmost: terminalFrontmost) {
+        guard appState.isSmartSuppressed(sessionId: sessionId, isTerminalFrontmost: terminalFrontmost) else {
             return false
         }
         let probe = tabVisible

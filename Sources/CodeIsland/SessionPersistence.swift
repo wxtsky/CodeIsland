@@ -15,6 +15,10 @@ struct PersistedSession: Codable {
     let itermSessionId: String?
     let ttyPath: String?
     let kittyWindowId: String?
+    /// kitty's remote-control socket (`KITTY_LISTEN_ON`). Kept so a restored
+    /// card can still switch to its tab: kitty is addressable from outside only
+    /// through that socket, and the address does not survive without it.
+    var kittyListenOn: String? = nil
     let tmuxPane: String?
     let tmuxClientTty: String?
     let tmuxEnv: String?
@@ -27,6 +31,9 @@ struct PersistedSession: Codable {
     let zellijPaneId: String?
     let zellijSessionName: String?
     let weztermPaneId: String?
+    // Tern block / window, so `tern focus` still targets the right pane after a restart.
+    var ternPaneId: String? = nil
+    var ternWindowKey: String? = nil
     let herdrPaneId: String?
     let herdrSocketPath: String?
     let herdrBinaryPath: String?
@@ -134,6 +141,7 @@ enum SessionPersistence {
                 itermSessionId: s.itermSessionId,
                 ttyPath: s.ttyPath,
                 kittyWindowId: s.kittyWindowId,
+                kittyListenOn: s.kittyListenOn,
                 tmuxPane: s.tmuxPane,
                 tmuxClientTty: s.tmuxClientTty,
                 tmuxEnv: s.tmuxEnv,
@@ -143,6 +151,8 @@ enum SessionPersistence {
                 zellijPaneId: s.zellijPaneId,
                 zellijSessionName: s.zellijSessionName,
                 weztermPaneId: s.weztermPaneId,
+                ternPaneId: s.ternPaneId,
+                ternWindowKey: s.ternWindowKey,
                 herdrPaneId: s.herdrPaneId,
                 herdrSocketPath: s.herdrSocketPath,
                 herdrBinaryPath: s.herdrBinaryPath,
