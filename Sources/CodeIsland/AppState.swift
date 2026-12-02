@@ -1274,15 +1274,16 @@ final class AppState {
     }
 
     /// Off the main thread: a stat per log file, a tail read only for logs
-    /// that grew since the last read.
-    func refreshCodexLimitsIfStale(force: Bool = false) {
+    /// that grew since the last read. `delay` lets Codex finish writing the
+    /// turn's last event first: its log is written asynchronously, and a
+    /// `Stop` hook can arrive before the final `token_count` is on disk.
+    func refreshCodexLimitsIfStale(force: Bool = false, delay: TimeInterval = 0) {
         // Off, the footer hides the line; the last reading may stay.
         guard UserDefaults.standard.bool(forKey: SettingsKey.showCodexLimits) else { return }
         guard !codexLimitsReadInFlight else { return }
         if !force, let readAt = codexLimitsReadAt, Date().timeIntervalSince(readAt) < Self.codexLimitsMinInterval { return }
         codexLimitsReadInFlight = true
         let cacheCopy = codexLimitsFileCache
-        let homes = SessionDiscovery.codexStateRoots()
         // The logs of the local Codex sessions on the island: a resumed one
         // goes on writing to the folder of the day it began, which may be
         // older than the folders the read looks through.
@@ -1290,6 +1291,8 @@ final class AppState {
             s.isCodex && !s.isRemote ? s.transcriptPath : nil
         }
         Task.detached(priority: .utility) {
+            if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
+            let homes = SessionDiscovery.codexStateRoots()
             var cache = cacheCopy
             let reading = CodexRateLimits.read(codexHomes: homes, sessionLogs: sessionLogs, cache: &cache)
             let readCache = cache
@@ -1299,7 +1302,9 @@ final class AppState {
                 self.codexLimitsReadAt = Date()
                 self.codexLimitsFileCache = readCache
                 // The setting may have gone off while reading.
-                self.codexLimits = UserDefaults.standard.bool(forKey: SettingsKey.showCodexLimits) ? reading : nil
+                let shown = UserDefaults.standard.bool(forKey: SettingsKey.showCodexLimits) ? reading : nil
+                // An unchanged reading leaves the footer alone.
+                if self.codexLimits != shown { self.codexLimits = shown }
             }
         }
     }
@@ -1834,7 +1839,7 @@ final class AppState {
         // A finished local Codex turn has logged its latest limits.
         if normalizedEventName == "Stop",
            let s = sessions[sessionId], s.isCodex, s.isRemote != true {
-            refreshCodexLimitsIfStale(force: true)
+            refreshCodexLimitsIfStale(force: true, delay: 1.5)
         }
 
         // Backfill model after metadata extraction. Hooks are inconsistent across providers,
