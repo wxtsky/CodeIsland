@@ -292,7 +292,7 @@ Append this to `$DSH_HOME/profiles/desktop/cordis.patch.yml` (`~/.dsh/profiles/d
     autoLaunchPanel: false
 ```
 
-Replace `<uid>` with the output of `id -u`. For another DSH profile, use that profile name in both the install command and the patch path. `autoLaunchPanel: false` keeps the plugin from starting its own panel on CodeIsland's socket when CodeIsland isn't running yet. Start CodeIsland before DSH: approvals are answered on the island, and events with no listener are dropped. An approval you leave unanswered on the island goes back to DSH's own prompt after five minutes (the plugin's `approvalTimeoutMs`). CodeIsland detects DSH through `~/.dsh` (or `$DSH_HOME`) but cannot verify that the plugin is installed.
+Replace `<uid>` with the output of `id -u`. For another DSH profile, use that profile name in both the install command and the patch path. `autoLaunchPanel: false` keeps the plugin from starting its own panel on CodeIsland's socket when CodeIsland isn't running yet. Start CodeIsland before DSH: approvals are answered on the island, and events with no listener are dropped. The plugin doesn't check who owns the socket it connects to, so on a Mac shared with other accounts keep CodeIsland running while DSH runs: CodeIsland holds that path for as long as it runs. An approval you leave unanswered on the island goes back to DSH's own prompt after five minutes (the plugin's `approvalTimeoutMs`). CodeIsland detects DSH through `~/.dsh` (or `$DSH_HOME`) but cannot verify that the plugin is installed.
 
 </details>
 

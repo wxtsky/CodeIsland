@@ -292,7 +292,7 @@ dsh plugin --profile desktop add github:cdxiaodong/dsh-island
     autoLaunchPanel: false
 ```
 
-`<uid>` 用 `id -u` 查；其他 DSH profile 把安装命令和 patch 路径里的 `desktop` 换成对应名字即可。`autoLaunchPanel: false` 防止 CodeIsland 还没启动时插件把自己的面板开在 CodeIsland 的 socket 上。先启动 CodeIsland 再启动 DSH：审批由刘海处理，没有监听方时事件会被丢弃。在刘海上一直没有回答的审批，五分钟后（插件的 `approvalTimeoutMs`）会交回给 DSH 自己的审批弹窗。CodeIsland 通过 `~/.dsh`（或 `$DSH_HOME`）判断 DSH 是否安装，无法检查插件是否已经配置。
+`<uid>` 用 `id -u` 查；其他 DSH profile 把安装命令和 patch 路径里的 `desktop` 换成对应名字即可。`autoLaunchPanel: false` 防止 CodeIsland 还没启动时插件把自己的面板开在 CodeIsland 的 socket 上。先启动 CodeIsland 再启动 DSH：审批由刘海处理，没有监听方时事件会被丢弃。插件连接这个 socket 时不检查它属于谁，所以如果这台 Mac 还有其他账户在用，DSH 运行期间请让 CodeIsland 也保持运行：CodeIsland 运行时会一直占住这个路径。在刘海上一直没有回答的审批，五分钟后（插件的 `approvalTimeoutMs`）会交回给 DSH 自己的审批弹窗。CodeIsland 通过 `~/.dsh`（或 `$DSH_HOME`）判断 DSH 是否安装，无法检查插件是否已经配置。
 
 </details>
 
