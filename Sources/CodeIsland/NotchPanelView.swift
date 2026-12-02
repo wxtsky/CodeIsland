@@ -297,7 +297,7 @@ struct NotchPanelView: View {
     private var retainedSessionList: some View {
         CollapsiblePanelContent(expanded: appState.surface == .sessionList, width: expandedPanelWidth) {
             Line()
-                .stroke(.white.opacity(0.15), style: StrokeStyle(lineWidth: 0.5, dash: [4, 3]))
+                .stroke(Palette.ink(0.15), style: StrokeStyle(lineWidth: 0.5, dash: [4, 3]))
                 .frame(height: 0.5)
                 .padding(.horizontal, 12)
 
