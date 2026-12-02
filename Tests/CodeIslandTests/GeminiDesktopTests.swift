@@ -125,10 +125,114 @@ final class GeminiDesktopTests: XCTestCase {
     }
 
     func testLocalizedBadgesPreservePunctuationInTheTitle() {
-        let chinese = GeminiDesktop.BadgeLabels(format: "“%1$@”，%2$@", labels: [("进行中", .working)])
+        var chinese = GeminiDesktop.Labels()
+        chinese.addBadges(format: "“%1$@”，%2$@", labels: [("进行中", .working)])
         XCTAssertEqual(chinese.parse("“A，B”，进行中")?.0, "A，B")
         XCTAssertNil(chinese.parse("进行中"))
-        let reversed = GeminiDesktop.BadgeLabels(format: "%2$@: %1$@", labels: [("Ready", .ready)])
-        XCTAssertEqual(reversed.parse("Ready: A: B")?.0, "A: B")
+        // Russian puts the status first.
+        var reversed = GeminiDesktop.Labels()
+        reversed.addBadges(format: "%2$@, %1$@", labels: [("Готово", .ready)])
+        XCTAssertEqual(reversed.parse("Готово, A, B")?.0, "A, B")
+        XCTAssertEqual(reversed.parse("Готово, A, B")?.1, .ready)
+    }
+
+    // MARK: - Gemini's own strings
+
+    /// Gemini 1.150's OMNICHAT_WINDOW_TITLE_WITH_SUBTITLE_FORMAT in a few of
+    /// its languages. The separator is an em dash in English, a hyphen in
+    /// Chinese, an en dash in German, none in Swedish, brackets in Basque.
+    func testChatWindowTitlesFollowGeminisOwnFormat() {
+        let cases: [(format: String, window: String, title: String)] = [
+            ("%1$@ — %2$@", "Gemini — Trip plan", "Trip plan"),
+            ("%1$@ - %2$@", "Gemini - 旅行计划", "旅行计划"),
+            ("%1$@ – %2$@", "Gemini – Reiseplan", "Reiseplan"),
+            ("%1$@–%2$@", "Gemini–Resplan", "Resplan"),
+            ("%1$@ (%2$@)", "Gemini (Bidaia)", "Bidaia"),
+            ("%1$@: %2$@", "Gemini: Plan: B", "Plan: B"),
+        ]
+        for (format, window, title) in cases {
+            var labels = GeminiDesktop.Labels()
+            labels.addChatWindow(name: "Gemini", format: format)
+            XCTAssertEqual(labels.conversationTitle(windowTitle: window), title, format)
+            // A new chat's window has no conversation title yet.
+            XCTAssertEqual(labels.conversationTitle(windowTitle: "Gemini"), "Gemini", format)
+            XCTAssertNil(labels.conversationTitle(windowTitle: "Gemini Mini Chat — Notes"), format)
+            XCTAssertNil(labels.conversationTitle(windowTitle: "Settings"), format)
+        }
+    }
+
+    /// Built from a bundle laid out like Gemini.app's Resources, with the
+    /// values Gemini 1.150 ships: an English Gemini titles its chat window
+    /// "Gemini — Title", which the hyphen alone never matched.
+    func testLabelsReadTheBundleInGeminisLanguageAndEnglish() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("gemini-labels-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let tables = [
+            "en": [
+                "SIDEBAR_ROW_TASK_BADGE_ACCESSIBILITY_LABEL": "%1$@, %2$@",
+                "SIDEBAR_TASK_BADGE_IN_PROGRESS": "In progress",
+                "SIDEBAR_TASK_BADGE_READY": "Ready",
+                "SIDEBAR_TASK_BADGE_NEEDS_ATTENTION": "Needs attention",
+                "OMNICHAT_WINDOW_TITLE": "Gemini",
+                "OMNICHAT_WINDOW_TITLE_WITH_SUBTITLE_FORMAT": "%1$@ — %2$@",
+                "CHAT_NAVIGATION_TURN_ACCESSIBILITY_LABEL": "Turn %1$d: %2$@",
+            ],
+            "zh_CN": [
+                "SIDEBAR_ROW_TASK_BADGE_ACCESSIBILITY_LABEL": "“%1$@”，%2$@",
+                "SIDEBAR_TASK_BADGE_IN_PROGRESS": "进行中",
+                "SIDEBAR_TASK_BADGE_READY": "准备就绪",
+                "SIDEBAR_TASK_BADGE_NEEDS_ATTENTION": "需要注意",
+                "OMNICHAT_WINDOW_TITLE": "Gemini",
+                "OMNICHAT_WINDOW_TITLE_WITH_SUBTITLE_FORMAT": "%1$@ - %2$@",
+                "CHAT_NAVIGATION_TURN_ACCESSIBILITY_LABEL": "第 %1$d 轮：%2$@",
+            ],
+        ]
+        for (language, table) in tables {
+            let folder = root.appendingPathComponent("\(language).lproj", isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let data = try PropertyListSerialization.data(fromPropertyList: table, format: .binary, options: 0)
+            try data.write(to: folder.appendingPathComponent("App.strings"))
+        }
+        let bundle = try XCTUnwrap(Bundle(path: root.path))
+
+        let labels = GeminiDesktop.Labels(bundle: bundle, languages: ["zh-Hans-CN"])
+        XCTAssertEqual(labels.conversationTitle(windowTitle: "Gemini - 旅行计划"), "旅行计划")
+        XCTAssertEqual(labels.conversationTitle(windowTitle: "Gemini — Trip plan"), "Trip plan")
+        XCTAssertEqual(labels.parse("“A，B”，需要注意")?.1, .attention)
+        XCTAssertEqual(labels.parse("Trip plan, In progress")?.0, "Trip plan")
+        XCTAssertEqual(labels.turnNumber("第 12 轮：你好"), 12)
+        XCTAssertEqual(labels.turnNumber("Turn 3: Hello"), 3)
+        XCTAssertNil(labels.turnNumber("Turn three: Hello"))
+
+        let english = GeminiDesktop.Labels(bundle: bundle, languages: ["en-US"])
+        XCTAssertEqual(english.conversationTitle(windowTitle: "Gemini — Trip plan"), "Trip plan")
+        XCTAssertNil(english.parse("“A，B”，需要注意"))
+    }
+
+    /// Gemini updates itself. A format of another shape must never reach
+    /// `String(format:)`, which would read arguments that were never passed.
+    func testFormatsOfAnUnexpectedShapeAreRejected() {
+        typealias Format = GeminiDesktop.LocalizedFormat
+        let twoObjects: [Format.Kind] = [.object, .object]
+        XCTAssertEqual(Format.pieces(of: "%1$@, %2$@", kinds: twoObjects),
+                       [.argument(1), .text(", "), .argument(2)])
+        XCTAssertEqual(Format.pieces(of: "%@ (%@) 100%%", kinds: twoObjects),
+                       [.argument(1), .text(" ("), .argument(2), .text(") 100%")])
+        XCTAssertEqual(Format.pieces(of: "Turn %1$ld: %2$@", kinds: [.integer, .object]),
+                       [.text("Turn "), .argument(1), .text(": "), .argument(2)])
+        for format in ["%1$@ %2$@ %3$@", "%1$@, %2$d", "%@", "%1$@ %1$@", "%-10@ %@",
+                       "%1$@ %2$.3@", "%#@count@ %@", "%1$@ %", "%10@ %@", "plain text"] {
+            XCTAssertNil(Format.pieces(of: format, kinds: twoObjects), format)
+        }
+        XCTAssertNil(Format.pieces(of: "%1$@: %2$d", kinds: [.integer, .object]))
+
+        var labels = GeminiDesktop.Labels()
+        labels.addBadges(format: "%1$@, %2$@, %3$@", labels: [("Ready", .ready)])
+        labels.addChatWindow(name: "Gemini", format: "%1$@ — %2$d")
+        labels.addNavigationLabel(format: "%1$@ %2$@")
+        XCTAssertTrue(labels.badges.isEmpty)
+        XCTAssertTrue(labels.chatWindows.isEmpty)
+        XCTAssertNil(labels.turnNumber("Turn 3: Hello"))
     }
 }

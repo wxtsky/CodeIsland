@@ -147,46 +147,108 @@ enum GeminiDesktop {
         }
     }
 
-    /// Build matchers from Gemini's own localized VoiceOver label formats.
-    /// Some languages quote the title, and some put the status first.
-    struct BadgeLabels {
-        struct Pattern {
+    /// Matchers built from Gemini's own localized strings (its `App` table),
+    /// so labels are recognised in whatever language Gemini runs in. Some
+    /// languages quote the title or put the status first, and the chat
+    /// window's title differs too: "Gemini — Title" in English, "Gemini -
+    /// Title" in Chinese, "Gemini – Title" in German.
+    struct Labels {
+        /// The text around the title in a label.
+        struct Affixes: Equatable {
             let prefix: String
             let suffix: String
+
+            func title(in label: String) -> String? {
+                guard label.count > prefix.count + suffix.count,
+                      label.hasPrefix(prefix), label.hasSuffix(suffix) else { return nil }
+                return String(label.dropFirst(prefix.count).dropLast(suffix.count))
+            }
+        }
+        struct Badge {
+            let affixes: Affixes
             let phase: Phase
         }
-        var patterns: [Pattern] = []
+        private(set) var badges: [Badge] = []
+        /// A chat window's title around the conversation's title.
+        private(set) var chatWindows: [Affixes] = []
+        /// The title of a chat window that has no conversation title yet.
+        private(set) var newChatWindows: Set<String> = []
         private var navigationLabels: [NSRegularExpression] = []
 
-        init(format: String, labels: [(String, Phase)]) {
-            for (label, phase) in labels {
-                let template = String(format: format, "__TITLE__", label)
-                let parts = template.components(separatedBy: "__TITLE__")
-                if parts.count == 2 { patterns.append(Pattern(prefix: parts[0], suffix: parts[1], phase: phase)) }
+        /// Separators Gemini has put between its name and the conversation,
+        /// for a Gemini whose bundle no longer has the format.
+        static let fallbackChatWindows = [" - ", " — ", " – "].map { Affixes(prefix: "Gemini" + $0, suffix: "") }
+
+        init() {}
+
+        /// `languages`: the preference to resolve Gemini's localization
+        /// with; nil reads Gemini's own, then the system's.
+        init(bundle: Bundle, languages: [String]? = nil) {
+            let preferences = languages
+                ?? CFPreferencesCopyAppValue("AppleLanguages" as CFString, bundleID as CFString) as? [String]
+                ?? Locale.preferredLanguages
+            let preferred = Bundle.preferredLocalizations(from: bundle.localizations, forPreferences: preferences)
+            var seen = Set<String>()
+            for language in preferred + ["en"] where seen.insert(language).inserted {
+                guard let path = bundle.path(forResource: language, ofType: "lproj"),
+                      let localized = Bundle(path: path) else { continue }
+                // A key this Gemini doesn't have comes back as the key itself.
+                func value(_ key: String) -> String? {
+                    let text = localized.localizedString(forKey: key, value: nil, table: "App")
+                    return text.isEmpty || text == key ? nil : text
+                }
+                if let format = value("SIDEBAR_ROW_TASK_BADGE_ACCESSIBILITY_LABEL") {
+                    let badges: [(String, Phase)] = [("SIDEBAR_TASK_BADGE_IN_PROGRESS", .working),
+                                                     ("SIDEBAR_TASK_BADGE_READY", .ready),
+                                                     ("SIDEBAR_TASK_BADGE_NEEDS_ATTENTION", .attention)]
+                        .compactMap { key, phase in value(key).map { ($0, phase) } }
+                    addBadges(format: format, labels: badges)
+                }
+                if let name = value("OMNICHAT_WINDOW_TITLE") {
+                    addChatWindow(name: name, format: value("OMNICHAT_WINDOW_TITLE_WITH_SUBTITLE_FORMAT"))
+                }
+                if let format = value("CHAT_NAVIGATION_TURN_ACCESSIBILITY_LABEL") {
+                    addNavigationLabel(format: format)
+                }
+            }
+            addChatWindow(name: "Gemini", format: nil)
+            for fallback in Self.fallbackChatWindows where !chatWindows.contains(fallback) {
+                chatWindows.append(fallback)
             }
         }
 
-        init(bundle: Bundle) {
-            let languages = CFPreferencesCopyAppValue("AppleLanguages" as CFString, bundleID as CFString) as? [String]
-            let locales = Bundle.preferredLocalizations(from: bundle.localizations,
-                                                         forPreferences: languages ?? Locale.preferredLanguages)
-            for language in Set(locales + ["en"]) {
-                guard let path = bundle.path(forResource: language, ofType: "lproj"),
-                      let localized = Bundle(path: path) else { continue }
-                func value(_ key: String) -> String { localized.localizedString(forKey: key, value: nil, table: "App") }
-                let format = value("SIDEBAR_ROW_TASK_BADGE_ACCESSIBILITY_LABEL")
-                let labels: [(String, Phase)] = [(value("SIDEBAR_TASK_BADGE_IN_PROGRESS"), .working),
-                                                  (value("SIDEBAR_TASK_BADGE_READY"), .ready),
-                                                  (value("SIDEBAR_TASK_BADGE_NEEDS_ATTENTION"), .attention)]
-                patterns += BadgeLabels(format: format, labels: labels).patterns
-                let nav = value("CHAT_NAVIGATION_TURN_ACCESSIBILITY_LABEL")
-                let sample = String(format: nav, 12345, "__PROMPT__")
-                let pattern = NSRegularExpression.escapedPattern(for: sample)
-                    .replacingOccurrences(of: "12345", with: "([0-9]+)")
-                    .replacingOccurrences(of: "__PROMPT__", with: ".+")
-                if let regex = try? NSRegularExpression(pattern: "^" + pattern + "$", options: .dotMatchesLineSeparators),
-                   regex.numberOfCaptureGroups == 1 { navigationLabels.append(regex) }
+        /// The sidebar row label: `format` takes the title, then the status.
+        mutating func addBadges(format: String, labels: [(String, Phase)]) {
+            for (label, phase) in labels {
+                guard let affixes = LocalizedFormat.affixes(of: format, kinds: [.object, .object],
+                                                            around: 1, filling: [2: label]) else { continue }
+                badges.append(Badge(affixes: affixes, phase: phase))
+            }
+        }
 
+        /// The chat window's title: `format` takes Gemini's name, then the
+        /// conversation's title.
+        mutating func addChatWindow(name: String, format: String?) {
+            newChatWindows.insert(name)
+            guard let format,
+                  let affixes = LocalizedFormat.affixes(of: format, kinds: [.object, .object],
+                                                        around: 2, filling: [1: name]),
+                  !chatWindows.contains(affixes) else { return }
+            chatWindows.append(affixes)
+        }
+
+        /// A transcript turn's label: `format` takes the turn's number, then
+        /// its prompt.
+        mutating func addNavigationLabel(format: String) {
+            guard let pieces = LocalizedFormat.pieces(of: format, kinds: [.integer, .object]) else { return }
+            let pattern = pieces.map { piece -> String in
+                switch piece {
+                case .text(let text): return NSRegularExpression.escapedPattern(for: text)
+                case .argument(let number): return number == 1 ? "([0-9]+)" : ".+"
+                }
+            }.joined()
+            if let regex = try? NSRegularExpression(pattern: "^" + pattern + "$", options: .dotMatchesLineSeparators) {
+                navigationLabels.append(regex)
             }
         }
 
@@ -200,18 +262,129 @@ enum GeminiDesktop {
         }
 
         func parse(_ label: String) -> (String, Phase)? {
-            for p in patterns where label.hasPrefix(p.prefix) && label.hasSuffix(p.suffix)
-                    && label.count > p.prefix.count + p.suffix.count {
-                return (String(label.dropFirst(p.prefix.count).dropLast(p.suffix.count)), p.phase)
+            for badge in badges {
+                if let title = badge.affixes.title(in: label) { return (title, badge.phase) }
             }
             return nil
+        }
+
+        /// The conversation a window shows, from the window's title; nil for
+        /// any window that isn't a chat window.
+        func conversationTitle(windowTitle: String) -> String? {
+            if newChatWindows.contains(windowTitle) { return windowTitle }
+            for affixes in chatWindows {
+                if let title = affixes.title(in: windowTitle) { return title }
+            }
+            return nil
+        }
+    }
+
+    /// A format string from Gemini's bundle, read without `String(format:)`.
+    /// Gemini updates itself, and a format that changed shape (another
+    /// specifier, a third argument) would have `String(format:)` read
+    /// arguments that were never passed, which crashes. Such a format is
+    /// rejected instead.
+    enum LocalizedFormat {
+        enum Kind { case object, integer }
+        enum Piece: Equatable {
+            case text(String)
+            case argument(Int)
+        }
+
+        /// The format's literal text and arguments in order, when it takes
+        /// exactly `kinds` (argument n is a `kinds[n - 1]`), each once, with
+        /// no flags, width or precision; nil for any other format.
+        static func pieces(of format: String, kinds: [Kind]) -> [Piece]? {
+            let scalars = Array(format.unicodeScalars)
+            var pieces: [Piece] = []
+            var literal = ""
+            var used = Set<Int>()
+            var sequential = 0
+            var i = 0
+            while i < scalars.count {
+                guard scalars[i] == "%" else {
+                    literal.unicodeScalars.append(scalars[i])
+                    i += 1
+                    continue
+                }
+                i += 1
+                if i < scalars.count, scalars[i] == "%" {
+                    literal.append("%")
+                    i += 1
+                    continue
+                }
+                // "n$" names the argument; digits without "$" are a width.
+                var end = i
+                var number = 0
+                while end < scalars.count, ("0"..."9").contains(scalars[end]) {
+                    number = number * 10 + Int(scalars[end].value - 48)
+                    end += 1
+                }
+                let position: Int
+                if end > i {
+                    guard end < scalars.count, scalars[end] == "$" else { return nil }
+                    position = number
+                    i = end + 1
+                } else {
+                    sequential += 1
+                    position = sequential
+                }
+                var length = ""
+                while i < scalars.count, "hlqLztj".unicodeScalars.contains(scalars[i]) {
+                    length.unicodeScalars.append(scalars[i])
+                    i += 1
+                }
+                guard i < scalars.count, kinds.indices.contains(position - 1),
+                      used.insert(position).inserted else { return nil }
+                let conversion = scalars[i]
+                i += 1
+                switch kinds[position - 1] {
+                case .object:
+                    guard conversion == "@", length.isEmpty else { return nil }
+                case .integer:
+                    guard "diuDU".unicodeScalars.contains(conversion),
+                          ["", "h", "hh", "l", "ll", "q", "z", "t", "j"].contains(length) else { return nil }
+                }
+                if !literal.isEmpty {
+                    pieces.append(.text(literal))
+                    literal = ""
+                }
+                pieces.append(.argument(position))
+            }
+            if !literal.isEmpty { pieces.append(.text(literal)) }
+            return used.count == kinds.count ? pieces : nil
+        }
+
+        /// The text before and after argument `slot` once the others are
+        /// filled in from `values`.
+        static func affixes(of format: String, kinds: [Kind], around slot: Int,
+                            filling values: [Int: String]) -> Labels.Affixes? {
+            guard let pieces = pieces(of: format, kinds: kinds) else { return nil }
+            var prefix = ""
+            var suffix = ""
+            var passedSlot = false
+            for piece in pieces {
+                let text: String
+                switch piece {
+                case .text(let literal):
+                    text = literal
+                case .argument(let number) where number == slot:
+                    passedSlot = true
+                    continue
+                case .argument(let number):
+                    guard let value = values[number] else { return nil }
+                    text = value
+                }
+                if passedSlot { suffix += text } else { prefix += text }
+            }
+            return Labels.Affixes(prefix: prefix, suffix: suffix)
         }
     }
 
     /// All AX calls run on the monitor's utility task. Traverse the window
     /// chrome and the tail of the transcript; never walk the message history.
     struct Reader {
-        let labels: BadgeLabels
+        let labels: Labels
         func read(pid: pid_t) -> [String: Chat]? {
             let app = AXUIElementCreateApplication(pid)
             AXUIElementSetMessagingTimeout(app, 0.25)
@@ -221,7 +394,7 @@ enum GeminiDesktop {
             var openTitles = Set<String>()
             for window in windows {
                 let windowTitle = window.string("AXTitle")
-                let title = windowTitle.hasPrefix("Gemini - ") ? String(windowTitle.dropFirst(9)) : (windowTitle == "Gemini" ? "Gemini" : "")
+                let title = labels.conversationTitle(windowTitle: windowTitle) ?? ""
                 var selected = Chat()
                 var transcript: [AXUIElement] = []
                 var seen = Set<String>()
@@ -340,7 +513,7 @@ extension GeminiDesktop {
             }
             if let pid, AXIsProcessTrusted() {
                 if reader == nil, let url = app?.bundleURL, let bundle = Bundle(url: url) {
-                    reader = Reader(labels: BadgeLabels(bundle: bundle))
+                    reader = Reader(labels: Labels(bundle: bundle))
                 }
                 if let chats = reader?.read(pid: pid), !Task.isCancelled {
                     let changes = tracker.update(chats)
