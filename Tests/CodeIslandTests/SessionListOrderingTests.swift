@@ -171,6 +171,25 @@ final class SessionListOrderingTests: XCTestCase {
         }
     }
 
+    /// A child session (#378) goes with the session that spawned it: a
+    /// Code-tab session's child shows with it, a terminal session's child
+    /// stays off the list with it.
+    func testAChildSessionIsListedWithItsParent() {
+        let state = AppState()
+        var desktop = session(.running)
+        desktop.claudeDesktopSessionId = "local_0123"
+        var desktopChild = session(.running)
+        desktopChild.parentSessionId = "desktop"
+        var terminalChild = session(.running)
+        terminalChild.parentSessionId = "cli"
+        state.sessions = [
+            "desktop": desktop, "desktop-child": desktopChild,
+            "cli": session(.running), "cli-child": terminalChild,
+        ]
+
+        XCTAssertEqual(Set(state.sessionListOrder(desktopOnly: true)), ["desktop", "desktop-child"])
+    }
+
     func testAppStateListsOnlyDesktopSessionsWhenOn() {
         let state = AppState()
         let now = Date()

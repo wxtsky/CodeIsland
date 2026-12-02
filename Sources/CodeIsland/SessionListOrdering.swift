@@ -172,6 +172,8 @@ enum SessionListOrdering {
     /// `isListed` leaves out still shows while it needs the user — a request
     /// of its waits (`requestSessionIds`) or it waits on one elsewhere — so
     /// it is answered in the list like any other, whatever opens by itself.
+    /// A child session (#378) goes with the session that spawned it: a
+    /// Code-tab session's child is part of the work the user listed.
     static func listedIds(
         _ sessions: [String: SessionSnapshot],
         desktopOnly: Bool,
@@ -179,7 +181,11 @@ enum SessionListOrdering {
     ) -> Set<String> {
         guard desktopOnly else { return Set(sessions.keys) }
         return Set(sessions.compactMap { id, session in
-            isListed(session, desktopOnly: true) || requestSessionIds.contains(id) || SessionCardStatus(session) == .needsYou
+            let parentIsListed = session.parentSessionId
+                .flatMap { sessions[$0] }
+                .map { isListed($0, desktopOnly: true) } ?? false
+            return isListed(session, desktopOnly: true) || parentIsListed
+                || requestSessionIds.contains(id) || SessionCardStatus(session) == .needsYou
                 ? id : nil
         })
     }
