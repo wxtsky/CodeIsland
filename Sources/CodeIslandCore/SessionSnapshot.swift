@@ -139,6 +139,19 @@ public struct SessionSnapshot: Equatable, Sendable {
     /// a question is pending ("" = pending but text unknown). Set and cleared by
     /// transcript-tail detection; transient, never persisted.
     public var cursorPendingQuestion: String?
+    /// Claude Desktop Code tab (#418): the question the turn's latest
+    /// `mcp__ccd_turn__wrap_up` call put in the app's next-step box. Set from
+    /// the call's tool hooks while the turn runs; the turn's Stop then leaves
+    /// the session waiting on it (`waitsOnNextStepQuestion`), display-only:
+    /// the answer is a button in Claude Desktop. Cleared by the next prompt,
+    /// a later call that asks nothing, a turn that ends any other way, and
+    /// work resuming. Transient, never persisted.
+    public var nextStepQuestion: NextStepQuestion?
+    /// The turn is over and waits on the question it ended on in Claude
+    /// Desktop's next-step box (#418).
+    public var waitsOnNextStepQuestion: Bool {
+        status == .waitingQuestion && nextStepQuestion != nil
+    }
     /// Recent chat messages (max 3) for preview
     public var recentMessages: [ChatMessage] = []
     // Terminal info for window activation
@@ -1250,7 +1263,9 @@ public func isIdleBackgroundCompaction(_ event: HookEvent, session: SessionSnaps
     guard eventName == "PreCompact" || eventName == "PostCompact",
           event.agentId == nil,
           (event.rawJSON["trigger"] as? String) != "manual" else { return false }
-    return session == nil || session?.status == .idle
+    // A turn that ended on a question in Claude Desktop's next-step box is as
+    // finished as an idle one: the compaction must not end the wait (#418).
+    return session == nil || session?.status == .idle || session?.waitsOnNextStepQuestion == true
 }
 
 private func applyHookEvent(
@@ -1366,11 +1381,28 @@ private func applyHookEvent(
         sessions[sessionId]?.agentTasks.apply(agentTaskEvents, now: Date())
     }
 
+    // Claude Desktop's next-step box (#418): what the turn's latest wrap_up
+    // call asks, for its Stop to wait on. A call that asks nothing, or one
+    // Claude Desktop refused, leaves no question.
+    if event.toolName == NextStepQuestion.wrapUpToolName, event.agentId == nil {
+        switch eventName {
+        case "PreToolUse", "PostToolUse":
+            sessions[sessionId]?.nextStepQuestion = event.toolInput.flatMap(NextStepQuestion.init(wrapUpInput:))
+        case "PostToolUseFailure":
+            sessions[sessionId]?.nextStepQuestion = nil
+        default:
+            break
+        }
+    }
+
     // Update this session's state
     switch eventName {
     case "UserPromptSubmit":
         sessions[sessionId]?.interrupted = false
         sessions[sessionId]?.lastTurnFailed = false
+        // The next-step box's answer (a button sends its message), or any
+        // other prompt: the question is behind the session now (#418).
+        sessions[sessionId]?.nextStepQuestion = nil
         sessions[sessionId]?.taskRoundEnded = false
         sessions[sessionId]?.clearRecapIfSuperseded(byPromptAt: Date())
         if sessions[sessionId]?.source == "codex" {
@@ -1621,11 +1653,20 @@ private func applyHookEvent(
             // Do not latch `interrupted` onto a still-active parent+Task card.
         } else {
             sessions[sessionId]?.interrupted = wasInterrupted
-            sessions[sessionId]?.status = .idle
             sessions[sessionId]?.currentTool = nil
             sessions[sessionId]?.toolDescription = nil
             facts.endedTurn = true
             slots.completion = effects.count
+            // A turn Claude Desktop ended on a question in its next-step box
+            // waits on the user's answer there, display-only (#418). One the
+            // user stopped, or one that died, ends as such.
+            if !wasInterrupted, facts.turnError == nil, sessions[sessionId]?.nextStepQuestion != nil {
+                sessions[sessionId]?.status = .waitingQuestion
+                facts.endedTurnAsking = true
+            } else {
+                sessions[sessionId]?.status = .idle
+                sessions[sessionId]?.nextStepQuestion = nil
+            }
         }
     case "SessionStart":
         // A link an AppState pass made (the split on switching to Show
@@ -1744,7 +1785,11 @@ private func applyHookEvent(
                 sessions[sessionId]?.status = .waitingApproval
             case "idle_prompt":
                 // "Waiting for your input after 60s idle" — the turn is over.
-                sessions[sessionId]?.status = .idle
+                // One that ended on a question in Claude Desktop's next-step
+                // box still waits on its answer (#418).
+                if sessions[sessionId]?.waitsOnNextStepQuestion != true {
+                    sessions[sessionId]?.status = .idle
+                }
             default:
                 break
             }

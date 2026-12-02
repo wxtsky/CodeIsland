@@ -661,6 +661,7 @@ final class L10n: ObservableObject {
 
         // Cursor external question wait (#265)
         "cursor_question_answer_hint": "Answer in Cursor to continue",
+        "next_step_answer_hint": "Answer in Claude Desktop to continue",
 
         // Session grouping
         "status_running": "Running",
@@ -1297,6 +1298,7 @@ final class L10n: ObservableObject {
 
         // Cursor external question wait (#265)
         "cursor_question_answer_hint": "Zum Fortfahren in Cursor antworten",
+        "next_step_answer_hint": "Zum Fortfahren in Claude Desktop antworten",
 
         // Session grouping
         "status_running": "Läuft",
@@ -1933,6 +1935,7 @@ final class L10n: ObservableObject {
 
         // Cursor external question wait (#265)
         "cursor_question_answer_hint": "请在 Cursor 中回答后继续",
+        "next_step_answer_hint": "请在 Claude Desktop 中回答后继续",
 
         // Session grouping
         "status_running": "运行中",
@@ -2569,6 +2572,7 @@ final class L10n: ObservableObject {
 
         // Cursor external question wait (#265)
         "cursor_question_answer_hint": "請在 Cursor 中回答後繼續",
+        "next_step_answer_hint": "請在 Claude Desktop 中回答後繼續",
 
         // Session grouping
         "status_running": "執行中",
@@ -3205,6 +3209,7 @@ final class L10n: ObservableObject {
 
         // Cursor external question wait (#265)
         "cursor_question_answer_hint": "続行するには Cursor で回答してください",
+        "next_step_answer_hint": "続行するには Claude Desktop で回答してください",
 
         // Session grouping
         "status_running": "実行中",
@@ -3841,6 +3846,7 @@ final class L10n: ObservableObject {
 
         // Cursor external question wait (#265)
         "cursor_question_answer_hint": "계속하려면 Cursor에서 답변하세요",
+        "next_step_answer_hint": "계속하려면 Claude Desktop에서 답변하세요",
 
         // Session grouping
         "status_running": "실행 중",
@@ -4477,6 +4483,7 @@ final class L10n: ObservableObject {
 
         // Cursor external question wait (#265)
         "cursor_question_answer_hint": "Devam etmek için Cursor'da yanıtlayın",
+        "next_step_answer_hint": "Devam etmek için Claude Desktop'ta yanıtlayın",
 
         // Session grouping
         "status_running": "Çalışıyor",

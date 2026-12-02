@@ -206,6 +206,43 @@ final class DisplayOnlyWaitPushTests: XCTestCase {
         XCTAssertEqual(sentBodies().last?["body"] as? String, "Which schema?\n\(answerIn("Cursor"))")
     }
 
+    // MARK: - Claude Desktop's next-step box
+
+    /// A Code-tab turn that ends on a question in Claude Desktop's next-step
+    /// box (#418) is pushed once, with the question, its buttons and where to
+    /// answer it, and not as a completion; another Stop while it waits pushes
+    /// nothing more.
+    func testNextStepQuestionPushesOnceWithItsButtons() async throws {
+        let appState = makeAppState()
+        let base: [String: Any] = [
+            "session_id": "ccd-push", "_term_bundle": "com.anthropic.claudefordesktop", "cwd": "/Users/alice/code/app",
+        ]
+        func send(_ extra: [String: Any]) throws {
+            appState.handleEvent(try makeEvent(base.merging(extra) { $1 }))
+        }
+        try send(["hook_event_name": "UserPromptSubmit", "prompt": "add filters"])
+        try send([
+            "hook_event_name": "PreToolUse", "tool_name": NextStepQuestion.wrapUpToolName,
+            "tool_input": [
+                "recap": "Filters are in.", "ask": "Commit the filters?",
+                "actions": [["label": "Commit", "message": "Commit them"], ["label": "Not yet", "message": "Later"]],
+            ],
+        ])
+        try send(["hook_event_name": "Stop", "last_assistant_message": "Filters are in."])
+
+        XCTAssertEqual(PushNotifier.shared.lastDecision, .sent([.bark]))
+        await waitForRequests(1)
+        let body = try XCTUnwrap(sentBodies().first)
+        XCTAssertEqual(body["subtitle"] as? String, L10n.shared["push_msg_question"])
+        XCTAssertEqual(body["body"] as? String, "Commit the filters?\n1. Commit\n2. Not yet\n\(answerIn("Claude Desktop"))")
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertEqual(transport.requests.count, 1, "the wait's push, not a completion as well")
+
+        PushNotifier.shared.resetForTesting()
+        try send(["hook_event_name": "Stop"])
+        XCTAssertNil(PushNotifier.shared.lastDecision)
+    }
+
     // MARK: - AiWork
 
     func testAiWorkApprovalPushesOnceWithToolAndCommand() async throws {

@@ -146,6 +146,24 @@ final class UIGalleryHarness: XCTestCase {
                               layout: StageLayout(width: 700, bottomMargin: 40, menuItems: false),
                               wallpaper: job.wallpaper, appearance: job.appearance)
         }
+
+        // A Claude Desktop card waiting on its next-step question (#418), in
+        // both densities and at the largest Content Font Size.
+        var nextStepJobs: [(name: String, settings: [(String, Any)])] = [
+            ("4-next-step", []),
+            ("4-next-step-compact", [(SettingsKey.sessionListDensity, "compact")]),
+        ]
+        if lang == .en { nextStepJobs.append(("4-next-step-f16", [(SettingsKey.contentFontSize, 16)])) }
+        for job in nextStepJobs {
+            GallerySettings.reset()
+            for (key, value) in job.settings { GallerySettings.set(value, key) }
+            let demo = try await GalleryDemo.list(count: 4, lang: lang, quota: false)
+            defer { demo.release() }
+            demo.state.sessions[GalleryDemo.ID.claudeDesktop] = GalleryDemo.claudeDesktopNextStep(lang)
+            demo.state.refreshDerivedState()
+            try renderOnStage(demo, group: "list", name: job.name, lang: lang, screen: .macBook14,
+                              layout: StageLayout(width: 700, bottomMargin: 40, menuItems: false))
+        }
     }
 
     private func renderApprovals(_ lang: GalleryLang) async throws {
@@ -428,6 +446,7 @@ enum GalleryDemo {
         static let minimax = "f6a2d8e4-5b3c-4f79-b2d6-9e4f7a3c8d51"
         static let mimo = "a9c4e2f7-6d1b-4a80-c3e7-0f5a8b4d9e62"
         static let kimi = "b2d8f6a1-7e3c-4b91-d4f8-1a6b9c5e0f73"
+        static let claudeDesktop = "c4b8e1d7-2f6a-4c93-b5d1-3e8a7f2c6b94"
     }
 
     static func session(
@@ -546,6 +565,23 @@ enum GalleryDemo {
         s.cursorPendingQuestion = lang.t("Virtualize the feed list, or switch to pagination?",
                                          "信息流列表改用虚拟滚动，还是换成分页？",
                                          "Feed-Liste virtualisieren oder auf Seitenumbruch umstellen?")
+        return s
+    }
+
+    /// A Claude Desktop Code-tab turn that ended on a question in the app's
+    /// next-step box (#418): answered there, never on the island.
+    static func claudeDesktopNextStep(_ lang: GalleryLang) -> SessionSnapshot {
+        var s = session(source: "claude", project: "checkout", branch: "feat/coupon-codes",
+                        terminalBundleId: "com.anthropic.claudefordesktop", status: .waitingQuestion, startedMinutesAgo: 9)
+        s.termApp = "Claude"
+        converse(&s, prompt: lang.t("Add coupon codes to the checkout", "给结账页加上优惠码", "Füge dem Checkout Gutscheincodes hinzu"),
+                 reply: lang.t("Coupon codes work end to end; the tests pass.", "优惠码已全流程可用，测试通过。",
+                               "Gutscheincodes funktionieren durchgängig; die Tests laufen durch."))
+        s.nextStepQuestion = NextStepQuestion(
+            text: lang.t("Open a pull request for the coupon codes?", "为优惠码功能开一个拉取请求吗？",
+                         "Einen Pull Request für die Gutscheincodes öffnen?"),
+            options: ["Create PR", lang.t("Not yet", "先不用", "Noch nicht")]
+        )
         return s
     }
 

@@ -25,7 +25,8 @@ final class AttentionPolicyTests: XCTestCase {
         endedTurn: Bool = false,
         heldElsewhere: Bool = false,
         error: PushSessionError? = nil,
-        subagentTurn: Bool = false
+        subagentTurn: Bool = false,
+        asking: Bool = false
     ) -> AttentionMoment {
         .hookEvent(HookEventFacts(
             rawEventName: rawEventName,
@@ -33,7 +34,8 @@ final class AttentionPolicyTests: XCTestCase {
             endedTurn: endedTurn,
             heldElsewhere: heldElsewhere,
             turnError: error,
-            subagentTurn: subagentTurn
+            subagentTurn: subagentTurn,
+            endedTurnAsking: asking
         ))
     }
 
@@ -100,6 +102,17 @@ final class AttentionPolicyTests: XCTestCase {
             rule: "Grok's stop_failure is the same failed turn",
             moment: hook("stop_failure", endedTurn: true, error: rateLimit),
             expected: finished(sound: "StopFailure", turnFailed: true, push: .error)
+        ),
+        IntentRow(
+            rule: "a turn that ended on a question in Claude Desktop's next-step box rings the request cue and completes nothing: the wait it begins pushes and is followed up (#418)",
+            moment: hook("Stop", endedTurn: true, asking: true),
+            expected: AttentionIntents(sound: SoundCue.request)
+        ),
+        IntentRow(
+            rule: "a child's turn ending on a next-step question is its parent's business",
+            moment: hook("Stop", endedTurn: true, asking: true),
+            subject: child,
+            expected: AttentionIntents()
         ),
         IntentRow(
             rule: "a failure while folded subagents still work: the jingle and the error push, no completion",

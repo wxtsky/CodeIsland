@@ -1944,12 +1944,19 @@ final class AppState {
                 )
                 let stillHasPermission = permissionQueue.contains { $0.event.sessionId == sessionId }
                 let stillHasQuestion = questionQueue.contains { $0.event.sessionId == sessionId }
-                if !stillHasPermission && !stillHasQuestion,
+                // A turn waiting on its question in Claude Desktop's next-step
+                // box (#418) goes on waiting through the Stop that (again)
+                // ended it there, and through a subagent's step: neither is
+                // the main thread moving on.
+                let keepsNextStepWait = sessions[sessionId]?.waitsOnNextStepQuestion == true
+                    && (reduction.facts.endedTurnAsking || event.agentId != nil)
+                if !stillHasPermission && !stillHasQuestion, !keepsNextStepWait,
                    sessions[sessionId]?.status == .waitingApproval
                     || sessions[sessionId]?.status == .waitingQuestion {
                     sessions[sessionId]?.status = (normalizedEventName == "Stop") ? .idle : .processing
                     sessions[sessionId]?.currentTool = nil
                     sessions[sessionId]?.toolDescription = nil
+                    sessions[sessionId]?.nextStepQuestion = nil
                 }
                 showNextPending()
             }

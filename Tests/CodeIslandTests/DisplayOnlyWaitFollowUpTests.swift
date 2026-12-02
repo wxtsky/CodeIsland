@@ -288,6 +288,39 @@ final class DisplayOnlyWaitFollowUpTests: XCTestCase {
         XCTAssertFalse(fired.contains { $0.kind == .question })
     }
 
+    // MARK: - Claude Desktop's next-step box
+
+    /// A Code-tab turn that ended on a question in Claude Desktop's next-step
+    /// box (#418) is reminded as a question until the next prompt answers it.
+    func testNextStepQuestionRemindsUntilTheNextPrompt() async throws {
+        let sid = "ccd-follow-up"
+        func send(_ payload: [String: Any]) throws {
+            appState.handleEvent(try event(payload.merging([
+                "session_id": sid, "_term_bundle": "com.anthropic.claudefordesktop",
+            ]) { $1 }))
+        }
+        try send(["hook_event_name": "UserPromptSubmit", "prompt": "add filters"])
+        try send([
+            "hook_event_name": "PostToolUse", "tool_name": NextStepQuestion.wrapUpToolName,
+            "tool_input": ["recap": "Filters are in.", "ask": "Commit the filters?", "blocked": true],
+        ])
+        try send(["hook_event_name": "Stop"])
+        XCTAssertEqual(appState.sessions[sid]?.status, .waitingQuestion)
+        XCTAssertEqual(followUps.scheduler.origin(of: Key(.question, sid)), .displayOnly)
+        XCTAssertFalse(followUps.scheduler.trackedKeys.contains(Key(.completion, sid)), "not followed up as finished")
+
+        await advance(60)
+        XCTAssertEqual(fired.map(\.kind), [.question])
+        XCTAssertEqual(played, ["PermissionRequest"])
+        XCTAssertEqual(appState.surface, .collapsed)
+
+        // Answered in Claude Desktop: its button sends the next prompt.
+        try send(["hook_event_name": "UserPromptSubmit", "prompt": "Commit them"])
+        XCTAssertNil(followUps.armedWakeDate)
+        await advance(600)
+        XCTAssertEqual(fired.count, 1)
+    }
+
     // MARK: - AiWork
 
     func testAiWorkApprovalRemindsUntilResolved() async {

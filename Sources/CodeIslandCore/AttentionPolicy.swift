@@ -190,6 +190,14 @@ public enum AttentionPolicy {
         // answering on Telegram isn't news at the desk (#364).
         guard !facts.heldElsewhere else { return AttentionIntents() }
 
+        // A turn that ended on a question in Claude Desktop's next-step box
+        // is waiting on the user, not done (#418): the request cue, as for
+        // any request raised elsewhere, and no completion. Its push and
+        // reminders follow the wait itself (`displayOnlyWaitBegan`).
+        if facts.endedTurnAsking {
+            return AttentionIntents(sound: facts.appliedToSession ? SoundCue.request : nil)
+        }
+
         // A single failed tool call stays silent; only a turn that died
         // (StopFailure) rings the error sound. See EventSoundRouting.
         let cue = EventSoundRouting.soundEvent(rawEventName: facts.rawEventName, normalizedEventName: facts.eventName)
@@ -335,6 +343,10 @@ public struct HookEventFacts: Equatable, Sendable {
     /// The turn that ended is a subagent's rather than the conversation the
     /// user started (`PushEventClassifier.isSubagentCompletion`).
     public var subagentTurn: Bool
+    /// The turn ended on a question the user answers in the app that hosts
+    /// the session — Claude Desktop's next-step box (#418) — rather than with
+    /// a reply: the session now waits on it, display-only.
+    public var endedTurnAsking: Bool
 
     public init(
         rawEventName: String,
@@ -343,7 +355,8 @@ public struct HookEventFacts: Equatable, Sendable {
         endedTurn: Bool = false,
         heldElsewhere: Bool = false,
         turnError: PushSessionError? = nil,
-        subagentTurn: Bool = false
+        subagentTurn: Bool = false,
+        endedTurnAsking: Bool = false
     ) {
         self.rawEventName = rawEventName
         self.eventName = eventName ?? EventNormalizer.normalize(rawEventName)
@@ -352,6 +365,7 @@ public struct HookEventFacts: Equatable, Sendable {
         self.heldElsewhere = heldElsewhere
         self.turnError = turnError
         self.subagentTurn = subagentTurn
+        self.endedTurnAsking = endedTurnAsking
     }
 
     /// What the event says about itself, before the reducer has applied it.

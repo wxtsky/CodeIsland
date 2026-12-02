@@ -4615,13 +4615,18 @@ private struct SessionCard: View, Equatable {
     private var showsExternalCursorQuestion: Bool {
         session.status == .waitingQuestion && session.cursorPendingQuestion != nil
     }
+    /// A Claude Desktop Code-tab turn ended on a question in the app's
+    /// next-step box (#418): answered there, never here.
+    private var showsNextStepQuestion: Bool { session.waitsOnNextStepQuestion }
+    /// A question the user answers in another app, shown on the card itself.
+    private var showsExternalQuestion: Bool { showsExternalCursorQuestion || showsNextStepQuestion }
     /// A question waiting on this session that is not on screen (auto-expand
     /// off, Smart Suppress, or queued behind another card): the card itself
     /// cannot answer it, so it offers the way to its card rather than only a
     /// jump to the terminal.
     private var showsQuestionWaitingRow: Bool {
         session.status == .waitingQuestion
-            && !showsExternalCursorQuestion
+            && !showsExternalQuestion
             && appState.pendingQuestion(forSession: sessionId) != nil
             && appState.surface.questionSessionId != sessionId
     }
@@ -4651,7 +4656,7 @@ private struct SessionCard: View, Equatable {
         case .working, .thinking:
             return session.currentTool.map(LiveRow.tool) ?? .thinking
         case .needsYou:
-            guard !showsExternalCursorQuestion,
+            guard !showsExternalQuestion,
                   !(session.status == .waitingApproval && approvalQueueIndex != nil),
                   let tool = session.currentTool else { return nil }
             return .tool(tool)
@@ -4708,6 +4713,8 @@ private struct SessionCard: View, Equatable {
 
                 if showsExternalCursorQuestion {
                     cursorQuestionBlock
+                } else if showsNextStepQuestion {
+                    nextStepQuestionBlock
                 }
 
                 // Agent checklist progress (TaskCreate / TodoWrite / update_plan).
@@ -5011,6 +5018,44 @@ private struct SessionCard: View, Equatable {
         }
     }
 
+    /// A Claude Desktop Code-tab turn ended on a question in the app's
+    /// next-step box (#418). Only Claude Desktop takes the answer (its
+    /// buttons send it as the next prompt), so the card shows the question
+    /// and the buttons' labels, and says where to answer.
+    private var nextStepQuestionBlock: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            if let asked = session.nextStepQuestion {
+                HStack(alignment: .top, spacing: 5) {
+                    Text("?")
+                        .font(.system(size: fontSize, weight: .bold, design: .monospaced))
+                        .foregroundStyle(SessionCardStatus.needsYou.color)
+                    Text(asked.text)
+                        .font(.system(size: fontSize, weight: .medium, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.85))
+                        .lineLimit(2)
+                        .truncationMode(.tail)
+                }
+                if !asked.options.isEmpty {
+                    // Under the question, not under its mark.
+                    HStack(alignment: .top, spacing: 5) {
+                        Text("?")
+                            .font(.system(size: fontSize, weight: .bold, design: .monospaced))
+                            .hidden()
+                        Text(asked.options.joined(separator: " · "))
+                            .font(.system(size: max(10, fontSize - 1), design: .monospaced))
+                            .foregroundStyle(.white.opacity(0.6))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+            }
+            Text(L10n.shared["next_step_answer_hint"])
+                .font(.system(size: max(10, fontSize - 1), design: .monospaced))
+                .foregroundStyle(SessionCardStatus.needsYou.color.opacity(0.85))
+        }
+    }
+
     private var questionWaitingRow: some View {
         HStack(spacing: 8) {
             Text(L10n.shared["question_waiting_inline"])
@@ -5034,7 +5079,7 @@ private struct SessionCard: View, Equatable {
     private var compactExpands: Bool {
         guard cardStatus == .needsYou else { return false }
         return (session.status == .waitingApproval && approvalQueueIndex != nil)
-            || showsExternalCursorQuestion
+            || showsExternalQuestion
             || showsQuestionWaitingRow
             || session.currentTool != nil
     }
@@ -5126,6 +5171,8 @@ private struct SessionCard: View, Equatable {
             approvalBlock(queueIndex: idx)
         } else if showsExternalCursorQuestion {
             cursorQuestionBlock
+        } else if showsNextStepQuestion {
+            nextStepQuestionBlock
         } else if showsQuestionWaitingRow {
             questionWaitingRow
         } else if let tool = session.currentTool {

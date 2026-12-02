@@ -44,8 +44,9 @@ public struct BackgroundCompactionFilter: Sendable {
         }
         guard began[cardId] != nil else { return false }
         // The card has work again (a turn, a request): what comes now is
-        // the session's own.
-        guard session == nil || session?.status == .idle else {
+        // the session's own. A turn waiting on its next-step question in
+        // Claude Desktop is over (#418).
+        guard session == nil || session?.status == .idle || session?.waitsOnNextStepQuestion == true else {
             began[cardId] = nil
             return false
         }

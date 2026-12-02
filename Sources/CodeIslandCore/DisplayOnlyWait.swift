@@ -3,10 +3,12 @@ import Foundation
 /// A wait the island mirrors but cannot answer.
 ///
 /// Some agents block on the user somewhere the island has no channel into:
-/// Claude Desktop's Cowork permission cards, Cursor's in-IDE AskQuestion,
-/// AiWork's approval / plan confirmation / question prompts, a terminal's own
-/// permission prompt announced by a `Notification(permission_prompt)` hook, a
-/// Codex Desktop thread flagged `waitingOnApproval` / `waitingOnUserInput`.
+/// Claude Desktop's Cowork permission cards, the question a Claude Desktop
+/// Code-tab turn ends on in its next-step box (`NextStepQuestion`), Cursor's
+/// in-IDE AskQuestion, AiWork's approval / plan confirmation / question
+/// prompts, a terminal's own permission prompt announced by a
+/// `Notification(permission_prompt)` hook, a Codex Desktop thread flagged
+/// `waitingOnApproval` / `waitingOnUserInput`.
 /// Each of them only sets the session's status. Nothing is queued, so there
 /// is no card to answer: the session card says where to go, and a click takes
 /// the user there.
@@ -63,6 +65,9 @@ public enum DisplayOnlyWait {
     public static func fallbackContent(kind: FollowUpReminderKind, session: SessionSnapshot?) -> PushContent {
         switch kind {
         case .question:
+            if let asked = session?.nextStepQuestion {
+                return content(forNextStep: asked)
+            }
             return question(session?.cursorPendingQuestion)
         case .approval, .completion:
             return .permission(tool: nil, detail: nil)
@@ -80,6 +85,12 @@ public enum DisplayOnlyWait {
         case .idle, .processing:
             return nil
         }
+    }
+
+    /// Claude Desktop's next-step box: its question and the buttons that
+    /// answer it.
+    public static func content(forNextStep asked: NextStepQuestion) -> PushContent {
+        .question(items: [PushQuestionItem(question: asked.text, options: asked.options)], isSecret: false)
     }
 
     /// AiWork: the stream event that opened the wait.
