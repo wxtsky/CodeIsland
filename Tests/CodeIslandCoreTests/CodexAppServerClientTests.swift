@@ -1,3 +1,4 @@
+import Darwin
 import XCTest
 @testable import CodeIslandCore
 
@@ -116,6 +117,113 @@ final class CodexAppServerClientTests: XCTestCase {
         let thread = params?["thread"]?.asObject
         XCTAssertEqual(thread?["id"]?.asString, "t-1")
         XCTAssertEqual(thread?["preview"]?.asString, "hi")
+    }
+
+    func testParseMessageKeepsNumericRequestIdsDistinctFromBooleans() {
+        let data = Data(#"{"method":"test","params":{"first":0,"second":1,"flag":true}}"#.utf8)
+        let params = CodexAppServerClient.parseMessage(data)?.raw["params"]?.asObject
+        XCTAssertEqual(params?["first"], .int(0))
+        XCTAssertEqual(params?["second"], .int(1))
+        XCTAssertEqual(params?["flag"], .bool(true))
+    }
+
+    func testUnixWebSocketUpgradeValidatesStatusAndChallenge() {
+        let key = "dGhlIHNhbXBsZSBub25jZQ=="
+        let header = [
+            "HTTP/1.1 101 Switching Protocols",
+            "connection: keep-alive, Upgrade",
+            "Upgrade: WebSocket",
+            "Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=",
+        ].joined(separator: "\r\n")
+        XCTAssertTrue(CodexWebSocketUpgrade.accepts(header, key: key))
+        XCTAssertFalse(CodexWebSocketUpgrade.accepts(header, key: "wrong"))
+        XCTAssertFalse(CodexWebSocketUpgrade.accepts(header.replacingOccurrences(of: "101", with: "200"), key: key))
+        XCTAssertFalse(CodexWebSocketUpgrade.accepts(header.replacingOccurrences(of: "keep-alive, Upgrade", with: "keep-alive"), key: key))
+    }
+
+    func testDaemonConnectionRejectsMissingSocketAndSymlink() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let path = directory.appendingPathComponent("control.sock")
+        let client = CodexAppServerClient(daemonSocketPath: path.path)
+        XCTAssertThrowsError(try client.start()) {
+            XCTAssertEqual($0 as? CodexAppServerError, .daemonSocketUnavailable)
+        }
+        try FileManager.default.createSymbolicLink(at: path, withDestinationURL: directory)
+        XCTAssertThrowsError(try client.start()) {
+            XCTAssertEqual($0 as? CodexAppServerError, .daemonSocketUnavailable)
+        }
+        XCTAssertFalse(client.isRunning)
+    }
+
+    /// Codex binds the daemon's socket in its private per-user folder and
+    /// advertises it through a symlink. Only that is the local daemon.
+    func testDaemonSocketIsOnlyTheAliasIntoAPrivateFolder() throws {
+        // sun_path holds 104 bytes; the temporary directory's path is too long.
+        let base = "/tmp/ci-cd-\(UUID().uuidString.prefix(8))"
+        let shared = base + "-d"
+        let control = base + "-c"
+        for dir in [shared, control] {
+            try FileManager.default.createDirectory(
+                atPath: dir, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700]
+            )
+        }
+        defer { for dir in [shared, control] { try? FileManager.default.removeItem(atPath: dir) } }
+        let socket = shared + "/0123abcd"
+        try leaveSocket(at: socket)
+        let advertised = control + "/app-server-control.sock"
+        try FileManager.default.createSymbolicLink(atPath: advertised, withDestinationPath: socket)
+
+        XCTAssertEqual(CodexAppServerClient.trustedDaemonSocket(path: advertised, daemonDirectory: shared), socket)
+
+        // Its folder open to other users: anyone could have put it there.
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: shared)
+        XCTAssertNil(CodexAppServerClient.trustedDaemonSocket(path: advertised, daemonDirectory: shared))
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: shared)
+
+        // A symlink to a socket anywhere else.
+        let elsewhere = control + "/other"
+        try leaveSocket(at: elsewhere)
+        try FileManager.default.removeItem(atPath: advertised)
+        try FileManager.default.createSymbolicLink(atPath: advertised, withDestinationPath: elsewhere)
+        XCTAssertNil(CodexAppServerClient.trustedDaemonSocket(path: advertised, daemonDirectory: shared))
+    }
+
+    /// A socket bound at the advertised path itself is not the local daemon:
+    /// Codex's own clients refuse it, since an SSH-forwarded one looks so.
+    func testDaemonSocketBoundAtTheAdvertisedPathIsRefused() throws {
+        let control = "/tmp/ci-cd-\(UUID().uuidString.prefix(8))"
+        try FileManager.default.createDirectory(
+            atPath: control, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700]
+        )
+        defer { try? FileManager.default.removeItem(atPath: control) }
+        let advertised = control + "/app-server-control.sock"
+        try leaveSocket(at: advertised)
+        XCTAssertNil(CodexAppServerClient.trustedDaemonSocket(path: advertised))
+    }
+
+    func testDaemonSocketPathMustFitASocketAddress() {
+        XCTAssertTrue(CodexAppServerClient.fitsSocketAddress(
+            "/private/tmp/codex-daemon-501/" + String(repeating: "a", count: 64)
+        ))
+        XCTAssertFalse(CodexAppServerClient.fitsSocketAddress("/" + String(repeating: "a", count: 103)))
+    }
+
+    /// The socket file a listener leaves at `path`: all these checks look at.
+    private func leaveSocket(at path: String) throws {
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        XCTAssertGreaterThanOrEqual(fd, 0)
+        defer { close(fd) }
+        var address = sockaddr_un()
+        address.sun_family = sa_family_t(AF_UNIX)
+        withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: Array(path.utf8)) }
+        let bound = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        guard bound == 0 else { throw XCTSkip("cannot bind \(path): \(String(cString: strerror(errno)))") }
     }
 
     // MARK: - AnyCodableLike

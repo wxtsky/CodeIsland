@@ -1,5 +1,5 @@
 // CodeIsland OpenClaw plugin
-// version: v2
+// version: v3
 
 /**
  * @fileoverview CodeIsland Integration Plugin for OpenClaw (openclaw.ai).
@@ -97,6 +97,7 @@ const ENV_KEYS = [
   "TMUX",
   "TMUX_PANE",
   "KITTY_WINDOW_ID",
+  "KITTY_LISTEN_ON",
   "CMUX_SURFACE_ID",
   "CMUX_WORKSPACE_ID",
   "ZELLIJ_PANE_ID",

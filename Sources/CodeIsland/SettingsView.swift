@@ -450,6 +450,8 @@ private struct BehaviorPage: View {
     @AppStorage(SettingsKey.hoverExpandDelay) private var hoverExpandDelay = SettingsDefaults.hoverExpandDelay
     @AppStorage(SettingsKey.autoExpandOnQuestion) private var autoExpandOnQuestion = SettingsDefaults.autoExpandOnQuestion
     @AppStorage(SettingsKey.sessionTimeout) private var sessionTimeout = SettingsDefaults.sessionTimeout
+    @AppStorage(SettingsKey.keepAwakeMode) private var keepAwakeMode = SettingsDefaults.keepAwakeMode
+    @State private var hasScheduledPowerEvent = false
     @AppStorage(SettingsKey.rotationInterval) private var rotationInterval = SettingsDefaults.rotationInterval
     @AppStorage(SettingsKey.maxToolHistory) private var maxToolHistory = SettingsDefaults.maxToolHistory
     @AppStorage(SettingsKey.autoApproveTools) private var autoApproveRaw: String = SettingsDefaults.autoApproveTools
@@ -595,6 +597,38 @@ private struct BehaviorPage: View {
                     }
                     .pickerStyle(.segmented)
                     .padding(.leading, 84)
+                }
+            }
+
+            Section(l10n["keep_awake"]) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Picker(l10n["keep_awake"], selection: $keepAwakeMode) {
+                        Text(l10n["keep_awake_off"]).tag(KeepAwakeMode.off.rawValue)
+                        Text(l10n["keep_awake_system"]).tag(KeepAwakeMode.system.rawValue)
+                        Text(l10n["keep_awake_system_display"]).tag(KeepAwakeMode.systemAndDisplay.rawValue)
+                    }
+                    .onChange(of: keepAwakeMode) { _, newValue in
+                        KeepAwakeAssertionController.shared.configure(
+                            mode: KeepAwakeMode(rawValue: newValue) ?? .off
+                        )
+                    }
+                    Text(l10n["keep_awake_desc"])
+                        .font(.system(size: 11))
+                        .foregroundStyle(.tertiary)
+                    if keepAwakeMode != SettingsDefaults.keepAwakeMode, hasScheduledPowerEvent {
+                        Text(l10n["keep_awake_scheduled_warning"])
+                            .font(.system(size: 11))
+                            .foregroundStyle(.orange)
+                    }
+                }
+                .task(id: keepAwakeMode) {
+                    guard keepAwakeMode != SettingsDefaults.keepAwakeMode else {
+                        hasScheduledPowerEvent = false
+                        return
+                    }
+                    let found = await Task.detached { ScheduledPowerEvents.hasShutdownOrSleep }.value
+                    guard !Task.isCancelled else { return }
+                    hasScheduledPowerEvent = found
                 }
             }
 
