@@ -43,8 +43,8 @@ final class AppStateSessionRowsTests: XCTestCase {
         observe("list", notified) { _ = state.liveSessionOrder; _ = state.sessionListEntries }
         observe("chrome", notified) {
             _ = state.hasSessions
-            _ = state.sessionCount
-            _ = state.hasRemovableIdleSessions
+            _ = state.totalSessionCount
+            _ = state.removableIdleSessions
         }
 
         // In place, as hooks update a card.
@@ -70,14 +70,14 @@ final class AppStateSessionRowsTests: XCTestCase {
         let state = workingSessions(4)
         let notified = Notified()
         observe("list", notified) { _ = state.liveSessionOrder; _ = state.sessionListEntries }
-        observe("chrome", notified) { _ = state.hasSessions; _ = state.sessionCount }
+        observe("chrome", notified) { _ = state.hasSessions; _ = state.totalSessionCount }
 
         state.sessions["s3"]?.status = .idle
 
         XCTAssertEqual(notified.names, ["list"])
         XCTAssertEqual(state.sessionListEntries["s3"]?.status, .idle)
         XCTAssertEqual(state.liveSessionOrder.all, state.sessionListOrder(desktopOnly: false))
-        XCTAssertTrue(state.hasRemovableIdleSessions, "an idle card can be removed")
+        XCTAssertTrue(state.removableIdleSessions.any(desktopOnly: false), "an idle card can be removed")
     }
 
     func testRowsComeAndGoWithTheirSessions() {
@@ -88,18 +88,84 @@ final class AppStateSessionRowsTests: XCTestCase {
         state.sessions["a"] = SessionSnapshot()
         state.sessions["b"] = SessionSnapshot()
         XCTAssertTrue(state.hasSessions)
-        XCTAssertEqual(state.sessionCount, 2)
+        XCTAssertEqual(state.totalSessionCount, 2, "the count follows without refreshDerivedState()")
         XCTAssertNotNil(state.sessionRow(for: "a"))
         XCTAssertEqual(Set(state.sessionListEntries.keys), ["a", "b"])
 
         state.sessions.removeValue(forKey: "a")
         XCTAssertNil(state.sessionRow(for: "a"))
-        XCTAssertEqual(state.sessionCount, 1)
+        XCTAssertEqual(state.totalSessionCount, 1)
         XCTAssertEqual(state.liveSessionOrder.all, ["b"])
 
         state.sessions = [:]
         XCTAssertFalse(state.hasSessions)
         XCTAssertNil(state.sessionRow(for: "b"))
+    }
+
+    func testRemovableIdleCardsFollowEachListFilter() {
+        // A Claude Code card run in a terminal is left out of the list with
+        // "Only list Claude Desktop sessions" on: the trash can goes with it,
+        // and comes back for it, whichever way the switch is set.
+        let state = AppState()
+        var terminal = SessionSnapshot()
+        terminal.source = "claude"
+        terminal.status = .idle
+        var codex = SessionSnapshot()
+        codex.source = "codex"
+        codex.status = .running
+        state.sessions = ["terminal": terminal, "codex": codex]
+        XCTAssertTrue(state.removableIdleSessions.any(desktopOnly: false))
+        XCTAssertFalse(state.removableIdleSessions.any(desktopOnly: true))
+        XCTAssertEqual(state.removableIdleSessions.any(desktopOnly: true),
+                       !state.idleSessionRemovalSelection(desktopOnly: true).isEmpty)
+
+        // The card turns out to run in the desktop app.
+        state.sessions["terminal"]?.claudeDesktopSessionId = "local_1"
+        XCTAssertTrue(state.removableIdleSessions.any(desktopOnly: true))
+    }
+
+    func testAWorkingSubagentKeepsItsIdleSessionFromRemoval() {
+        let state = AppState()
+        var parent = SessionSnapshot()
+        parent.status = .idle
+        state.sessions = ["parent": parent]
+        XCTAssertTrue(state.removableIdleSessions.any(desktopOnly: false))
+
+        var worker = SubagentState(agentId: "worker", agentType: "test")
+        worker.status = .running
+        state.sessions["parent"]?.subagents["worker"] = worker
+        XCTAssertFalse(state.removableIdleSessions.any(desktopOnly: false))
+
+        state.sessions["parent"]?.subagents["worker"]?.status = .idle
+        XCTAssertTrue(state.removableIdleSessions.any(desktopOnly: false))
+    }
+
+    func testTheOrderFollowsActivityWhereTheListSortsByIt() {
+        // Finished cards sort by their latest activity, working ones by when
+        // they started: the order is only worked out again when that could
+        // move a card, and must still move it then.
+        let state = AppState()
+        let start = Date().addingTimeInterval(-600)
+        for (id, offset) in [("old", 0.0), ("new", 60.0)] {
+            var session = SessionSnapshot(startTime: start)
+            session.status = .idle
+            session.lastActivity = start.addingTimeInterval(offset)
+            state.sessions[id] = session
+        }
+        XCTAssertEqual(state.liveSessionOrder.all, ["new", "old"])
+        state.sessions["old"]?.lastActivity = Date()
+        XCTAssertEqual(state.liveSessionOrder.all, ["old", "new"])
+        XCTAssertEqual(state.liveSessionOrder.all, state.sessionListOrder(desktopOnly: false))
+
+        for (id, offset) in [("w1", 0.0), ("w2", 30.0)] {
+            var session = SessionSnapshot(startTime: start.addingTimeInterval(offset))
+            session.status = .running
+            state.sessions[id] = session
+        }
+        state.sessions["w1"]?.lastActivity = Date()
+        XCTAssertEqual(state.liveSessionOrder.all, state.sessionListOrder(desktopOnly: false))
+        state.sessions["w1"]?.status = .idle
+        XCTAssertEqual(state.liveSessionOrder.all, state.sessionListOrder(desktopOnly: false))
     }
 
     func testAQueuedApprovalMovesItsCardUp() async throws {

@@ -35,9 +35,11 @@ struct SessionListEntry: Equatable {
     let projectHeadline: String
     let titleHeadline: String
     /// What else decides whether the card can be removed as idle
-    /// (`IdleSessionRemovalPolicy`).
+    /// (`IdleSessionRemovalPolicy`) and whether "Only list Claude Desktop
+    /// sessions" lists it (`SessionListOrdering.isShown`).
     let parentSessionId: String?
-    let hasActiveSubagent: Bool
+    let isIdleOnItsOwn: Bool
+    let isListedOnDesktop: Bool
 
     init(_ session: SessionSnapshot) {
         status = session.status
@@ -45,6 +47,19 @@ struct SessionListEntry: Equatable {
         projectHeadline = session.headline(showProjectName: true).text
         titleHeadline = session.headline(showProjectName: false).text
         parentSessionId = session.parentSessionId
-        hasActiveSubagent = session.subagents.values.contains { $0.status != .idle }
+        isIdleOnItsOwn = IdleSessionRemovalPolicy.isIdleOnItsOwn(session)
+        isListedOnDesktop = SessionListOrdering.isListed(session, desktopOnly: true)
+    }
+}
+
+/// Whether the header's remove-idle button has cards to take, with "Only
+/// list Claude Desktop sessions" off and on: the switch is read where the
+/// button is drawn, and flipping it changes nothing in `AppState`.
+struct RemovableIdleSessions: Equatable {
+    var inFullList = false
+    var inDesktopList = false
+
+    func any(desktopOnly: Bool) -> Bool {
+        desktopOnly ? inDesktopList : inFullList
     }
 }

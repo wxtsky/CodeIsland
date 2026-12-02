@@ -699,7 +699,7 @@ private struct CompactLeftWing: View {
         HStack(spacing: 6) {
             if expanded {
                 AppLogoView(size: 36, showBackground: false)
-                if appState.sessionCount > 1 {
+                if appState.totalSessionCount > 1 {
                     SessionGroupingTabs(mode: $groupingMode)
                 }
             } else {
@@ -1219,6 +1219,7 @@ struct NotchIconButton: View {
 private struct ExpandedHeaderControls: View {
     var appState: AppState
     @Binding var soundEnabled: Bool
+    @AppStorage(SettingsKey.listOnlyClaudeDesktopSessions) private var desktopOnly = SettingsDefaults.listOnlyClaudeDesktopSessions
     @StateObject private var quit = QuitConfirmation()
     @ObservedObject private var l10n = L10n.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -1228,7 +1229,7 @@ private struct ExpandedHeaderControls: View {
     /// question why. It leads the row, so coming and going moves nothing else.
     /// (The banner's cards are a subset of these, so it never outlives the button.)
     private var showsRemoveIdle: Bool {
-        appState.surface == .sessionList && appState.hasRemovableIdleSessions
+        appState.surface == .sessionList && appState.removableIdleSessions.any(desktopOnly: desktopOnly)
     }
 
     var body: some View {
