@@ -131,6 +131,13 @@ struct TerminalVisibilityDetector {
 
         guard let termApp = session.termApp else { return false }
 
+        // Tern leaves __CFBundleIdentifier empty and calls itself "tern" in
+        // TERM_PROGRAM, which the name match below finds inside other apps'
+        // names and bundle ids ("Internet…", "Lantern", "…external…").
+        if termApp.lowercased() == "tern" {
+            return frontBundleId == TerminalActivator.ternBundleId
+        }
+
         let frontName = frontApp.localizedName?.lowercased() ?? ""
         let term = termApp.lowercased()
             .replacingOccurrences(of: ".app", with: "")
@@ -515,30 +522,17 @@ struct TerminalVisibilityDetector {
         return false
     }
 
-    /// Check if the Tern block running this session is the focused one. `tern ls --json`
-    /// lists every block with a `focused` flag; the id is the TERN_PANE the hook carried.
-    /// Tern leaves __CFBundleIdentifier empty, so TERM_PROGRAM=tern is the only route in.
+    /// Check if the Tern block running this session is the one on screen: the
+    /// focused block of the shown tab of the shown session in its window's
+    /// `tern ls --json` (TernCLI.isBlockShown). The id is the TERN_PANE the hook
+    /// carried. Tern leaves __CFBundleIdentifier empty, so TERM_PROGRAM=tern is
+    /// the only route in.
     private static func isTernPaneActive(_ session: SessionSnapshot) -> Bool {
-        guard let paneId = session.ternPaneId, !paneId.isEmpty,
-              let bin = findBinary("tern", extraPaths: [
-                  "/Applications/Tern.app/Contents/MacOS/tern",
-                  NSHomeDirectory() + "/Applications/Tern.app/Contents/MacOS/tern",
-                  NSHomeDirectory() + "/.local/bin/tern",
-              ]),
-              let data = runProcess(bin, args: ["ls", "--json"]),
-              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let ternSessions = root["sessions"] as? [[String: Any]] else { return false }
-
-        for sessionNode in ternSessions {
-            guard let tabs = sessionNode["tabs"] as? [[String: Any]] else { continue }
-            for tab in tabs {
-                guard let blocks = tab["blocks"] as? [[String: Any]] else { continue }
-                for block in blocks where "\(block["id"] ?? "")" == paneId {
-                    return (block["focused"] as? Bool) == true
-                }
-            }
-        }
-        return false
+        guard let block = TernCLI.blockId(session.ternPaneId),
+              let bin = TernCLI.binary(),
+              let data = runProcess(bin, args: TernCLI.listArguments(windowKey: session.ternWindowKey))
+        else { return false }
+        return TernCLI.isBlockShown(block, inListing: data)
     }
 
     // MARK: - tmux
