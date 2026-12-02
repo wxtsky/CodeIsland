@@ -590,6 +590,13 @@ final class AppStateQuestionFlowTests: XCTestCase {
         XCTAssertEqual(fallback, .bashCommand("echo 2"))
     }
 
+    /// DeepSeek Harness, OpenCode and pi call the tool "bash": their
+    /// approvals show the command the way Claude Code's do.
+    func testALowercaseBashApprovalShowsItsCommand() {
+        let summary = approvalInlineSummary(tool: "bash", toolDescription: nil, toolInput: ["command": "  make test  "])
+        XCTAssertEqual(summary, .bashCommand("make test"))
+    }
+
     // MARK: - Qoder strict schema
 
     func testQoderAnswerOmitsScalarAnswerKey() async throws {

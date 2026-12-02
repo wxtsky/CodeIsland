@@ -1452,7 +1452,8 @@ private struct ApprovalToolDetailView: View {
     var body: some View {
         Group {
             switch tool {
-            case "Bash":
+            // "bash" is how DeepSeek Harness, OpenCode and pi name it.
+            case "Bash", "bash":
                 VStack(alignment: .leading, spacing: 2) {
                     if let cmd = toolInput?["command"] as? String {
                         HStack(alignment: .top, spacing: 4) {
@@ -4616,7 +4617,7 @@ func approvalInlineSummary(tool: String, toolDescription: String?, toolInput: [S
     if let desc, !desc.isEmpty {
         return .text(desc)
     }
-    if tool == "Bash", let cmd = toolInput?["command"] as? String {
+    if tool == "Bash" || tool == "bash", let cmd = toolInput?["command"] as? String {
         let trimmed = cmd.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty {
             return .bashCommand(trimmed)
