@@ -77,6 +77,11 @@ public enum HookEdgeFacts {
         let tty = string(edge["tty"])
         let digest = string(edge["stdin_sha256"])
         let tmuxClientTTY = string(edge["tmux_client_tty"])
+        let turnContext = (edge["turn_context"] as? [String: Any]).flatMap { context -> HookIntake.TurnContext? in
+            guard let turnId = string(context["turn_id"]),
+                  let reviewer = string(context["approvals_reviewer"]) else { return nil }
+            return HookIntake.TurnContext(turnId: turnId, approvalsReviewer: reviewer)
+        }
 
         // Another machine, even when `host` is missing or malformed: none of
         // its processes, files or home are this Mac's, so no `ppid` is read
@@ -95,7 +100,8 @@ public enum HookEdgeFacts {
             ),
             stdinDigest: { digest },
             edgeWaits: edge["waits"] as? Bool,
-            tmuxClientTTY: { _ in tmuxClientTTY }
+            tmuxClientTTY: { _ in tmuxClientTTY },
+            turnContext: turnContext
         )
     }
 

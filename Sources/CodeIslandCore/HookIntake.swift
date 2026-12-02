@@ -53,6 +53,24 @@ public struct HookIntake {
         }
     }
 
+    /// What an edge on another machine read of the turn a request belongs
+    /// to, from the agent's own record of it there — a Codex rollout's
+    /// `turn_context` (#393): the turn it describes, and who reviews that
+    /// turn's approvals (`user`, `auto_review`).
+    public struct TurnContext: Equatable, Sendable {
+        public let turnId: String
+        public let approvalsReviewer: String
+
+        public init(turnId: String, approvalsReviewer: String) {
+            self.turnId = turnId
+            self.approvalsReviewer = approvalsReviewer
+        }
+    }
+
+    /// The payload key HookIntake gives the reviewer of a request's turn,
+    /// from `Facts/turnContext` (`CodexPermissionRules` reads it).
+    public static let approvalsReviewerKey = "_approvals_reviewer"
+
     /// What an edge observed of one hook invocation. Facts only: nothing in
     /// here is derived from anything else in here.
     public struct Facts {
@@ -97,6 +115,10 @@ public struct HookIntake {
         public var tmuxClientTTY: (_ pane: String) -> String?
         /// Whether a file exists on this Mac.
         public var fileExists: (String) -> Bool
+        /// The request's turn as an edge on another machine read it there
+        /// (`TurnContext`); nil on this Mac, where the island reads a
+        /// rollout itself.
+        public var turnContext: TurnContext?
 
         public init(
             sourceTag: String? = nil,
@@ -113,7 +135,8 @@ public struct HookIntake {
             stdinDigest: @escaping () -> String? = { nil },
             edgeWaits: Bool? = nil,
             tmuxClientTTY: @escaping (_ pane: String) -> String? = { _ in nil },
-            fileExists: @escaping (String) -> Bool = { _ in false }
+            fileExists: @escaping (String) -> Bool = { _ in false },
+            turnContext: TurnContext? = nil
         ) {
             self.sourceTag = sourceTag
             self.eventTag = eventTag
@@ -130,6 +153,7 @@ public struct HookIntake {
             self.edgeWaits = edgeWaits
             self.tmuxClientTTY = tmuxClientTTY
             self.fileExists = fileExists
+            self.turnContext = turnContext
         }
     }
 
@@ -415,6 +439,17 @@ public struct HookIntake {
         }
         if bridgeSource.viaPlugin {
             json["_via_plugin"] = true
+        }
+
+        // Who reviews this Codex request's approvals, as an edge on another
+        // machine read it from the rollout there (#393): the island reads no
+        // rollout, and no config, of another machine. Only for the turn now
+        // asking — a context of another turn says nothing of this one.
+        if effectiveSource == "codex",
+           let context = facts.turnContext, facts.remoteHost != nil,
+           let turnId = Self.nonEmptyString(json["turn_id"]), turnId == Self.nonEmptyString(context.turnId),
+           let reviewer = Self.nonEmptyString(context.approvalsReviewer) {
+            json[Self.approvalsReviewerKey] = reviewer
         }
 
         // The process the island tracks for the session. Some CLIs execute hooks

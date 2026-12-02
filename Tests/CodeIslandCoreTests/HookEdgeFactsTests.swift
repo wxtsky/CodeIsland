@@ -421,6 +421,73 @@ final class HookEdgeFactsTests: XCTestCase {
         XCTAssertEqual(intake.payload["_source"] as? String, "codex")
     }
 
+    // MARK: - A remote Codex's reviewer (#393)
+
+    private func codexPermission(turn: String?, turnContext: Any?, source: String = "codex") -> [String: Any] {
+        var payload: [String: Any] = [
+            "hook_event_name": "PermissionRequest",
+            "session_id": "codex-1",
+            "tool_name": "Bash",
+            "tool_input": ["command": "make"],
+        ]
+        if let turn { payload["turn_id"] = turn }
+        var extra: [String: Any] = ["waits": true]
+        if let turnContext { extra["turn_context"] = turnContext }
+        payload["_edge"] = remoteEdge(source: source, extra: extra)
+        return payload
+    }
+
+    /// The remote hook read who reviews the request's own turn from the
+    /// rollout on its host: HookIntake hands it on for CodexPermissionRules.
+    func testTheReviewerOfTheRequestsOwnTurnReachesTheEvent() throws {
+        for reviewer in ["auto_review", "user"] {
+            let intake = try interpret(codexPermission(turn: "t-1", turnContext: ["turn_id": "t-1", "approvals_reviewer": reviewer]))
+            XCTAssertEqual(intake.payload[HookIntake.approvalsReviewerKey] as? String, reviewer)
+            XCTAssertNil(intake.payload["_edge"])
+            XCTAssertTrue(intake.waitsForAnswer)
+        }
+    }
+
+    /// A context of another turn, or one with nothing in it, says nothing of
+    /// the request; nor does it for a request that names no turn.
+    func testAReviewerOfAnotherTurnIsNotTheRequests() throws {
+        let contexts: [(turn: String?, context: Any)] = [
+            ("t-2", ["turn_id": "t-1", "approvals_reviewer": "auto_review"]),
+            (nil, ["turn_id": "t-1", "approvals_reviewer": "auto_review"]),
+            ("t-1", ["approvals_reviewer": "auto_review"]),
+            ("t-1", ["turn_id": "t-1", "approvals_reviewer": "  "]),
+            ("t-1", ["turn_id": "t-1"]),
+            ("t-1", "auto_review"),
+        ]
+        for (turn, context) in contexts {
+            let intake = try interpret(codexPermission(turn: turn, turnContext: context))
+            XCTAssertNil(intake.payload[HookIntake.approvalsReviewerKey], "\(String(describing: turn)) \(context)")
+        }
+    }
+
+    /// Only Codex's requests are read for it.
+    func testAnotherAgentsRequestGetsNoReviewer() throws {
+        let intake = try interpret(codexPermission(
+            turn: "t-1",
+            turnContext: ["turn_id": "t-1", "approvals_reviewer": "auto_review"],
+            source: "claude"
+        ))
+        XCTAssertNil(intake.payload[HookIntake.approvalsReviewerKey])
+    }
+
+    /// On this Mac the island reads a Codex rollout itself; a turn context in
+    /// the bridge's facts (it never has one) would count for nothing.
+    func testALocalRequestTakesNoTurnContextFromFacts() throws {
+        let intake = try XCTUnwrap(HookIntake(
+            stdin: ["hook_event_name": "PermissionRequest", "session_id": "codex-1", "turn_id": "t-1"],
+            facts: HookIntake.Facts(
+                sourceTag: "codex",
+                turnContext: HookIntake.TurnContext(turnId: "t-1", approvalsReviewer: "auto_review")
+            )
+        ))
+        XCTAssertNil(intake.payload[HookIntake.approvalsReviewerKey])
+    }
+
     func testPayloadsWithoutFactsAreNotRead() {
         XCTAssertNil(HookEdgeFacts.delivery(in: ["hook_event_name": "Stop", "session_id": "s", "_source": "claude"]))
         XCTAssertNil(HookEdgeFacts.delivery(in: ["hook_event_name": "Stop", "session_id": "s", "_edge": "not an object"]))

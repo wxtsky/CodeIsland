@@ -15,7 +15,7 @@ import struct
 import subprocess
 import sys
 
-VERSION = "0.4.4"
+VERSION = "0.4.5"
 # The `_edge` facts version (HookEdgeFacts.version on the island).
 EDGE_FACTS_VERSION = 1
 # Per-user socket path (#193): CodeIsland injects CODEISLAND_SOCKET_PATH via the hook
@@ -44,6 +44,12 @@ BLOCKING_TIMEOUT_SECONDS = 86400
 # SessionEnd hook. A tool step doesn't wait at all (see _TOOL_STEP_EVENTS).
 REPLY_TIMEOUT_SECONDS = 2
 TRANSCRIPT_TAIL_BYTES = 262144
+# How far back from a Codex rollout's end the turn's context is looked for (a
+# long turn can sit tens of MiB past it), in chunks of this size, and the
+# longest line read as one (a turn_context is a few KiB).
+CODEX_TURN_CONTEXT_WINDOW_BYTES = 32 * 1024 * 1024
+CODEX_TURN_CONTEXT_CHUNK_BYTES = 262144
+CODEX_TURN_CONTEXT_LINE_BYTES = 65536
 
 
 # Whether the hook waits for the island's answer: a permission request, or a
@@ -321,6 +327,110 @@ def _scan_codex_jsonl(path):
     if output_index <= last_user_index:
         return {}
     return {"last_assistant_message": output[:4000]}
+
+
+_TURN_CONTEXT_MARKER = b'"turn_context"'
+_REVIEWER_KEYS = ("approvals_reviewer", "approvalsReviewer", "_approvals_reviewer")
+
+
+def _turn_context_at(handle, offset, floor, end):
+    """The payload of the turn_context record on the line holding the marker
+    at `offset`, provided the whole line lies inside the window [floor, end):
+    a line cut by the window's start could begin in the middle of a record,
+    and one still being written is incomplete."""
+    start = offset - min(offset - floor, CODEX_TURN_CONTEXT_LINE_BYTES)
+    stop = min(end, offset + CODEX_TURN_CONTEXT_LINE_BYTES)
+    handle.seek(start)
+    data = handle.read(stop - start)
+    hit = offset - start
+    if hit >= len(data):
+        return None  # rewritten since the chunk was read
+    newline = data.rfind(b"\n", 0, hit)
+    if newline >= 0:
+        line_start = newline + 1
+    elif start == 0:
+        line_start = 0
+    else:
+        return None
+    newline = data.find(b"\n", hit)
+    if newline >= 0:
+        line_end = newline
+    elif stop == end:
+        line_end = len(data)
+    else:
+        return None
+    try:
+        record = json.loads(data[line_start:line_end].decode("utf-8"))
+    except Exception:
+        return None
+    if not isinstance(record, dict) or record.get("type") != "turn_context":
+        return None
+    payload = record.get("payload")
+    return payload if isinstance(payload, dict) else None
+
+
+def _newest_turn_context(path):
+    """The payload of the newest whole turn_context record in the last
+    CODEX_TURN_CONTEXT_WINDOW_BYTES of the Codex rollout at `path`: searched
+    backwards in chunks for its marker, not split into lines, since a long
+    turn can lie tens of MiB past its context. A marker in tool output is
+    JSON-escaped and never matches; one in a line that is no turn_context
+    record is passed over. None when there is none, or the rollout cannot be
+    read."""
+    marker = _TURN_CONTEXT_MARKER
+    try:
+        with open(path, "rb") as handle:
+            handle.seek(0, os.SEEK_END)
+            end = handle.tell()
+            floor = end - min(end, CODEX_TURN_CONTEXT_WINDOW_BYTES)
+            upper = end
+            while upper > floor:
+                lower = upper - min(upper - floor, CODEX_TURN_CONTEXT_CHUNK_BYTES)
+                # Overlap the next chunk so a marker split across the boundary
+                # is seen whole.
+                read_end = min(end, upper + len(marker) - 1)
+                handle.seek(lower)
+                chunk = handle.read(read_end - lower)
+                search_end = len(chunk)
+                while True:
+                    hit = chunk.rfind(marker, 0, search_end)
+                    if hit < 0:
+                        break
+                    search_end = hit
+                    offset = lower + hit
+                    if offset >= upper:
+                        continue  # in the overlap: seen with the later chunk
+                    payload = _turn_context_at(handle, offset, floor, end)
+                    if payload is not None:
+                        return payload
+                upper = lower
+    except (OSError, ValueError):
+        return None
+    return None
+
+
+def _codex_turn_reviewer(path, turn_id):
+    """Who reviews the approvals of the Codex turn `turn_id`, as Codex
+    recorded it in its rollout at `path`: the approvals_reviewer of the
+    newest turn_context, when that context is this turn's (#393). Codex runs
+    one turn at a time per thread and writes the turn's context before its
+    first model request, so the newest is the only one that can describe the
+    turn now asking; an older one, a newer one of another turn, or a newest
+    one that names no reviewer lends nothing. The island reads a local
+    rollout the same way (CodexPermissionRules.transcriptReviewerValue) but
+    never a remote one, nor this host's config. None when nothing says."""
+    if not isinstance(path, str) or not path.strip():
+        return None
+    if not isinstance(turn_id, str) or not turn_id:
+        return None
+    payload = _newest_turn_context(os.path.expanduser(path))
+    if payload is None or payload.get("turn_id") != turn_id:
+        return None
+    for key in _REVIEWER_KEYS:
+        value = payload.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return None
 
 
 HERMES_STORE_MESSAGE_BYTES = 65536
@@ -709,6 +819,13 @@ def main():
     _for_islands_without_facts(payload)
     waits = _waits_for_answer(data)
     payload["_edge"] = _edge_facts(raw, data, waits)
+    # Whether Codex reviews this request itself: what its rollout here says
+    # of the request's own turn, for the island to read (HookIntake).
+    if SOURCE == "codex" and event_name in _PERMISSION_EVENTS:
+        turn_id = data.get("turn_id")
+        reviewer = _codex_turn_reviewer(data.get("transcript_path"), turn_id)
+        if reviewer:
+            payload["_edge"]["turn_context"] = {"turn_id": turn_id, "approvals_reviewer": reviewer}
     response = _send_event(payload, waits, _stays_for_reply(data, waits))
     # The island sends the answer as the agent reads it (Gemini's decision
     # included), or nothing when there is none to give.

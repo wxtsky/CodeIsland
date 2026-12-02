@@ -151,6 +151,7 @@ What the island does with an `_` field in a remote edge's payload:
 | `_tty` | Honoured as the session's terminal; the edge then sends no `tty`. |
 | `_env` | Kept: the island reads terminal and multiplexer ids from it, as from a local plugin's. |
 | `_hermes_store` | Honoured: the session's title and messages, read from the store on the remote host. |
+| `_approvals_reviewer` | HookIntake's: a remote Codex turn's reviewer, from `_edge.turn_context`. A payload that carries it, or Codex's own `approvals_reviewer`, is taken at its word about its own host's request. |
 | `_ppid`, `_hook_ppid` | Dropped: no process of another machine is tracked. |
 | `_server_port` | Ignored: nothing reads it. |
 | anything else | Passed on as sent. |
@@ -169,6 +170,7 @@ What the island does with an `_` field in a remote edge's payload:
 | `host` | `{id, name}` | The machine the edge runs on: the id and name the island gave it (`CODEISLAND_REMOTE_HOST_ID` / `_NAME`). The island replaces it with the host whose socket the request arrived on before HookIntake reads it, and refuses a request with `host` on the main socket. Every edge that sends facts runs on another machine — on the Mac, the bridge reads its own facts and the plugins send their own interpretation — so whatever `host` says, or if it is missing or malformed, HookIntake tracks no pid for the hook and reads no home or file of the Mac to interpret it. |
 | `env` | object | Only the variables in `HookIntake.environmentKeys` (terminal and multiplexer ids, `GROK_*`, `HERMES_HOME`, `CODEISLAND_SKIP`). Never anything else. Terminal ids of another machine are no use on the Mac: the remote hook sends no `env`. |
 | `tmux_client_tty` | string | `tmux display-message -p -t $TMUX_PANE '#{client_tty}'`, if the edge ran it. |
+| `turn_context` | `{turn_id, approvals_reviewer}` | Codex only, for a `PermissionRequest`: who reviews the approvals of the request's turn (`user`, `auto_review`), as Codex recorded it on the edge's machine — the `approvals_reviewer` of the newest `turn_context` record in the rollout at the stdin's `transcript_path`, sent only when that record's `turn_id` is the stdin's `turn_id`. Codex runs one turn at a time per thread and writes the turn's context before its first model request, so the newest is the only one that can describe the turn asking; an older one, a newer one of another turn, or a newest one naming no reviewer is no answer, and neither is a rollout that cannot be read: send nothing then. The island reads a local rollout itself, and never a remote machine's rollout or config, nor its own config for a remote request (#393). |
 
 Never send the argv of ancestor processes or more environment than listed,
 nor a process id: no pid of another machine is one the island can track, and
@@ -230,6 +232,11 @@ From the facts and the stdin, in this order (HookIntake is normative):
    `_remote_host_id` / `_remote_host_name`: the host whose socket the
    request arrived on, stamped on the payload and on `host` before
    HookIntake runs.
+7. Codex, on another machine: `turn_context.approvals_reviewer` as
+   `_approvals_reviewer` when `turn_context.turn_id` is the stdin's
+   `turn_id`. A request whose reviewer is `auto_review` is handed back to
+   Codex undecided (`{}`), for its own reviewer; any other request, and one
+   with no reviewer, waits for the user on a card.
 
 ## Compatibility
 

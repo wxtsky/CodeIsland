@@ -434,6 +434,88 @@ final class RemoteHookEdgeFactsTests: XCTestCase {
         XCTAssertNil(edge)
     }
 
+    // MARK: - A remote Codex's reviewer (#393)
+
+    /// A rollout on "the host" (the sandbox) whose newest turn_context is
+    /// `turn`'s, reviewed by `reviewer`.
+    private func codexRollout(turn: String, reviewer: String) throws -> String {
+        let url = sandbox.appendingPathComponent("rollout-\(UUID().uuidString).jsonl")
+        let context: [String: Any] = ["type": "turn_context", "payload": [
+            "turn_id": turn, "cwd": "/work/proj", "approval_policy": "on-request", "approvals_reviewer": reviewer,
+        ]]
+        var data = Data(#"{"type":"session_meta","payload":{"id":"codex-1"}}"#.utf8)
+        data.append(0x0A)
+        data.append(try JSONSerialization.data(withJSONObject: context))
+        data.append(0x0A)
+        try data.write(to: url)
+        return url.path
+    }
+
+    /// Codex's PermissionRequest for turn `turn`, through the remote hook
+    /// and the island's intake: the event the island routes.
+    private func remoteCodexPermission(turn: String, transcript: String) throws -> HookEvent {
+        let stdin = String(decoding: try JSONSerialization.data(withJSONObject: [
+            "hook_event_name": "PermissionRequest", "session_id": "codex-1", "turn_id": turn,
+            "transcript_path": transcript, "cwd": "/work/proj", "model": "gpt-5.6-sol",
+            "permission_mode": "default", "tool_name": "Bash", "tool_input": ["command": "make deploy"],
+        ]), as: UTF8.self)
+        let (sent, _) = try runHook(source: "codex", stdin: stdin, reply: Data("{}".utf8))
+        let event = try intake(sent).event
+        return try XCTUnwrap(HookEvent(json: event))
+    }
+
+    /// The host's own record says Codex's auto reviewer decides this turn:
+    /// the request is handed back to it, not shown on a card.
+    func testARemoteCodexTurnUnderAutoReviewIsHandedBackToCodex() throws {
+        let transcript = try codexRollout(turn: "turn-7", reviewer: "auto_review")
+        let event = try remoteCodexPermission(turn: "turn-7", transcript: transcript)
+        XCTAssertEqual(event.rawJSON[HookIntake.approvalsReviewerKey] as? String, "auto_review")
+        XCTAssertEqual(event.rawJSON["_remote_host_id"] as? String, "host-1")
+        XCTAssertTrue(HookServer.shouldDeferPermissionRequestToProvider(event))
+    }
+
+    /// A turn the user reviews keeps its card — whatever this Mac's own
+    /// Codex config says, which never decides a remote request.
+    func testARemoteCodexTurnTheUserReviewsKeepsItsCard() throws {
+        let codexHome = sandbox.appendingPathComponent("mac-codex-home")
+        try FileManager.default.createDirectory(at: codexHome, withIntermediateDirectories: true)
+        try "approvals_reviewer = \"auto_review\"\n".write(to: codexHome.appendingPathComponent("config.toml"), atomically: true, encoding: .utf8)
+        let saved = ProcessInfo.processInfo.environment["CODEX_HOME"]
+        setenv("CODEX_HOME", codexHome.path, 1)
+        defer {
+            if let saved { setenv("CODEX_HOME", saved, 1) } else { unsetenv("CODEX_HOME") }
+        }
+
+        let transcript = try codexRollout(turn: "turn-7", reviewer: "user")
+        let event = try remoteCodexPermission(turn: "turn-7", transcript: transcript)
+        XCTAssertEqual(event.rawJSON[HookIntake.approvalsReviewerKey] as? String, "user")
+        XCTAssertFalse(HookServer.shouldDeferPermissionRequestToProvider(event))
+    }
+
+    /// The newest context is another turn's: it says nothing of this one,
+    /// and the user decides on the card.
+    func testAnotherTurnsReviewerIsNotLentToTheRequest() throws {
+        let transcript = try codexRollout(turn: "turn-6", reviewer: "auto_review")
+        let stdin = String(decoding: try JSONSerialization.data(withJSONObject: [
+            "hook_event_name": "PermissionRequest", "session_id": "codex-1", "turn_id": "turn-7",
+            "transcript_path": transcript, "tool_name": "Bash", "tool_input": ["command": "make"],
+        ]), as: UTF8.self)
+        let (sent, _) = try runHook(source: "codex", stdin: stdin, reply: Data("{}".utf8))
+        let sentFacts = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(sent)) as? [String: Any])
+        XCTAssertNil((sentFacts["_edge"] as? [String: Any])?["turn_context"], "another turn's reviewer was sent")
+        let event = try XCTUnwrap(HookEvent(json: try intake(sent).event))
+        XCTAssertNil(event.rawJSON[HookIntake.approvalsReviewerKey])
+        XCTAssertFalse(HookServer.shouldDeferPermissionRequestToProvider(event))
+    }
+
+    /// No rollout to read: nothing is sent, and the card shows.
+    func testAnUnreadableRolloutLeavesTheCard() throws {
+        let missing = sandbox.appendingPathComponent("gone.jsonl").path
+        let event = try remoteCodexPermission(turn: "turn-7", transcript: missing)
+        XCTAssertNil(event.rawJSON[HookIntake.approvalsReviewerKey])
+        XCTAssertFalse(HookServer.shouldDeferPermissionRequestToProvider(event))
+    }
+
     func testVersionMatchesTheInstaller() throws {
         let source = try XCTUnwrap(RemoteInstaller.remoteHookSource())
         let script = RemoteInstaller.configureRemoteHooksScript(host: RemoteHost(id: "h", name: "h", host: "example.com"))
