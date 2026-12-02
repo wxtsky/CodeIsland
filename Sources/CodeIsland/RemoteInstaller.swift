@@ -1723,6 +1723,14 @@ print(" · ".join(parts))
         String(format: "%g", seconds)
     }
 
+    /// Never through a multiplexing master, nor starting one (#394). A master
+    /// the user's ssh_config keeps (ControlMaster, ControlPersist) outlives
+    /// the network it was made on: a command sent through it after a sleep
+    /// or a network change waits on a connection that is gone. One that a
+    /// command of the island's started would run on after it, holding the
+    /// command's output open. The tunnel never uses one either (#190).
+    static let noMultiplexing = ["-o", "ControlMaster=no", "-o", "ControlPath=none"]
+
     /// ssh's arguments up to the remote command: options, then `--`, which
     /// ends them, then the host — never read as an option, whatever it says.
     static func sshArguments(host: RemoteHost) -> [String] {
@@ -1731,7 +1739,7 @@ print(" · ".join(parts))
             "-o", "ConnectTimeout=8",
             "-o", "ServerAliveInterval=15",
             "-o", "ServerAliveCountMax=2",
-        ]
+        ] + noMultiplexing
         if let port = host.port {
             args += ["-p", String(port)]
         }

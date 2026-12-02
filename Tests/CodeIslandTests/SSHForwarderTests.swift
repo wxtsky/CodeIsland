@@ -13,6 +13,8 @@ final class SSHForwarderTests: XCTestCase {
         XCTAssertEqual(args, [
             "-o", "BatchMode=yes",
             "-o", "ConnectTimeout=5",
+            "-o", "ControlMaster=no",
+            "-o", "ControlPath=none",
             "--", "alice@192.168.1.10", "rm", "-f", "--", "/tmp/codeisland-501.sock",
         ])
     }
@@ -192,6 +194,24 @@ final class SSHForwarderTests: XCTestCase {
                 XCTAssertEqual(target.map { args[$0 - 1] }, "--", "the host may be read as an option: \(args)")
                 XCTAssertEqual(args.firstIndex(of: "--"), target.map { $0 - 1 }, "an option after the end of options: \(args)")
             }
+        }
+    }
+
+    /// No ssh of the island's goes through a multiplexing master or starts
+    /// one: a master made before a sleep or a network change hangs whatever
+    /// is sent through it, and one a short command started would outlive it
+    /// holding its output (#394, #190).
+    func testNoSSHSharesOrStartsAMultiplexingMaster() {
+        let host = RemoteHost(name: "test", host: "devbox", user: "alice", port: 2222, identityFile: "~/.ssh/id")
+        let runs = [
+            SSHForwarder.tunnelArguments(host: host, localSocketPath: "/tmp/l.sock", remoteSocketPath: "/tmp/r.sock"),
+            SSHForwarder.cleanupArguments(host: host, remoteSocketPath: "/tmp/r.sock"),
+            RemoteInstaller.sshArguments(host: host),
+        ]
+        for args in runs {
+            let options = args.prefix(while: { $0 != "--" })
+            XCTAssertTrue(options.contains("ControlMaster=no"), "\(args)")
+            XCTAssertTrue(options.contains("ControlPath=none"), "\(args)")
         }
     }
 
