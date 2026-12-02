@@ -842,6 +842,9 @@ public struct SessionSnapshot: Sendable {
         "cn.trae.app": "Trae CN",
         "com.qoder.ide": "Qoder IDE",
         "com.qoder.app": "Qoder",
+        // Qoder 国行 desktop is a separate install (`Qoder CN.app`) with its
+        // own bundle id; its hooks live under ~/.qoder-cn.
+        "com.qodercn.app": "Qoder CN",
         "com.factory.app": "Factory",
         "com.tencent.codebuddy": "CodeBuddy",
         "com.tencent.codebuddy.cn": "CodyBuddyCN",
@@ -852,6 +855,9 @@ public struct SessionSnapshot: Sendable {
         // Claude Code Desktop (#211): local Code-tab sessions run the same engine
         // and fire the same ~/.claude/settings.json hooks as the CLI.
         "com.anthropic.claudefordesktop": "Claude",
+        // DeepSeek Harness desktop: a session that carries the app's bundle id
+        // shows the app's name instead of a terminal badge.
+        "com.deepseek.dsh": "DeepSeek Harness",
         "com.alipay.dtcoder.ide": "AiWork",
         // Xiaomi MiMo desktop — mainland and overseas ("AI") editions are
         // separate installs with their own bundle ids.
@@ -869,6 +875,9 @@ public struct SessionSnapshot: Sendable {
         "com.qoder.ide": "qoder",
         // Qoder App is separate from the IDE, but shares its ~/.qoder hooks.
         "com.qoder.app": "qoder",
+        // Qoder CN desktop hooks share the `qoder-cli` source with the
+        // `qoderclicn` CLI (#289), matching their ~/.qoder-cn config root.
+        "com.qodercn.app": "qoder-cli",
         "com.factory.app": "droid",
         "com.tencent.codebuddy": "codebuddy",
         "com.tencent.codebuddy.cn": "codybuddycn",
@@ -886,6 +895,11 @@ public struct SessionSnapshot: Sendable {
         // plugin's events carry the app's __CFBundleIdentifier.
         "com.xiaomi.mimo.desktop": "mimo",
         "com.xiaomi.mimo.desktop-ai": "mimo",
+        // DeepSeek Harness desktop: `dsh` + com.deepseek.dsh is the app's own
+        // session. The dsh-island plugin sends no bundle id today, so
+        // TerminalActivator also takes a `dsh` session that names no terminal
+        // for the app (isDeepSeekHarnessDesktopSession).
+        "com.deepseek.dsh": "dsh",
     ]
 
     /// Source id for the native app that owns `bundleId`, if any.

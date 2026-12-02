@@ -159,6 +159,8 @@ final class AppState {
     /// Codex Desktop isn't running. See AppState+CodexAppServer.
     @ObservationIgnored
     var codexAppServerClient: CodexAppServerClient?
+    @ObservationIgnored
+    var codexDesktopQuestionSubscriptions: CodexDesktopQuestionSubscriptions?
     /// NSWorkspace launch/terminate observers tracking Codex Desktop.
     @ObservationIgnored
     var codexAppServerObservers: [NSObjectProtocol]?
@@ -166,6 +168,13 @@ final class AppState {
     /// host remains open.
     @ObservationIgnored
     nonisolated(unsafe) var codexAppServerReconnectTask: Task<Void, Never>?
+    /// Reconnects tried since an app-server connection last held: how far
+    /// the reconnect backoff has grown (`codexAppServerReconnectDelay`).
+    @ObservationIgnored
+    var codexAppServerReconnectAttempts = 0
+    /// When the current app-server connection was made.
+    @ObservationIgnored
+    var codexAppServerConnectedAt: Date?
     /// Prevent an in-flight/stale state-DB scan from recreating a thread after
     /// app-server delivered `thread/closed`.
     @ObservationIgnored
@@ -420,6 +429,19 @@ final class AppState {
     private(set) var cursorYoloReadsInFlight: Set<String> = []
     @ObservationIgnored
     private(set) var nativeAppTurnReadsInFlight: Set<String> = []
+    /// Per Google Antigravity card: the tool calls a `PreToolUse` opened and
+    /// no hook has closed, by step index; the step its permission prompt is
+    /// about while the card waits on one; the last read of its conversation
+    /// store that landed; and the cards whose store is being read. See
+    /// AppState+AntigravityToolCalls.
+    @ObservationIgnored
+    var antigravityOpenToolCalls: [String: [Int: AntigravityOpenToolCall]] = [:]
+    @ObservationIgnored
+    var antigravityPromptSteps: [String: Int] = [:]
+    @ObservationIgnored
+    var antigravityStoreReads: [String: AntigravityStoreRead] = [:]
+    @ObservationIgnored
+    var antigravityStepReadsInFlight: Set<String> = []
     /// The reads of the agents' own stores made for a known card, run off
     /// the main actor (see `SessionStoreReaders`). Inert in a test process;
     /// tests install their own.
@@ -609,6 +631,7 @@ final class AppState {
             }
         }
         settleCoworkCards()
+        checkAntigravityOpenToolCalls()
 
         // 2b. Some CLIs keep their parent process alive across requests, so a missed Stop hook
         // can leave the UI stuck in bare "thinking" forever after an interrupt. If we've had no
@@ -968,6 +991,9 @@ final class AppState {
         detachTranscriptTailer(sessionId: sessionId)
         exitingSessions.removeValue(forKey: sessionId)
         modelReadRetryAt.removeValue(forKey: sessionId)
+        antigravityOpenToolCalls.removeValue(forKey: sessionId)
+        antigravityPromptSteps.removeValue(forKey: sessionId)
+        antigravityStoreReads.removeValue(forKey: sessionId)
         subagentModelObservations.removeValue(forKey: sessionId)
         subagentModelReads.removeValue(forKey: sessionId)
         hermesStoreReads.removeValue(forKey: sessionId)
@@ -1766,6 +1792,7 @@ final class AppState {
 
         let reduction = reduceHookEvent(sessions: &sessions, event: event, maxHistory: maxHistory,
                                         replyCompletePlaceholder: L10n.shared["reply_complete_placeholder"])
+        noteAntigravityToolCall(event, normalizedEventName: normalizedEventName, sessionId: sessionId)
         // Whose turn this was is read off the session as the event left it,
         // before the Cursor fold below can rebrand, fold or drop the card.
         let attentionSubject = AttentionSubject(sessions[sessionId])
@@ -1819,7 +1846,8 @@ final class AppState {
         // was on screen and denied it ("Permission denied by hook").
         if wasWaiting {
             let keepWaiting: Set<String> = ["Notification", "SessionStart", "SessionEnd", "PreCompact"]
-            if !keepWaiting.contains(normalizedEventName) {
+            if !keepWaiting.contains(normalizedEventName),
+               !antigravityPromptOutlives(event, normalizedEventName: normalizedEventName, sessionId: sessionId) {
                 drainQuestions(
                     forSession: sessionId,
                     reason: "wasWaiting-blanket-drain-event=\(normalizedEventName)",
@@ -3029,8 +3057,9 @@ final class AppState {
         }
         let pending = questionQueue.remove(at: index)
         if pending.isCodexAppServer {
-            // No "skip" verb in the Codex protocol — abandon the request so the
-            // server stops waiting (it will re-prompt or fall back to its TUI).
+            // No "skip" verb in the Codex protocol: the user's skip goes out as
+            // a reply with no answers, which the model reads as questions the
+            // user left unanswered, as Codex's own "Proceed" does.
             pending.resolveCodexAppServer(nil)
         } else {
             let responseData: Data
@@ -3149,8 +3178,8 @@ final class AppState {
     /// Drain all queued questions for a specific session, deciding none: an
     /// AskUserQuestion-derived request gets no decision (its agent asks in its
     /// own prompt, as ``drainPermissions`` leaves a permission), a
-    /// notification question returns empty, and a Codex app-server request is
-    /// abandoned.
+    /// notification question returns empty, and a Codex app-server request
+    /// gets no reply at all.
     private func drainQuestions(
         forSession sessionId: String,
         reason: String = "unknown",
@@ -3159,8 +3188,12 @@ final class AppState {
         questionQueue.removeAll { item in
             guard item.event.sessionId == sessionId, matches(item.event) else { return false }
             if item.isCodexAppServer {
-                // Abandon the Codex app-server request so the server stops waiting.
-                item.resolveCodexAppServer(nil)
+                // Any reply settles a Codex app-server request for every client
+                // of the app-server, Codex Desktop's own question view included,
+                // and one with no answers tells the model the user had none. The
+                // island dropping the card is no answer, so it sends nothing and
+                // the question stays open in Codex.
+                log.notice("⚠️ question dropped, no reply reason=drainQuestions(\(reason, privacy: .public)) session=\(sessionId, privacy: .public) tool=requestUserInput")
             } else if item.isFromPermission {
                 log.notice("⚠️ permission dropped, no decision reason=drainQuestions(\(reason, privacy: .public)) session=\(sessionId, privacy: .public) tool=AskUserQuestion")
                 item.resolution.resumeHook(returning: Self.noDecisionAnswer)

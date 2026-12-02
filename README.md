@@ -227,6 +227,8 @@ Codex won't run a hook it hasn't been shown. After installing, Codex prints `1 h
 
 Codex Auto Review stays with Codex. When a turn runs under Auto Review, CodeIsland hands its permission requests back to Codex without approving or denying them. It takes the turn's reviewer from the session's local rollout (`turn_context`), so a choice made in the Codex desktop permission menu counts, and falls back to `approvals_reviewer` in `config.toml`. Turns set to human review, and questions, still come to the island.
 
+Codex Desktop asks its Plan mode questions over a connection of its own that the island can't answer on. To answer them from the island, have Desktop use Codex's shared local app-server instead: set `CODEX_APP_SERVER_USE_LOCAL_DAEMON=1` for both apps, for example with `launchctl setenv CODEX_APP_SERVER_USE_LOCAL_DAEMON 1` (it lasts until you log out; `launchctl unsetenv` removes it), keep the same `CODEX_HOME` for both, then quit and reopen Codex Desktop and CodeIsland. This is Codex Desktop's own switch, not a documented setting, so a Codex update may change it. Turns started after the restart ask in both places, and whichever answer comes first counts.
+
 While a Codex turn runs, the collapsed bar shows the agent's latest public output when no tool is active. Hidden reasoning, encrypted content, tool results and internal subagent messages are never displayed.
 
 </details>
