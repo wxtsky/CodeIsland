@@ -131,6 +131,7 @@ struct DiagnosticsExporter {
                 "sessionTimeout": UserDefaults.standard.integer(forKey: SettingsKey.sessionTimeout),
                 "maxVisibleSessions": UserDefaults.standard.integer(forKey: SettingsKey.maxVisibleSessions),
                 "mascotSpeed": UserDefaults.standard.integer(forKey: SettingsKey.mascotSpeed),
+                "showCodexLimits": UserDefaults.standard.bool(forKey: SettingsKey.showCodexLimits),
                 "displayChoice": UserDefaults.standard.string(forKey: SettingsKey.displayChoice) ?? "auto",
             ],
         ]
