@@ -277,6 +277,43 @@ Mascot mascots[NUM_MASCOTS] = {
   { kimiSleep,      kimiWork,      kimiAlert,      kimiQuestion,      "Kimi"        },  // 15
 };
 
+// --- Source ids 16..23: agents with no sprite of their own here yet ---
+// CodeIsland sends each of these agents its own sourceId. Until they get a
+// sprite, each is drawn as the mascot in `sprite` under its own name: MiMo (an
+// OpenCode fork) as OpenCode, the rest as Claude, which is how they were all
+// drawn before they had an id. An id past this table draws Claude, as before.
+struct StandInMascot {
+  const char* name;
+  uint8_t sprite;
+};
+
+const StandInMascot standInMascots[] = {
+  { "Grok",     0  },  // 16
+  { "Cline",    0  },  // 17
+  { "Pi",       0  },  // 18
+  { "OpenClaw", 0  },  // 19
+  { "Kiro",     0  },  // 20
+  { "MiniMax",  0  },  // 21
+  { "AiWork",   0  },  // 22
+  { "MiMo",     10 },  // 23
+};
+
+#define NUM_SOURCE_IDS (NUM_MASCOTS + sizeof(standInMascots) / sizeof(standInMascots[0]))
+
+// The sprite drawn for an on-wire sourceId.
+uint8_t spriteForSource(uint8_t sourceId) {
+  if (sourceId < NUM_MASCOTS) return sourceId;
+  if (sourceId < NUM_SOURCE_IDS) return standInMascots[sourceId - NUM_MASCOTS].sprite;
+  return 0;
+}
+
+// The name shown for an on-wire sourceId.
+const char* nameForSource(uint8_t sourceId) {
+  if (sourceId < NUM_MASCOTS) return mascots[sourceId].name;
+  if (sourceId < NUM_SOURCE_IDS) return standInMascots[sourceId - NUM_MASCOTS].name;
+  return mascots[0].name;
+}
+
 // --- Mode ---
 uint8_t currentMascotIdx = 0;
 Scene currentScene = SCENE_SLEEP;
@@ -830,7 +867,7 @@ class CharCallbacks : public BLECharacteristicCallbacks {
     lastBleWriteTime = now_write;
     portEXIT_CRITICAL(&bleMux);
 
-    const char* srcName = (bleSourceId < NUM_MASCOTS) ? mascots[bleSourceId].name : "?";
+    const char* srcName = nameForSource(bleSourceId);
     Serial.printf("[BLE] Parsed: source=%d(%s) status=%d(%s) tool=\"%s\"\n",
       bleSourceId, srcName, bleStatusId, statusStr(bleStatusId), bleToolName);
   }
@@ -876,9 +913,8 @@ void drawToolLabel(int baseY = 240) {
 }
 
 // --- Draw mascot name label (header area) ---
-void drawMascotName(uint8_t idx) {
-  if (idx >= NUM_MASCOTS) return;
-  const char* name = mascots[idx].name;
+void drawMascotName(const char* name) {
+  if (name == nullptr) return;
 
   char localModel[20];
   portENTER_CRITICAL(&bleMux);
@@ -1335,7 +1371,7 @@ void loop() {
       uint8_t focusPayload = bleSourceId;
       pNotifyChar->setValue(&focusPayload, 1);
       pNotifyChar->notify();
-      const char* srcName = (bleSourceId < NUM_MASCOTS) ? mascots[bleSourceId].name : "?";
+      const char* srcName = nameForSource(bleSourceId);
       Serial.printf("[BTN]  Focus request sent: sourceId=%d(%s)\n", bleSourceId, srcName);
     } else if (btn == 1) {
       Serial.println("[BTN]  Short press (AGENT mode, BLE not ready)");
@@ -1432,6 +1468,7 @@ void loop() {
     drawOnboardScreen(t);
   } else {
     uint8_t drawIdx;
+    const char* drawName;
     Scene drawScene;
 
     if (appMode == MODE_DEMO) {
@@ -1449,15 +1486,18 @@ void loop() {
         lastSceneChange = now;
         drawIdx = currentMascotIdx;
       }
+      drawName = mascots[drawIdx].name;
       drawScene = currentScene;
     } else {
-      drawIdx = bleSourceId < NUM_MASCOTS ? bleSourceId : 0;
+      uint8_t sourceId = bleSourceId;
+      drawIdx = spriteForSource(sourceId);
+      drawName = nameForSource(sourceId);
       drawScene = statusToScene(bleStatusId);
     }
 
     // Header area (y=0..16)
     drawStatusBar();
-    drawMascotName(drawIdx);
+    drawMascotName(drawName);
 
     // Mascot animation area (y=16..220)
     Mascot& m = mascots[drawIdx];
@@ -1625,7 +1665,7 @@ void loop() {
       uint8_t localSts = bleStatusId;
       portEXIT_CRITICAL(&bleMux);
       Serial.printf("[STAT] agent=%s(#%d) status=%s tool=\"%s\"\n",
-        (localSrc < NUM_MASCOTS) ? mascots[localSrc].name : "?",
+        nameForSource(localSrc),
         localSrc, statusStr(localSts), toolBuf);
     } else if (appMode == MODE_DEMO) {
       Serial.printf("[STAT] mascot=%s(#%d) scene=%s idle=%lus next_cycle=%lus\n",
