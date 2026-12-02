@@ -168,6 +168,13 @@ final class AppState {
     /// host remains open.
     @ObservationIgnored
     nonisolated(unsafe) var codexAppServerReconnectTask: Task<Void, Never>?
+    /// Reconnects tried since an app-server connection last held: how far
+    /// the reconnect backoff has grown (`codexAppServerReconnectDelay`).
+    @ObservationIgnored
+    var codexAppServerReconnectAttempts = 0
+    /// When the current app-server connection was made.
+    @ObservationIgnored
+    var codexAppServerConnectedAt: Date?
     /// Prevent an in-flight/stale state-DB scan from recreating a thread after
     /// app-server delivered `thread/closed`.
     @ObservationIgnored

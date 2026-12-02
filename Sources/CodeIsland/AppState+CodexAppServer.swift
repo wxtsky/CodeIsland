@@ -66,6 +66,7 @@ extension AppState {
     func stopCodexAppServerWatcher() {
         codexAppServerReconnectTask?.cancel()
         codexAppServerReconnectTask = nil
+        codexAppServerReconnectAttempts = 0
         if let observers = codexAppServerObservers {
             let center = NSWorkspace.shared.notificationCenter
             for observer in observers { center.removeObserver(observer) }
@@ -130,6 +131,7 @@ extension AppState {
             throw error
         }
         codexAppServerClient = client
+        codexAppServerConnectedAt = Date()
     }
 
     nonisolated static func codexDesktopDaemonSocketPath(environment: [String: String], codexHome: String) -> String? {
@@ -149,6 +151,11 @@ extension AppState {
     private func handleCodexAppServerExit() {
         codexAppServerClient = nil
         codexDesktopQuestionSubscriptions = nil
+        codexAppServerReconnectAttempts = Self.codexAppServerReconnectAttempts(
+            after: codexAppServerReconnectAttempts,
+            connectedFor: codexAppServerConnectedAt.map { Date().timeIntervalSince($0) } ?? 0
+        )
+        codexAppServerConnectedAt = nil
         let hostRunning = NSWorkspace.shared.runningApplications.contains {
             $0.bundleIdentifier == AppState.codexAppBundleId
         }
@@ -193,10 +200,11 @@ extension AppState {
               codexAppServerReconnectTask == nil else { return }
 
         codexAppServerReconnectTask = Task { @MainActor [weak self] in
-            var delay: UInt64 = 500_000_000
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: delay)
+                guard let attempts = self?.codexAppServerReconnectAttempts else { return }
+                try? await Task.sleep(nanoseconds: Self.codexAppServerReconnectDelay(afterAttempts: attempts))
                 guard !Task.isCancelled, let self else { return }
+                self.codexAppServerReconnectAttempts += 1
                 guard self.codexAppServerObservers != nil else {
                     self.codexAppServerReconnectTask = nil
                     return
@@ -214,9 +222,30 @@ extension AppState {
                     self.codexAppServerReconnectTask = nil
                     return
                 }
-                delay = min(delay * 2, 10_000_000_000)
             }
         }
+    }
+
+    /// The wait before reconnect attempt `attempts + 1`: half a second,
+    /// doubling to ten.
+    nonisolated static func codexAppServerReconnectDelay(afterAttempts attempts: Int) -> UInt64 {
+        let halfSecond: UInt64 = 500_000_000
+        return min(halfSecond << UInt64(min(max(attempts, 0), 5)), 10_000_000_000)
+    }
+
+    /// A connection that lasted this long was a working one.
+    nonisolated static let codexAppServerStableConnectionSeconds: TimeInterval = 30
+
+    /// The attempts to count after a connection that lasted `connectedFor`.
+    /// Only one that held starts the backoff over. Connecting looks like it
+    /// worked at first (a spawned app-server starts, a daemon socket is
+    /// there), so counting every connection as a success started the backoff
+    /// over at half a second each time one then failed, for as long as Codex
+    /// runs: a daemon that crashed and left its socket (refused, given up
+    /// after five seconds), an upgrade it rejects, an app-server that exits
+    /// on launch.
+    nonisolated static func codexAppServerReconnectAttempts(after attempts: Int, connectedFor: TimeInterval) -> Int {
+        connectedFor >= codexAppServerStableConnectionSeconds ? 0 : attempts
     }
 
     static func codexAppServerExecutableURL(
@@ -252,6 +281,8 @@ extension AppState {
     private func stopCodexAppServerClient() {
         codexAppServerReconnectTask?.cancel()
         codexAppServerReconnectTask = nil
+        codexAppServerReconnectAttempts = 0
+        codexAppServerConnectedAt = nil
         let client = codexAppServerClient
         codexAppServerClient = nil
         codexDesktopQuestionSubscriptions = nil
