@@ -187,36 +187,39 @@ final class SessionListOrderingTests: XCTestCase {
         XCTAssertEqual(state.sessionListOrder(desktopOnly: true), ["desktop", "codex"])
     }
 
-    /// With the list open, an approval is normally answered inline. A session
-    /// the list leaves out has no row to answer from: its card must open, or
-    /// the tool call waits for nobody.
-    func testApprovalForAHiddenSessionStillOpensItsCard() async throws {
+    /// A session the switch leaves out still shows while it needs you: with
+    /// the list open, its approval is answered inline like any other's. It
+    /// must not depend on a card opening by itself: with auto-expand off, a
+    /// hidden session's request had neither a row nor a card.
+    func testAHiddenSessionIsListedWhileItNeedsYou() async throws {
         let defaults = UserDefaults.standard
         let keys = [SettingsKey.listOnlyClaudeDesktopSessions, SettingsKey.autoExpandOnPermission, SettingsKey.smartSuppress]
         let saved = keys.map { defaults.object(forKey: $0) }
         defer { for (key, value) in zip(keys, saved) { defaults.set(value, forKey: key) } }
-        defaults.set(true, forKey: SettingsKey.autoExpandOnPermission)
+        defaults.set(false, forKey: SettingsKey.autoExpandOnPermission)
         defaults.set(false, forKey: SettingsKey.smartSuppress)
+        defaults.set(true, forKey: SettingsKey.listOnlyClaudeDesktopSessions)
 
         let state = AppState()
-        var desktop = session(.waitingApproval)
+        var desktop = session(.idle, prompt: "p")
         desktop.claudeDesktopSessionId = "local_0123"
-        state.sessions = ["cli": session(.waitingApproval), "desktop": desktop]
+        state.sessions = ["cli": session(.running), "desktop": desktop]
+        XCTAssertEqual(state.sessionListOrder(), ["desktop"], "working, the terminal session stays off the list")
+
         let release = await DemoRequests.enqueuePermission(state, event: try DemoRequests.hookEvent([
             "hook_event_name": "PermissionRequest", "session_id": "cli", "tool_name": "Bash",
             "tool_input": ["command": "ls"],
         ]))
         defer { release() }
 
-        defaults.set(false, forKey: SettingsKey.listOnlyClaudeDesktopSessions)
+        XCTAssertEqual(state.sessionListOrder(), ["cli", "desktop"], "waiting on you, it heads the list")
         state.surface = .sessionList
         XCTAssertTrue(state.showNextPending())
-        XCTAssertEqual(state.surface, .sessionList, "listed: answered inline")
+        XCTAssertEqual(state.surface, .sessionList, "answered inline, as any listed session's")
 
-        defaults.set(true, forKey: SettingsKey.listOnlyClaudeDesktopSessions)
-        XCTAssertFalse(state.sessionListOrder().contains("cli"))
-        XCTAssertTrue(state.showNextPending())
-        XCTAssertEqual(state.surface, .approvalCard(sessionId: "cli"), "hidden from the list: its card opens")
+        state.sessions["cli"]?.status = .waitingQuestion
+        release()
+        XCTAssertEqual(state.sessionListOrder().first, "cli", "a wait the island can't answer still shows it")
     }
 
     // MARK: - Held order

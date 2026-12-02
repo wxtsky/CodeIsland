@@ -167,6 +167,22 @@ enum SessionListOrdering {
         return session.claudeDesktopSessionId != nil
             || session.termBundleId == AppState.claudeDesktopBundleId
     }
+
+    /// The sessions the expanded list shows. With `desktopOnly`, a session
+    /// `isListed` leaves out still shows while it needs the user — a request
+    /// of its waits (`requestSessionIds`) or it waits on one elsewhere — so
+    /// it is answered in the list like any other, whatever opens by itself.
+    static func listedIds(
+        _ sessions: [String: SessionSnapshot],
+        desktopOnly: Bool,
+        requestSessionIds: Set<String>
+    ) -> Set<String> {
+        guard desktopOnly else { return Set(sessions.keys) }
+        return Set(sessions.compactMap { id, session in
+            isListed(session, desktopOnly: true) || requestSessionIds.contains(id) || SessionCardStatus(session) == .needsYou
+                ? id : nil
+        })
+    }
 }
 
 /// "Group by status" sections.
@@ -303,17 +319,16 @@ extension AppState {
             permissionSessionIds: permissionQueue.map { $0.event.sessionId ?? "default" },
             questionSessionIds: questionQueue.map { $0.event.sessionId ?? "default" }
         )
-        let listed = desktopOnly
-            ? sessions.filter { SessionListOrdering.isListed($0.value, desktopOnly: true) }
-            : sessions
-        return SessionListOrdering.order(listed, requestRank: rank)
+        guard desktopOnly else { return SessionListOrdering.order(sessions, requestRank: rank) }
+        let listed = listedSessionIds(desktopOnly: true)
+        return SessionListOrdering.order(sessions.filter { listed.contains($0.key) }, requestRank: rank)
     }
 
-    /// Whether the expanded list shows this session, so a request from it
-    /// can be answered there. One it leaves out needs its own card.
-    func isInSessionList(_ sessionId: String) -> Bool {
-        guard let session = sessions[sessionId] else { return true }
-        return SessionListOrdering.isListed(session, desktopOnly: Self.listsOnlyClaudeDesktopSessions())
+    /// The sessions the expanded list shows (`SessionListOrdering.listedIds`).
+    func listedSessionIds(desktopOnly: Bool = AppState.listsOnlyClaudeDesktopSessions()) -> Set<String> {
+        let requests = permissionQueue.map { $0.event.sessionId ?? "default" }
+            + questionQueue.map { $0.event.sessionId ?? "default" }
+        return SessionListOrdering.listedIds(sessions, desktopOnly: desktopOnly, requestSessionIds: Set(requests))
     }
 }
 
