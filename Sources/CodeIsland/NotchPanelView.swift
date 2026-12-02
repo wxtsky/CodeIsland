@@ -3119,9 +3119,8 @@ private struct SessionListView: View {
             }
         }
         .padding(.vertical, 4)
-        // Measure at the offered width even when the document view still has
-        // the previous height. The measurement drives the scrollable extent.
-        .fixedSize(horizontal: false, vertical: onlySessionId == nil)
+        // The same in both branches: inside the scroll view the content still
+        // lays out at its natural height, so switching never flips it back.
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
         // Cards needing you sort to the top — but not while the pointer is on
         // the list, where a card moving would put another under the cursor
