@@ -274,7 +274,7 @@ Gateway 聊天（Telegram、Discord、Slack、WhatsApp、邮件等，以及 API 
 
 <br>
 
-DSH 原生支持插件，CodeIsland 不会写入 hook。[dsh-island](https://github.com/cdxiaodong/dsh-island) 插件会监听 DSH 的内置事件，并把它们写到指定的 Unix socket；它默认还会拉起自己的 macOS 菜单栏面板。只接 CodeIsland 时，要把 socket 指向 CodeIsland 并关掉那个面板。
+DSH 原生支持插件，CodeIsland 不会写入 hook。[dsh-island](https://github.com/cdxiaodong/dsh-island) 插件会监听 DSH 的内置事件（包括审批请求），并把它们写到 CodeIsland 的 socket，DSH 的工具调用可以直接在刘海上允许或拒绝。插件从 0.2 版起还会拉起自己的 macOS 菜单栏面板，事件改为发给那个面板；要接 CodeIsland，得把 socket 指向 CodeIsland 并关掉那个面板。
 
 DeepSeek Harness Desktop 使用 `desktop` profile。先启动一次 Desktop 完成初始化，再完全退出，然后用 Desktop 菜单「管理 dsh 命令…」安装的 `dsh` 命令装插件（npm 安装的 `dsh` 不能管理这个 profile）：
 
@@ -282,16 +282,17 @@ DeepSeek Harness Desktop 使用 `desktop` profile。先启动一次 Desktop 完�
 dsh plugin --profile desktop add github:cdxiaodong/dsh-island
 ```
 
-接着在 `$DSH_HOME/profiles/desktop/cordis.patch.yml`（默认是 `~/.dsh/profiles/desktop/cordis.patch.yml`）追加：
+接着在 `$DSH_HOME/profiles/desktop/cordis.patch.yml`（默认是 `~/.dsh/profiles/desktop/cordis.patch.yml`）追加下面这段，然后重启 DSH：
 
 ```yaml
 - id: dsh-island
+  name: dsh-island
   config:
     socketPath: /tmp/codeisland-<uid>.sock
     autoLaunchPanel: false
 ```
 
-`<uid>` 用 `id -u` 查；其他 DSH profile 把安装命令和 patch 路径里的 `desktop` 换成对应名字即可。先启动 CodeIsland 再启动 DSH：审批由刘海处理，没有监听方时事件会被丢弃。CodeIsland 通过 `~/.dsh`（或 `$DSH_HOME`）判断 DSH 是否安装，无法检查插件是否已经配置。
+`<uid>` 用 `id -u` 查；其他 DSH profile 把安装命令和 patch 路径里的 `desktop` 换成对应名字即可。`autoLaunchPanel: false` 防止 CodeIsland 还没启动时插件把自己的面板开在 CodeIsland 的 socket 上。先启动 CodeIsland 再启动 DSH：审批由刘海处理，没有监听方时事件会被丢弃。在刘海上一直没有回答的审批，五分钟后（插件的 `approvalTimeoutMs`）会交回给 DSH 自己的审批弹窗。CodeIsland 通过 `~/.dsh`（或 `$DSH_HOME`）判断 DSH 是否安装，无法检查插件是否已经配置。
 
 </details>
 

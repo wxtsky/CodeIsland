@@ -274,7 +274,7 @@ Gateway chats (Telegram, Discord, Slack, WhatsApp, email and the rest, and the A
 
 <br>
 
-DSH is plugin-native, so CodeIsland installs no hooks. The [dsh-island](https://github.com/cdxiaodong/dsh-island) plugin listens to DSH's built-in events and can send them to CodeIsland's hook socket. Its default setup also launches its own macOS menu-bar panel; to use CodeIsland only, point the plugin at CodeIsland and disable that panel.
+DSH is plugin-native, so CodeIsland installs no hooks. The [dsh-island](https://github.com/cdxiaodong/dsh-island) plugin listens to DSH's built-in events, its approval requests included, and can send them to CodeIsland's hook socket, so you can allow or deny a DSH tool call from the island. Since its version 0.2 the plugin also launches a macOS menu-bar panel of its own and sends its events there; to use CodeIsland, point the plugin at CodeIsland and turn that panel off.
 
 DeepSeek Harness Desktop uses the `desktop` profile. Launch the app once to initialize it, quit it fully, then install the plugin with the `dsh` command installed from Desktop's **Manage dsh Command…** menu (the npm-installed `dsh` cannot manage this profile):
 
@@ -282,16 +282,17 @@ DeepSeek Harness Desktop uses the `desktop` profile. Launch the app once to init
 dsh plugin --profile desktop add github:cdxiaodong/dsh-island
 ```
 
-Append this to `$DSH_HOME/profiles/desktop/cordis.patch.yml` (`~/.dsh/profiles/desktop/cordis.patch.yml` by default):
+Append this to `$DSH_HOME/profiles/desktop/cordis.patch.yml` (`~/.dsh/profiles/desktop/cordis.patch.yml` by default), then restart DSH:
 
 ```yaml
 - id: dsh-island
+  name: dsh-island
   config:
     socketPath: /tmp/codeisland-<uid>.sock
     autoLaunchPanel: false
 ```
 
-Replace `<uid>` with the output of `id -u`. For another DSH profile, use that profile name in both the install command and the patch path. Start CodeIsland before DSH: approvals are answered on the island, and events with no listener are dropped. CodeIsland detects DSH through `~/.dsh` (or `$DSH_HOME`) but cannot verify that the plugin is installed.
+Replace `<uid>` with the output of `id -u`. For another DSH profile, use that profile name in both the install command and the patch path. `autoLaunchPanel: false` keeps the plugin from starting its own panel on CodeIsland's socket when CodeIsland isn't running yet. Start CodeIsland before DSH: approvals are answered on the island, and events with no listener are dropped. An approval you leave unanswered on the island goes back to DSH's own prompt after five minutes (the plugin's `approvalTimeoutMs`). CodeIsland detects DSH through `~/.dsh` (or `$DSH_HOME`) but cannot verify that the plugin is installed.
 
 </details>
 
