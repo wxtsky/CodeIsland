@@ -42,6 +42,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
         ProcessInfo.processInfo.disableAutomaticTermination("CodeIsland must stay running")
         ProcessInfo.processInfo.disableSuddenTermination()
+        // Restored sessions can already be working; acquire before discovery fills them in.
+        KeepAwakeAssertionController.shared.configure(mode: SettingsManager.shared.keepAwakeMode)
         // Pre-set app icon so Dock/menu bar use the packaged bundle icon.
         NSApp.applicationIconImage = SettingsWindowController.bundleAppIcon()
         SettingsWindowController.shared.appState = appState
@@ -242,6 +244,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         // Nothing was started; what is on disk is the other island's.
         guard !standingAside else { return }
+        KeepAwakeAssertionController.shared.stop()
         hookRecoveryTimer?.invalidate()
         teardownGlobalShortcut()
         appState.saveSessions()

@@ -133,6 +133,7 @@ struct DiagnosticsExporter {
                 "maxVisibleSessions": UserDefaults.standard.integer(forKey: SettingsKey.maxVisibleSessions),
                 "mascotSpeed": UserDefaults.standard.integer(forKey: SettingsKey.mascotSpeed),
                 "displayChoice": UserDefaults.standard.string(forKey: SettingsKey.displayChoice) ?? "auto",
+                "keepAwakeMode": UserDefaults.standard.string(forKey: SettingsKey.keepAwakeMode) ?? SettingsDefaults.keepAwakeMode,
             ],
         ]
     }
