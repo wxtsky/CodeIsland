@@ -141,17 +141,13 @@
 </tr>
 </table>
 
-**同样支持：** Trae CN、Trae CLI / Trae CLI Next、Qoder CN、Qoder App、QoderWork 与 Qoder CLI、Cursor CLI、CodeBuddy CN、Claude Desktop（Code 标签页与 [Cowork](#cowork)）、ZCode。其他使用 Claude 风格 hook 的工具，可以在 设置 → Hooks 里添加为**自定义 CLI**。
+**同样支持：** Trae CN、Trae CLI / Trae CLI Next、Qoder CN、Qoder App、QoderWork 与 Qoder CLI、Cursor CLI、CodeBuddy CN、Claude Desktop（Code 标签页与 [Cowork](#cowork)）、[Gemini 桌面端](#gemini-desktop)、ZCode。其他使用 Claude 风格 hook 的工具，可以在 设置 → Hooks 里添加为**自定义 CLI**。
 
 **多个账号？** 在 **设置 → Hooks** 里登记额外的 Claude Code、Codex、Grok 配置目录（比如第二个 `CLAUDE_CONFIG_DIR`），每个目录单独安装 hook、单独显示状态，会话、transcript 和用量统计都会覆盖到。
 
 **知道它跑在哪：** 运行在 **tmux**、**zellij**、**Herdr** 或 **T3 Code** 里的会话，终端徽标旁会多一个标签，点击跳转会直达对应的面板或线程。
 
 **审批与提问：** hook 会等待决定的工具，都能直接在刘海上批准或回答——Claude Code、Codex、Gemini CLI、Qoder、Qwen Code、Trae CLI Next、ZCode、OpenCode、MiMo Code / Xiaomi MiMo、Pi / Oh My Pi、DeepSeek Harness 等；MiniMax Code CLI 限 mcode 允许 hook 等待的 10 秒内。hook 无法回传决定的工具（Google Antigravity、AiWork）以只读方式显示，审批仍在它们自己的界面里完成。
-
-**Gemini 桌面端（macOS）**。在设置 → Hooks 中启用 Gemini Desktop，并为 CodeIsland 开启辅助功能权限。收起的灵动岛和展开的任务卡片都会优先显示 Gemini 对话名称。当前对话生成回复时会显示运行状态，完成卡片可预览最多 600 个字符的助手回复。侧栏中带任务状态的后台对话也可显示完成提醒。后台对话的正文不可读时，卡片显示完成状态。CodeIsland 在本机读取这些控件，不会切换当前对话。
-
-要让面板在鼠标移入时立即展开，可在设置 → 行为中将悬停展开延迟设为 **0.00 秒**。选用紧凑会话列表还可以减少展开时需要排版的文字，完成卡片仍显示回复。
 
 <details>
 <summary><b>各集成安装在哪里</b></summary>
@@ -308,6 +304,16 @@ Cowork 跑在 Claude Desktop 的沙盒里，hook 不会触发，所以 CodeIslan
 
 </details>
 
+<a name="gemini-desktop"></a>
+<details>
+<summary><b>Gemini 桌面端</b></summary>
+
+<br>
+
+Google 的 Gemini Mac 版不运行 hook，所以 CodeIsland 改为通过 macOS 辅助功能读取它的窗口：只读，只在本机进行，也不会切换你正在看的对话。在 **设置 → Hooks → Gemini Desktop** 中打开，并在 系统设置 → 隐私与安全性 → 辅助功能 中允许 CodeIsland；缺少这项权限时设置页会提示。当前打开的对话会有自己的卡片，显示标题和实时状态，回复完成后弹出完成卡片，可预览最多 600 个字符的回复（如果设置了手机或群聊推送，它会和其他智能体的回复一样被推送）。后台任务通过侧栏徽标报告进度，需要你输入的任务会在卡片上显示等待中，直到你在 Gemini 里回复。点击卡片会把 Gemini 调到前台。无论 Gemini 使用哪种界面语言都能识别；Gemini 没有运行时不做任何读取。
+
+</details>
+
 <a name="push"></a>
 <details>
 <summary><b>推送到手机和群聊</b></summary>
@@ -343,7 +349,7 @@ CodeIsland 往每个工具自己的配置里装一个轻量 hook。工具触发�
 | **声音** | 按事件的 8-bit 音效、音量、静默时段、离开时自动静音 |
 | **快捷键** | 全局快捷键：开关面板、批准、拒绝、始终允许、跳过、跳转 |
 | **远程** | SSH 主机及每台主机的目录过滤 |
-| **Hooks** | 各工具安装状态、重新安装 / 卸载、额外配置目录、Claude Desktop Cowork、自定义 CLI |
+| **Hooks** | 各工具安装状态、重新安装 / 卸载、额外配置目录、Claude Desktop Cowork、Gemini 桌面端、自定义 CLI |
 | **Buddy** | iPhone / Apple Watch 配对、ESP32 硬件桌宠 |
 | **关于** | 版本、本版本更新说明、检查更新、导出诊断信息 |
 
