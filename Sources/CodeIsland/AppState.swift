@@ -1597,7 +1597,7 @@ final class AppState {
         readProviderTitle(
             ProviderTitleLookup(
                 sessionId: lookupSessionId, provider: session.source, cwd: session.cwd,
-                transcriptPath: session.transcriptPath),
+                transcriptPath: session.transcriptPath, claudeDesktopSessionId: session.claudeDesktopSessionId),
             for: trackedSessionId
         )
     }

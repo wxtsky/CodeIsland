@@ -21,6 +21,7 @@ enum SessionTitleStore {
         provider: String,
         cwd: String? = nil,
         transcriptPath: String? = nil,
+        claudeDesktopSessionId: String? = nil,
         desktopTitles: ClaudeDesktopTitles = .shared
     ) -> ResolvedSessionTitle? {
         switch provider {
@@ -28,9 +29,10 @@ enum SessionTitleStore {
             guard let title = codexThreadName(sessionId: sessionId) else { return nil }
             return ResolvedSessionTitle(title: title, source: .codexThreadName)
         case "claude":
-            // The Claude app's Code tab title is what its sidebar shows, renames
-            // included; a session it never ran falls back to the transcript.
-            if let title = desktopTitles.title(cliSessionId: sessionId) {
+            // A Code-tab session's title is what the Claude app's sidebar
+            // shows, renames included; any other session reads its transcript.
+            if let claudeDesktopSessionId,
+               let title = desktopTitles.title(hostSessionId: claudeDesktopSessionId, cliSessionId: sessionId) {
                 return ResolvedSessionTitle(title: title, source: .claudeDesktopTitle)
             }
             return claudeTitle(sessionId: sessionId, cwd: cwd, transcriptPath: transcriptPath)
