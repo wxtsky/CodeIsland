@@ -143,7 +143,7 @@
 
 **同样支持：** Trae CN、Trae CLI / Trae CLI Next、Qoder CN、Qoder App、QoderWork 与 Qoder CLI、Cursor CLI、CodeBuddy CN、Claude Desktop（Code 标签页与 [Cowork](#cowork)）、ZCode。其他使用 Claude 风格 hook 的工具，可以在 设置 → Hooks 里添加为**自定义 CLI**。
 
-**用 kitty 的话：** 要跳到会话所在的标签页，需要 kitty 的远程控制 socket：在 `kitty.conf` 里加上 `allow_remote_control socket-only` 和 `listen_on unix:$TMPDIR/kitty-{kitty_pid}`，然后重启 kitty。没加时点击只会把 kitty 窗口提到前台——GUI 程序自己没有可供 kitty 控制的终端。
+**用 kitty 的话：** 要跳到会话所在的标签页，需要 kitty 的远程控制 socket：在 `kitty.conf` 里加上 `allow_remote_control socket-only` 和 `listen_on unix:$TMPDIR/kitty-{kitty_pid}`，然后重启 kitty。没加时点击只会把 kitty 窗口提到前台——GUI 程序自己没有可供 kitty 控制的终端。CodeIsland 只连你自己的 `unix:` socket，不连 TCP 地址。
 
 Pi 上安装 `@juicesharp/rpiv-ask-user-question` 后，它的 `ask_user_question` 问卷也能在刘海上回答：选选项、多选或自己输入，终端里的对话框随之关闭。选项的预览内容仍只在终端显示。
 

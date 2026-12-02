@@ -1017,7 +1017,8 @@ struct TerminalActivator {
 
     // MARK: - kitty (CLI: kitten @ --to <listen_on> focus-window/focus-tab)
 
-    /// The `--to` address for a session's kitty instance.
+    /// The `--to` address for a session's kitty instance, or nil when there is
+    /// none this Mac may dial.
     ///
     /// `kitten @` finds its kitty through `--to`, then `KITTY_LISTEN_ON`, then
     /// — with neither — the *controlling terminal* of the process running it.
@@ -1028,27 +1029,47 @@ struct TerminalActivator {
     /// (captured by the hook) names the right one when several kitty instances
     /// are open. Requires the user's kitty.conf to set `listen_on` (and
     /// `allow_remote_control`); kitty creates no socket otherwise.
+    ///
+    /// Only a UNIX socket this user owns is ever used (`usableKittySocket`).
+    /// `--to` also takes `tcp:`, `ip:` and `fd:` addresses, and a hook's
+    /// value is whatever its payload says: taken as it came, a payload could
+    /// have a click — or a visibility check nobody clicked for — connect
+    /// CodeIsland anywhere. A remote session gets none at all: its kitty, its
+    /// socket and its pid are its own host's.
     static func kittyRemoteControlAddress(for session: SessionSnapshot) -> String? {
-        func trimmed(_ value: String?) -> String? {
-            guard let value = value?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  !value.isEmpty else { return nil }
-            return value
-        }
-        if let own = trimmed(session.kittyListenOn) { return own }
+        guard !session.isRemote else { return nil }
+        if let own = usableKittySocket(session.kittyListenOn) { return own }
         // The hook only carries the address when the agent's side knows the
         // key: a pi extension loaded before it existed keeps sending its old
         // list, and a card restored from an older build never had it. The CLI
         // process's own environment still names the kitty instance it runs in,
         // so read it there. That read needs no hook, no extension reload, and
         // no particular order of app, kitty and CLI start.
-        if !session.isRemote,
-           let pid = session.cliPid, pid > 1,
+        if let pid = session.cliPid, pid > 1,
            ProcessTable.isLiveProcess(ProcessIdentity(pid: pid, startTime: session.cliStartTime)),
-           let fromCLI = trimmed(ProcessTable.environment(for: pid, keys: ["KITTY_LISTEN_ON"])?["KITTY_LISTEN_ON"]) {
-            return fromCLI
+           let environment = ProcessTable.environment(for: pid, keys: ["KITTY_LISTEN_ON"]) {
+            // Read in full, it answers for this session's kitty: its socket, or
+            // none to drive. The app's own address below may be another
+            // instance's, where this session's window id names another window.
+            return usableKittySocket(environment["KITTY_LISTEN_ON"])
         }
         // A CodeIsland started from inside a socket-enabled kitty inherits it.
-        return trimmed(ProcessInfo.processInfo.environment["KITTY_LISTEN_ON"])
+        return usableKittySocket(ProcessInfo.processInfo.environment["KITTY_LISTEN_ON"])
+    }
+
+    /// `address` when it names a UNIX socket this user owns: what kitty's
+    /// `listen_on` creates, written into `KITTY_LISTEN_ON` as
+    /// `unix:/absolute/path`. Nil for anything else — a `tcp:` or `ip:`
+    /// address; an `fd:` one, which names a descriptor in that window's
+    /// process, not one CodeIsland holds; an abstract name (Linux only); a
+    /// relative path; or a path that is not this user's socket: gone with its
+    /// kitty, a file, a symlink, or another user's.
+    static func usableKittySocket(_ address: String?) -> String? {
+        guard let address = address?.trimmingCharacters(in: .whitespacesAndNewlines),
+              address.hasPrefix("unix:"), !address.contains("\0") else { return nil }
+        let path = String(address.dropFirst("unix:".count))
+        guard path.hasPrefix("/"), SocketPath.holder(of: path) == .thisUser else { return nil }
+        return address
     }
 
     private static func activateKitty(session: SessionSnapshot) {
@@ -1064,8 +1085,9 @@ struct TerminalActivator {
             // Prefer window ID for precise switching. focus-window also selects the
             // tab holding that window and raises its OS window, and the id is the
             // session's KITTY_WINDOW_ID, which is what `--match id:` compares.
-            if let windowId = session.kittyWindowId?.trimmingCharacters(in: .whitespacesAndNewlines),
-               !windowId.isEmpty {
+            // kitty's ids are numbers: anything else would be read as more of
+            // the match expression.
+            if let windowId = kittyWindowNumber(session.kittyWindowId) {
                 _ = runProcess(bin, args: to + ["focus-window", "--match", "id:\(windowId)"])
                 return
             }
@@ -1077,6 +1099,13 @@ struct TerminalActivator {
                 _ = runProcess(bin, args: to + ["focus-tab", "--match", "title:\(kittyMatchLiteral(source))"])
             }
         }
+    }
+
+    /// The session's kitty window id as kitty's `id:` match takes it.
+    static func kittyWindowNumber(_ windowId: String?) -> Int? {
+        guard let value = windowId?.trimmingCharacters(in: .whitespacesAndNewlines),
+              let number = Int(value), number > 0 else { return nil }
+        return number
     }
 
     /// kitty's match expressions are regular expressions, so a folder name with
