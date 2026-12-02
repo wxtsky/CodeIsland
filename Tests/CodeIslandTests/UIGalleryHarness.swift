@@ -335,7 +335,10 @@ enum GallerySettings {
         for key in keys where key != SettingsKey.appLanguage {
             UserDefaults.standard.removeObject(forKey: key)
         }
-        if theme != .standard { UserDefaults.standard.set(theme.rawValue, forKey: SettingsKey.islandTheme) }
+        // In both stores: the panel's own fill and identity read the setting
+        // through `defaultAppStorage` (the suite), its colours through
+        // `Palette.current` (the standard defaults).
+        if theme != .standard { set(theme.rawValue, SettingsKey.islandTheme) }
     }
 
     /// `suiteOnly` keeps a key out of the standard defaults — the quota
