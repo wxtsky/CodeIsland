@@ -113,7 +113,9 @@ final class RetainedPanelLifecycleTests: XCTestCase {
         let host = install(Text("shake"))
         let task = Task { await JumpAnimationHelper.runShake(offset: offset) }
         defer { task.cancel() }
-        pump(host, for: 0.01)
+        // Until the shake has started; a busy Mac can take more than 10 ms.
+        let started = Date()
+        while writes.isEmpty, Date().timeIntervalSince(started) < 2 { pump(host, for: 0.005) }
         XCTAssertFalse(writes.isEmpty)
         task.cancel()
         let beforeReset = writes.count
@@ -349,6 +351,24 @@ final class RetainedPanelLifecycleTests: XCTestCase {
         defer { panel.close() }
         panel.settle()
         XCTAssertGreaterThan(try panel.gapUnderPanel(), 0, "the session list runs off the bottom of the window")
+    }
+
+    func testCardsComeBackAtTheirSizeAfterCollapsing() throws {
+        // Adapted from #398 (@JFSAS): a list kept across openings must open
+        // again exactly as it closed, and collapse to the bar.
+        let panel = try RealPanel(sessions: 3, notchHeight: 32)
+        defer { panel.close() }
+        panel.state.surface = .sessionList
+        panel.settle()
+        let expandedGap = try panel.gapUnderPanel()
+        XCTAssertGreaterThan(expandedGap, 0)
+        panel.state.surface = .collapsed
+        panel.settle()
+        XCTAssertEqual(try panel.gapUnderPanel(), panel.height - 32, accuracy: 2)
+        panel.state.surface = .sessionList
+        panel.settle()
+        XCTAssertEqual(try panel.gapUnderPanel(), expandedGap, accuracy: 1,
+                       "the list came back at a different size")
     }
 
     // MARK: - The real panel
