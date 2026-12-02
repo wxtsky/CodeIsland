@@ -103,11 +103,6 @@ final class CLIProcessResolverTests: XCTestCase {
         executablePath: "/Applications/ChatGPT.app/Contents/MacOS/ChatGPT",
         bundleIdentifier: "com.openai.codex"
     )
-    private let aperitif = ProcessAncestor(
-        pid: 850,
-        executablePath: "/Applications/ChatGPT.app/Contents/Frameworks/Codex Framework.framework/Versions/158.0.8127.37/Helpers/Codex (Aperitif).app/Contents/MacOS/Codex (Aperitif)",
-        bundleIdentifier: "com.openai.codex"
-    )
     private let zsh = ProcessAncestor(pid: 850, executablePath: "/bin/zsh", arguments: ["-zsh"])
     private let terminal = ProcessAncestor(
         pid: 700,
@@ -214,15 +209,22 @@ final class CLIProcessResolverTests: XCTestCase {
         XCTAssertEqual(CLIProcessResolver.codexBundledProcessRole(ancestry: chain), .session)
     }
 
+    /// The process ChatGPT 26.1117 starts its app-server from, as `ps` shows
+    /// it: the Node-service utility, run from `Codex (Aperitif).app`.
+    private var aperitif: ProcessAncestor { chatGPTHelper(nodeServiceArguments) }
+
     func testAperitifAppServerIsDesktopHost() {
         let chain = [bundledCodex(desktopArguments), aperitif]
         XCTAssertEqual(CLIProcessResolver.codexBundledProcessRole(ancestry: chain), .desktopHost)
 
+        // As with the main executable, the parent decides, not where the
+        // Codex binary it started lives.
         let anotherApp = ProcessAncestor(
             pid: 901, executablePath: "/Applications/Codex.app/Contents/Resources/codex",
             arguments: desktopArguments, bundleIdentifier: "com.openai.codex"
         )
-        XCTAssertEqual(CLIProcessResolver.codexBundledProcessRole(ancestry: [anotherApp, aperitif]), .session)
+        XCTAssertEqual(CLIProcessResolver.codexBundledProcessRole(ancestry: [anotherApp, aperitif]), .desktopHost)
+        XCTAssertEqual(CLIProcessResolver.codexBundledProcessRole(ancestry: [anotherApp, chatGPT]), .desktopHost)
         XCTAssertEqual(CLIProcessResolver.codexBundledProcessRole(ancestry: [bundledCodex(["codex", "exec"]), aperitif]), .session)
     }
 
