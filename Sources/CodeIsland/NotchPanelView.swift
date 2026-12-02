@@ -3159,6 +3159,8 @@ private struct SessionListView: View, Equatable {
         let snapshot = isHidden ? hiddenSnapshot : nil
         // Compute once per render — groupedSessions, totalCount, needsScroll
         let groups = snapshot?.groups ?? groupedSessions
+        // Observe the dictionary once. Each card can then compare its own
+        // snapshot when another session sends a tool or transcript update.
         let sessions = snapshot?.sessions ?? appState.sessions
         let totalSessionCount = groups.reduce(0) { $0 + $1.ids.count }
         let density = self.density
@@ -3219,6 +3221,7 @@ private struct SessionListView: View, Equatable {
                             compactStatusWidth: compactColumns.status,
                             markedForRemoval: marked
                         )
+                        .equatable()
                         .opacity(marked ? 0.6 : 1)
                         .accessibilityHint(marked ? Text(L10n.shared["remove_idle_sessions_marked"]) : Text(""))
                     }
@@ -4580,7 +4583,7 @@ func approvalInlineSummary(tool: String, toolDescription: String?, toolInput: [S
     return nil
 }
 
-private struct SessionCard: View {
+private struct SessionCard: View, Equatable {
     var appState: AppState
     let sessionId: String
     let session: SessionSnapshot
@@ -4629,6 +4632,13 @@ private struct SessionCard: View {
     private var isCompactRow: Bool { density == .compact && !isCompletion }
     private var chipFontSize: CGFloat { SessionStatusChip.fontSize(content: fontSize) }
     private var buttonFontSize: CGFloat { max(10, fontSize) }
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.appState === rhs.appState && lhs.sessionId == rhs.sessionId && lhs.session == rhs.session
+            && lhs.isCompletion == rhs.isCompletion && lhs.density == rhs.density
+            && lhs.compactProjectWidth == rhs.compactProjectWidth && lhs.compactStatusWidth == rhs.compactStatusWidth
+            && lhs.markedForRemoval == rhs.markedForRemoval
+    }
 
     /// What the card's live row shows: the running tool, or that the model is
     /// thinking. A card waiting on you shows its request instead, so only a

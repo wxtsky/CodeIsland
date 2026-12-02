@@ -209,6 +209,42 @@ final class CLIProcessResolverTests: XCTestCase {
         XCTAssertEqual(CLIProcessResolver.codexBundledProcessRole(ancestry: chain), .session)
     }
 
+    /// The process ChatGPT 26.1117 starts its app-server from, as `ps` shows
+    /// it: the Node-service utility, run from `Codex (Aperitif).app`.
+    private var aperitif: ProcessAncestor { chatGPTHelper(nodeServiceArguments) }
+
+    func testAperitifAppServerIsDesktopHost() {
+        let chain = [bundledCodex(desktopArguments), aperitif]
+        XCTAssertEqual(CLIProcessResolver.codexBundledProcessRole(ancestry: chain), .desktopHost)
+
+        // As with the main executable, the parent decides, not where the
+        // Codex binary it started lives.
+        let anotherApp = ProcessAncestor(
+            pid: 901, executablePath: "/Applications/Codex.app/Contents/Resources/codex",
+            arguments: desktopArguments, bundleIdentifier: "com.openai.codex"
+        )
+        XCTAssertEqual(CLIProcessResolver.codexBundledProcessRole(ancestry: [anotherApp, aperitif]), .desktopHost)
+        XCTAssertEqual(CLIProcessResolver.codexBundledProcessRole(ancestry: [anotherApp, chatGPT]), .desktopHost)
+        XCTAssertEqual(CLIProcessResolver.codexBundledProcessRole(ancestry: [bundledCodex(["codex", "exec"]), aperitif]), .session)
+    }
+
+    func testAperitifHooksUseTheDesktopCardKey() throws {
+        let ancestry = [bundledCodex(desktopArguments), aperitif].map { process in
+            HookIntake.Ancestor(
+                pid: process.pid, executablePath: process.executablePath,
+                arguments: { process.arguments }, bundleIdentifier: { process.bundleIdentifier }
+            )
+        }
+        for environment in [[:], ["__CFBundleIdentifier": "com.openai.codex.helper"]] {
+            var intake = try XCTUnwrap(HookIntake(
+                stdin: ["session_id": "desktop-thread", "hook_event_name": "UserPromptSubmit"],
+                facts: .init(sourceTag: "codex", environment: environment, parentPID: 900, ancestry: ancestry)
+            ))
+            intake.addTerminalContext()
+            XCTAssertEqual(HookEvent(json: intake.payload)?.sessionId, "codexapp:desktop-thread")
+        }
+    }
+
     /// The same binary also runs Codex CLI from a terminal (ChatGPT's
     /// `codex-cli/bin/codex` launcher), from ChatGPT's own terminal, where
     /// `exec codex` leaves ChatGPT as the direct parent, and as the app-server

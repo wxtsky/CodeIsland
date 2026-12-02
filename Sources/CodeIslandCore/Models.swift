@@ -251,7 +251,13 @@ public enum CLIProcessResolver {
         return immediateParentPID
     }
 
-    /// `_term_bundle` for a Codex hook that reached the bridge without one.
+    /// The bundle id of ChatGPT's helper apps: in ChatGPT 26.1120
+    /// `Codex (Aperitif).app`, `Codex (Service).app` and both GPU helpers
+    /// declare it. A Codex hook that inherited it is no terminal's, so its
+    /// ancestry decides whether it belongs to Desktop.
+    public static let codexHelperBundleIdentifier = "com.openai.codex.helper"
+
+    /// `_term_bundle` for a Codex hook that reached the bridge without the Desktop app's bundle.
     /// ChatGPT starts Codex Desktop's app-server
     /// (`ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex`)
     /// without `__CFBundleIdentifier`, so its hooks were keyed as a CLI
@@ -835,7 +841,7 @@ public struct HookEvent {
     }
 }
 
-public struct SubagentState: Sendable {
+public struct SubagentState: Equatable, Sendable {
     public let agentId: String
     public let agentType: String
     public var status: AgentStatus = .running
@@ -867,7 +873,7 @@ public struct SubagentState: Sendable {
     }
 }
 
-public struct ToolHistoryEntry: Identifiable, Sendable {
+public struct ToolHistoryEntry: Equatable, Identifiable, Sendable {
     public let id = UUID()
     public let tool: String
     public let description: String?
@@ -884,7 +890,7 @@ public struct ToolHistoryEntry: Identifiable, Sendable {
     }
 }
 
-public struct ChatMessage: Identifiable, Sendable {
+public struct ChatMessage: Equatable, Identifiable, Sendable {
     public let id = UUID()
     public let isUser: Bool
     public let text: String
