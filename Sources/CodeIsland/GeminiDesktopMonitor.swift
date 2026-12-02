@@ -381,32 +381,56 @@ enum GeminiDesktop {
         }
     }
 
-    /// All AX calls run on the monitor's utility task. Traverse the window
-    /// chrome and the tail of the transcript; never walk the message history.
-    struct Reader {
+    /// Reads one Gemini process, on the monitor's utility task. It traverses
+    /// the window chrome and the tail of the transcript, never the message
+    /// history.
+    ///
+    /// Each read waits at most `callTimeout`, set on every element: a timeout
+    /// set on the application element covers that element only, so its
+    /// windows and their children waited the system's default six seconds
+    /// apiece. After the first read that doesn't complete (a busy or hung
+    /// Gemini), or once a poll has run `pollBudget`, the rest of the poll
+    /// returns at once and the poll reports nothing rather than a half-read
+    /// window.
+    final class Reader {
+        static let callTimeout: Float = 0.25
+        static let pollBudget: TimeInterval = 1.5
+
         let labels: Labels
+        private var deadline = Date.distantPast
+        private var abandoned = false
+
+        init(labels: Labels) {
+            self.labels = labels
+        }
+
         func read(pid: pid_t) -> [String: Chat]? {
-            let app = AXUIElementCreateApplication(pid)
-            AXUIElementSetMessagingTimeout(app, 0.25)
-            guard let windows: [AXUIElement] = app.ax("AXWindows") else { return nil }
+            deadline = Date().addingTimeInterval(Self.pollBudget)
+            abandoned = false
+            let chats = readWindows(of: AXUIElementCreateApplication(pid))
+            return abandoned ? nil : chats
+        }
+
+        private func readWindows(of app: AXUIElement) -> [String: Chat]? {
+            guard let windows: [AXUIElement] = axValue(app, "AXWindows") else { return nil }
             var chats: [String: Chat] = [:]
             var ambiguous = Set<String>()
             var openTitles = Set<String>()
             for window in windows {
-                let windowTitle = window.string("AXTitle")
+                let windowTitle = axString(window, "AXTitle")
                 let title = labels.conversationTitle(windowTitle: windowTitle) ?? ""
                 var selected = Chat()
                 var transcript: [AXUIElement] = []
                 var seen = Set<String>()
                 func visit(_ element: AXUIElement, depth: Int) {
                     guard depth <= 8 else { return }
-                    let role = element.role
+                    let role = axRole(element)
                     if role == "AXOutline" {
-                        let rows: [AXUIElement] = element.ax("AXVisibleRows") ?? []
+                        let rows: [AXUIElement] = axValue(element, "AXVisibleRows") ?? []
                         for row in rows {
-                            guard let cell = row.children.first, let button = cell.children.first,
-                                  button.role == "AXButton" else { continue }
-                            let label = button.string("AXDescription")
+                            guard let cell = axChildren(row).first, let button = axChildren(cell).first,
+                                  axRole(button) == "AXButton" else { continue }
+                            let label = axString(button, "AXDescription")
                             let parsed = labels.parse(label)
                             let key = parsed?.0 ?? label
                             if !seen.insert(key).inserted { ambiguous.insert(key) }
@@ -421,15 +445,15 @@ enum GeminiDesktop {
                         return
                     }
                     if role == "AXButton" {
-                        if element.string("AXIdentifier") == "stop_button" { selected.generating = true }
-                        if let n = labels.turnNumber(element.string("AXDescription")) {
+                        if axString(element, "AXIdentifier") == "stop_button" { selected.generating = true }
+                        if let n = labels.turnNumber(axString(element, "AXDescription")) {
                             selected.turnNumber = max(selected.turnNumber ?? 0, n)
                         }
                         return
                     }
                     guard ["AXWindow", "AXGroup", "AXSplitGroup", "AXScrollArea"].contains(role) else { return }
-                    let children = element.children
-                    if let first = children.first, first.role == "AXRow" {
+                    let children = axChildren(element)
+                    if let first = children.first, axRole(first) == "AXRow" {
                         transcript = children
                         return
                     }
@@ -437,7 +461,7 @@ enum GeminiDesktop {
                 }
                 visit(window, depth: 0)
                 // Recheck identity after reading remote UI across process boundaries.
-                if window.string("AXTitle") == windowTitle && !title.isEmpty {
+                if axString(window, "AXTitle") == windowTitle && !title.isEmpty {
                     if !openTitles.insert(title).inserted { ambiguous.insert(title) }
                     let tail = readTail(transcript)
                     selected.window = CFHash(window)
@@ -454,10 +478,10 @@ enum GeminiDesktop {
         private func readTail(_ rows: [AXUIElement]) -> (turn: String?, reply: String?) {
             var reply: String?
             for row in rows.reversed().prefix(12) {
-                guard let cell = row.children.first, let group = cell.children.first else { continue }
-                let content = group.children
-                if let heading = content.first(where: { $0.role == "AXHeading" }) {
-                    let prompt = heading.string("AXDescription")
+                guard let cell = axChildren(row).first, let group = axChildren(cell).first else { continue }
+                let content = axChildren(group)
+                if let heading = content.first(where: { axRole($0) == "AXHeading" }) {
+                    let prompt = axString(heading, "AXDescription")
                     if !prompt.isEmpty { return (String(prompt.prefix(160)), reply) }
                     continue
                 }
@@ -465,35 +489,49 @@ enum GeminiDesktop {
                 // Feedback actions identify a settled assistant row. A thought,
                 // tool approval, user heading or older answer is not a preview.
                 let hasFeedback = content.contains { item in
-                    item.role == "AXGroup" && item.children.contains {
-                        $0.string("AXIdentifier").hasPrefix("thumb-up-")
+                    axRole(item) == "AXGroup" && axChildren(item).contains {
+                        axString($0, "AXIdentifier").hasPrefix("thumb-up-")
                     }
                 }
                 guard hasFeedback else { continue }
                 let body = content.first { item in
-                    let role = item.role
+                    let role = axRole(item)
                     return ["AXStaticText", "AXGroup", "AXTextArea", "AXButton"].contains(role)
-                        && (role != "AXButton" || item.string("AXIdentifier").contains("copy-button"))
-                        && !item.string("AXDescription").isEmpty
+                        && (role != "AXButton" || axString(item, "AXIdentifier").contains("copy-button"))
+                        && !axString(item, "AXDescription").isEmpty
                 }
-                let text = (body?.string("AXDescription") ?? cell.string("AXDescription"))
+                let text = axString(body ?? cell, "AXDescription")
                     .trimmingCharacters(in: .whitespacesAndNewlines)
                 if !text.isEmpty { reply = String(text.prefix(600)) }
             }
             return (nil, nil)
         }
-    }
-}
 
-private extension AXUIElement {
-    func ax<T>(_ key: String) -> T? {
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(self, key as CFString, &value) == .success else { return nil }
-        return value as? T
+        // MARK: - Bounded reads
+
+        private func axValue<T>(_ element: AXUIElement, _ key: String) -> T? {
+            guard !abandoned else { return nil }
+            guard !Task.isCancelled, Date() < deadline else {
+                abandoned = true
+                return nil
+            }
+            AXUIElementSetMessagingTimeout(element, Self.callTimeout)
+            var value: CFTypeRef?
+            switch AXUIElementCopyAttributeValue(element, key as CFString, &value) {
+            case .success:
+                return value as? T
+            case .cannotComplete, .apiDisabled:
+                abandoned = true
+                return nil
+            default:
+                return nil
+            }
+        }
+
+        private func axString(_ element: AXUIElement, _ key: String) -> String { axValue(element, key) ?? "" }
+        private func axRole(_ element: AXUIElement) -> String { axString(element, "AXRole") }
+        private func axChildren(_ element: AXUIElement) -> [AXUIElement] { axValue(element, "AXChildren") ?? [] }
     }
-    func string(_ key: String) -> String { ax(key) ?? "" }
-    var role: String { string("AXRole") }
-    var children: [AXUIElement] { ax("AXChildren") ?? [] }
 }
 
 extension GeminiDesktop {
