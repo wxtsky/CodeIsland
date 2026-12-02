@@ -3003,6 +3003,7 @@ private struct SessionListView: View {
     @AppStorage(SettingsKey.sessionListDensity) private var densityRaw = SettingsDefaults.sessionListDensity
     @AppStorage(SettingsKey.contentFontSize) private var contentFontSize = SettingsDefaults.contentFontSize
     @AppStorage(SettingsKey.showProjectName) private var showProjectName = SettingsDefaults.showProjectName
+    @AppStorage(SettingsKey.listOnlyClaudeDesktopSessions) private var desktopOnly = SettingsDefaults.listOnlyClaudeDesktopSessions
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Natural height of the session cards, scrolling or not.
     @State private var contentHeight: CGFloat = 0
@@ -3018,7 +3019,7 @@ private struct SessionListView: View {
     /// Needs-you first, then working, then the rest by recent activity —
     /// held in place while the pointer is over the list.
     private var orderedSessionIds: [String] {
-        orderFreeze.apply(appState.sessionListOrder())
+        orderFreeze.apply(appState.sessionListOrder(desktopOnly: desktopOnly))
     }
 
     private var groupedSessions: [(header: String, source: String?, ids: [String])] {
@@ -3141,12 +3142,16 @@ private struct SessionListView: View {
                 }
             }
 
-            // "Show all sessions" — hover with delay to expand
-            if onlySessionId != nil && appState.sessions.count > 1 {
-                SessionsExpandLink(count: appState.sessions.count) {
-                    withAnimation(NotchAnimation.open) {
-                        appState.surface = .sessionList
-                        appState.cancelCompletionQueue()
+            // "Show all sessions" — hover with delay to expand. It counts
+            // what the list will show ("Only list Claude Desktop sessions").
+            if let only = onlySessionId {
+                let listed = appState.listedSessionIds(desktopOnly: desktopOnly)
+                if !listed.subtracting([only]).isEmpty {
+                    SessionsExpandLink(count: listed.count) {
+                        withAnimation(NotchAnimation.open) {
+                            appState.surface = .sessionList
+                            appState.cancelCompletionQueue()
+                        }
                     }
                 }
             }
@@ -3167,7 +3172,7 @@ private struct SessionListView: View {
             thawTask = nil
             if inside {
                 orderFreeze.freeze(
-                    appState.sessionListOrder(),
+                    appState.sessionListOrder(desktopOnly: desktopOnly),
                     statuses: appState.sessions.mapValues(\.status)
                 )
             } else {

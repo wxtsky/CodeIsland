@@ -28,6 +28,7 @@ final class AttentionRegressionTests: XCTestCase {
         SettingsKey.quietHoursEnabled, SettingsKey.autoMuteWhenAway, SettingsKey.completionNotificationStyle,
         SettingsKey.smartSuppress, SettingsKey.autoExpandOnPermission, SettingsKey.pluginSessionMode,
         SettingsKey.permissionOnlyMode,
+        SettingsKey.listOnlyClaudeDesktopSessions,
     ]
 
     override func setUp() async throws {
@@ -348,5 +349,39 @@ final class AttentionRegressionTests: XCTestCase {
         appState.handleEvent(try event(["hook_event_name": "UserPromptSubmit", "session_id": "card", "prompt": "go"]))
         appState.handleEvent(try event(["hook_event_name": "Stop", "session_id": "card"]))
         XCTAssertEqual(appState.justCompletedSessionId, "card", "off, the card pops as before")
+    }
+
+    /// "Only list Claude Desktop sessions": a session the list leaves out
+    /// (a terminal run, a `claude -p` from a tool) pops no completion card
+    /// and no glance dot when its turn ends: either would point at a row that
+    /// isn't there. Its sound and push are as before. A Code-tab session's
+    /// turn still pops its card.
+    func testASessionTheListLeavesOutPopsNoCompletion() throws {
+        UserDefaults.standard.set(true, forKey: SettingsKey.listOnlyClaudeDesktopSessions)
+        PushNotifier.shared.clock = { [unowned self] in self.now }
+        let appState = appStateWithFollowUps()
+
+        for style in ["expand", "glance"] {
+            UserDefaults.standard.set(style, forKey: SettingsKey.completionNotificationStyle)
+            let sid = "terminal-\(style)"
+            appState.handleEvent(try event(["hook_event_name": "UserPromptSubmit", "session_id": sid,
+                                            "_source": "claude", "prompt": "go"]))
+            XCTAssertFalse(appState.sessionListOrder().contains(sid), "\(style): off the list")
+            played = []
+            appState.handleEvent(try event(["hook_event_name": "Stop", "session_id": sid, "_source": "claude"]))
+            XCTAssertEqual(played, ["8bit_complete"], "\(style): its sound plays as before")
+            XCTAssertEqual(PushNotifier.shared.lastDecision, .sent([.bark]), "\(style): its push goes as before")
+            XCTAssertNil(appState.justCompletedSessionId, "\(style): no completion card")
+            XCTAssertEqual(appState.surface, .collapsed, "\(style)")
+            XCTAssertFalse(appState.glanceCompletionActive, "\(style): no glance dot")
+            XCTAssertEqual(appState.sessions[sid]?.status, .idle)
+            now = now.addingTimeInterval(120)
+        }
+
+        UserDefaults.standard.set("expand", forKey: SettingsKey.completionNotificationStyle)
+        let codeTab: [String: Any] = ["session_id": "desktop", "_source": "claude", "_claude_desktop_session": "local_0123"]
+        appState.handleEvent(try event(codeTab.merging(["hook_event_name": "UserPromptSubmit", "prompt": "go"]) { $1 }))
+        appState.handleEvent(try event(codeTab.merging(["hook_event_name": "Stop"]) { $1 }))
+        XCTAssertEqual(appState.justCompletedSessionId, "desktop", "a Code-tab session's turn pops its card")
     }
 }

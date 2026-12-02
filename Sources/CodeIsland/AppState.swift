@@ -1012,11 +1012,16 @@ final class AppState {
     }
 
     /// Parent/child cards form one removal unit. Any live work or pending
-    /// interaction retains the whole connected group.
+    /// interaction retains the whole connected group. Only cards the list
+    /// shows count: the banner marks the cards it takes (#385), and "Only
+    /// list Claude Desktop sessions" leaves some out.
     var idleSessionRemovalSelection: IdleSessionRemovalSelection {
         let blocked = Set(permissionQueue.map { $0.event.sessionId ?? "default" }
             + questionQueue.map { $0.event.sessionId ?? "default" })
-        return IdleSessionRemovalPolicy.selection(sessions: sessions, blockedSessionIDs: blocked)
+        let selection = IdleSessionRemovalPolicy.selection(sessions: sessions, blockedSessionIDs: blocked)
+        guard Self.listsOnlyClaudeDesktopSessions() else { return selection }
+        let listed = listedSessionIds(desktopOnly: true)
+        return IdleSessionRemovalSelection(groups: selection.groups.filter { $0.isSubset(of: listed) })
     }
 
     func validatedIdleSessionRemovalSelection(
