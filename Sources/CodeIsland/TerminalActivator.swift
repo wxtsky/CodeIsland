@@ -1095,8 +1095,8 @@ struct TerminalActivator {
             // Fallback to CWD matching, then title with source keyword
             guard let cwd = session.cwd, !cwd.isEmpty else { return }
             let source = session.source
-            if runProcess(bin, args: to + ["focus-tab", "--match", "cwd:\(kittyMatchLiteral(cwd))"]) == nil {
-                _ = runProcess(bin, args: to + ["focus-tab", "--match", "title:\(kittyMatchLiteral(source))"])
+            if runProcess(bin, args: to + ["focus-tab", "--match", kittyMatchTerm("cwd", literal: cwd)]) == nil {
+                _ = runProcess(bin, args: to + ["focus-tab", "--match", kittyMatchTerm("title", literal: source)])
             }
         }
     }
@@ -1108,15 +1108,24 @@ struct TerminalActivator {
         return number
     }
 
-    /// kitty's match expressions are regular expressions, so a folder name with
-    /// a `+`, `(` or `$` in it would match the wrong tab or nothing at all.
-    private static func kittyMatchLiteral(_ text: String) -> String {
-        var escaped = ""
+    /// A `--match` term that finds `text` as it is written. kitty compiles the
+    /// value as a regular expression and searches the field with it, so a
+    /// folder name with a `+`, `(` or `$` in it would match the wrong tab or
+    /// nothing at all. Before that, kitty's query parser splits the expression
+    /// at spaces and reads `\\`, `\"`, `\(` and `\)` as escapes of its own,
+    /// dropping their backslash: a regex-escaped `(` reached the regex bare,
+    /// and a folder with a space in it was no term at all. So the value is
+    /// regex-escaped, then quoted for the parser.
+    static func kittyMatchTerm(_ field: String, literal text: String) -> String {
+        var pattern = ""
         for character in text {
-            if "\\^$.[]|()?*+{}".contains(character) { escaped.append("\\") }
-            escaped.append(character)
+            if "\\^$.[]|()?*+{}".contains(character) { pattern.append("\\") }
+            pattern.append(character)
         }
-        return escaped
+        let quoted = pattern
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+        return "\(field):\"\(quoted)\""
     }
 
     // MARK: - Orca (CLI: orca terminal switch)

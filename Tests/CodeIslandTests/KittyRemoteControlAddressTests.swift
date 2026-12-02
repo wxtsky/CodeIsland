@@ -217,6 +217,26 @@ final class KittyRemoteControlAddressTests: XCTestCase {
         }
     }
 
+    /// kitty reads `--match` twice: its query parser splits at spaces and takes
+    /// `\\`, `\"`, `\(` and `\)` as its own escapes, then the value is a
+    /// regular expression searched in the field. A term must survive both and
+    /// still find the folder as written (checked against kitty's parser).
+    func testMatchTermsFindTheFolderAsWritten() {
+        let cases: [(field: String, text: String, term: String)] = [
+            ("cwd", "/Users/me/proj", #"cwd:"/Users/me/proj""#),
+            ("cwd", "/Users/me/My Project", #"cwd:"/Users/me/My Project""#),
+            ("cwd", "/Users/me/a(b)", #"cwd:"/Users/me/a\\(b\\)""#),
+            ("cwd", "/tmp/c++ $x [1].{2}|^?*", #"cwd:"/tmp/c\\+\\+ \\$x \\[1\\]\\.\\{2\\}\\|\\^\\?\\*""#),
+            ("cwd", #"/tmp/say"hi"#, #"cwd:"/tmp/say\"hi""#),
+            ("cwd", #"/tmp/back\slash"#, #"cwd:"/tmp/back\\\\slash""#),
+            ("cwd", "/Users/me/项目", #"cwd:"/Users/me/项目""#),
+            ("title", "claude", #"title:"claude""#),
+        ]
+        for item in cases {
+            XCTAssertEqual(TerminalActivator.kittyMatchTerm(item.field, literal: item.text), item.term, item.text)
+        }
+    }
+
     /// `--match id:` takes the window's number; anything else would be read
     /// as more of kitty's match expression.
     func testOnlyANumberIsAKittyWindowId() {
