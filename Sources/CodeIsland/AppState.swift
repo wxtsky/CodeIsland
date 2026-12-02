@@ -2031,11 +2031,22 @@ final class AppState {
 
         // A terminal permission prompt announced by a Notification waits
         // display-only until the next activity event clears it.
+        let promptAsk = Self.displayOnlyWaitAsk(forHookEvent: event, normalizedEventName: normalizedEventName)
+        let promptIsTheOnlySignal = promptAsk != nil
+            && Self.permissionPromptIsTheOnlySignal(source: sessions[sessionId]?.source)
         noteDisplayOnlyWait(
             sessionId: sessionId,
             was: displayOnlyWaitBefore,
-            asking: Self.displayOnlyWaitAsk(forHookEvent: event, normalizedEventName: normalizedEventName)
+            asking: promptAsk,
+            announce: promptIsTheOnlySignal
         )
+        // Nothing else will ring for it: no PermissionRequest of its own
+        // follows to be queued, so the prompt rings as the request it is.
+        if promptIsTheOnlySignal,
+           displayOnlyWaitBefore != .approval,
+           displayOnlyWaitKind(forSession: sessionId) == .approval {
+            attend(.requestRaisedElsewhere, sessionId: sessionId)
+        }
 
         scheduleSave()
         startRotationIfNeeded()

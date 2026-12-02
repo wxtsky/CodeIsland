@@ -108,4 +108,56 @@ final class AttentionWiringTests: XCTestCase {
         XCTAssertEqual(played, ["8bit_submit", "8bit_complete"])
         XCTAssertEqual(appState.justCompletedSessionId, sessionId)
     }
+
+    // MARK: - Terminal permission prompts
+
+    private func hook(_ payload: [String: Any]) throws -> HookEvent {
+        try XCTUnwrap(HookEvent(from: JSONSerialization.data(withJSONObject: payload)))
+    }
+
+    private func permissionPrompt(_ sessionId: String, source: String) throws -> HookEvent {
+        try hook([
+            "hookEventName": "Notification",
+            "sessionId": sessionId,
+            "notificationType": "permission_prompt",
+            "message": "Grok needs your permission to run a command",
+            "_source": source,
+        ])
+    }
+
+    /// Grok CLI has no PermissionRequest hook: its terminal prompt reaches the
+    /// island only as `Notification(permission_prompt)`, and nothing else
+    /// rings for it. It rings the approval sound, once per prompt.
+    func testAGrokPermissionPromptRingsTheApprovalSound() throws {
+        let appState = AppState()
+        appState.handleEvent(try hook([
+            "hookEventName": "PreToolUse", "sessionId": "grok-1", "toolName": "run_terminal_command",
+            "toolInput": ["command": "rm -rf build"], "_source": "grok",
+        ]))
+        played = []
+
+        appState.handleEvent(try permissionPrompt("grok-1", source: "grok"))
+        XCTAssertEqual(appState.sessions["grok-1"]?.status, .waitingApproval)
+        XCTAssertEqual(played, ["8bit_approval"])
+
+        appState.handleEvent(try permissionPrompt("grok-1", source: "grok"))
+        XCTAssertEqual(played, ["8bit_approval"], "a prompt still up does not ring again")
+    }
+
+    /// Claude Code's prompt also sends its PermissionRequest, which rings when
+    /// it is queued; its Notification stays quiet so the user hears it once.
+    func testAClaudePermissionPromptStaysQuiet() throws {
+        let appState = AppState()
+        appState.handleEvent(try permissionPrompt("claude-1", source: "claude"))
+        XCTAssertEqual(appState.sessions["claude-1"]?.status, .waitingApproval)
+        XCTAssertEqual(played, [])
+    }
+
+    func testOnlyGroksPromptIsItsOnlySignal() {
+        XCTAssertTrue(AppState.permissionPromptIsTheOnlySignal(source: "grok"))
+        XCTAssertTrue(AppState.permissionPromptIsTheOnlySignal(source: "grok-cli"))
+        for source in [nil, "claude", "codebuddy", "qoder", "cursor", "codex"] {
+            XCTAssertFalse(AppState.permissionPromptIsTheOnlySignal(source: source), source ?? "nil")
+        }
+    }
 }
