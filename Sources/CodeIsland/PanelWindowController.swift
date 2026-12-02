@@ -4,8 +4,86 @@ import os.log
 
 private let log = Logger(subsystem: "com.codeisland", category: "Panel")
 
-private class KeyablePanel: NSPanel {
-    override var canBecomeKey: Bool { true }
+/// When the island may take keyboard focus from the app in front.
+enum PanelKeyPolicy {
+    /// The island is a non-activating overlay, and almost every click on it
+    /// (Allow, Deny, a session row, an option) is a pointer action that needs
+    /// no keyboard. Making the panel key on each of those took key status from
+    /// the frontmost app: the caret left the editor and the next keystrokes
+    /// went nowhere. The one thing on the island that needs the keyboard is a
+    /// text field — a question card's typed answer — so only a click that
+    /// lands in an editable text field may make the panel key.
+    static func mayBecomeKey(forClickOn view: NSView?) -> Bool {
+        var current = view
+        while let candidate = current {
+            if let field = candidate as? NSTextField, field.isEditable { return true }
+            if let text = candidate as? NSTextView, text.isEditable { return true }
+            current = candidate.superview
+        }
+        return false
+    }
+
+    /// The same check for a click at `locationInWindow`: the view AppKit
+    /// hands the click to is the one hit-tested from the window's content.
+    static func mayBecomeKey(forClickAt locationInWindow: NSPoint, in window: NSWindow) -> Bool {
+        guard let content = window.contentView else { return false }
+        // `hitTest` takes a point in the superview's coordinates.
+        let point = content.superview?.convert(locationInWindow, from: nil) ?? locationInWindow
+        return mayBecomeKey(forClickOn: content.hitTest(point))
+    }
+}
+
+/// What a view on the island asks of its window's keyboard.
+@MainActor
+enum PanelKeyboard {
+    /// The user just opened something that reads keys (the "Other" field,
+    /// the remove-idle banner): the island takes the keyboard for it.
+    static func take() {
+        (NSApp.delegate as? AppDelegate)?.panelController?.takeKeyboard()
+    }
+}
+
+/// The island's window (internal for its tests).
+final class KeyablePanel: NSPanel {
+    /// Set when the user hands the island the keyboard — a click into a
+    /// text field (`PanelKeyPolicy`), or opening something that reads keys
+    /// (`takeKeyboard`) — and cleared when the panel resigns key, so the
+    /// island never takes focus by itself: not on a click elsewhere, and not
+    /// on AppKit promoting it after a window closes.
+    var allowsKeyForTextInput = false
+
+    override var canBecomeKey: Bool { allowsKeyForTextInput }
+    override var canBecomeMain: Bool { false }
+
+    /// Every click passes here before AppKit hands it to the view under it.
+    /// The check can't wait for the hosting view's `mouseDown`: a SwiftUI
+    /// text field is an AppKit text field of its own, the click goes straight
+    /// to it, and the hosting view never sees the one click that needs the
+    /// keyboard. Made key first, the panel takes that click as the key
+    /// window, so the caret and the typing land in the field.
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .leftMouseDown, !isKeyWindow,
+           PanelKeyPolicy.mayBecomeKey(forClickAt: event.locationInWindow, in: self) {
+            allowsKeyForTextInput = true
+            makeKey()
+        }
+        super.sendEvent(event)
+    }
+
+    /// The user just opened something on the island that reads keys: the
+    /// "Other" answer field they picked, the remove-idle banner that Esc
+    /// cancels. Like a click into a text field, that hands the island the
+    /// keyboard; nothing the island opens by itself does.
+    func takeKeyboard() {
+        guard !isKeyWindow else { return }
+        allowsKeyForTextInput = true
+        makeKey()
+    }
+
+    override func resignKey() {
+        super.resignKey()
+        allowsKeyForTextInput = false
+    }
 
     /// The island deliberately overlaps the menu-bar / notch area. AppKit's
     /// default constrain clamps borderless windows below the menu bar whenever
@@ -24,11 +102,6 @@ private class KeyablePanel: NSPanel {
 private class NotchHostingView<Content: View>: NSHostingView<Content> {
     /// When true, the deferred handler is setting super — don't re-defer.
     private var applyingDeferred = false
-
-    override func mouseDown(with event: NSEvent) {
-        window?.makeKey()
-        super.mouseDown(with: event)
-    }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
@@ -815,9 +888,17 @@ class PanelWindowController: NSObject, NSWindowDelegate {
     }
 
     /// Whether the island currently holds keyboard focus. It only becomes key
-    /// when the user clicks into it (NotchHostingView.mouseDown).
+    /// when the user clicks into one of its text fields
+    /// (`KeyablePanel.sendEvent`, `PanelKeyPolicy`).
     var isPanelKeyWindow: Bool {
         panel?.isKeyWindow == true
+    }
+
+    /// Hands the island the keyboard for something the user just opened on
+    /// it that reads keys (`KeyablePanel.takeKeyboard`).
+    func takeKeyboard() {
+        guard let panel = panel as? KeyablePanel, panel.isVisible else { return }
+        panel.takeKeyboard()
     }
 
     /// Fast check: is the terminal running the active session the foreground app?
