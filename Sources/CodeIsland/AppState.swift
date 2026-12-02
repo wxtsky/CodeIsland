@@ -3031,8 +3031,9 @@ final class AppState {
         }
         let pending = questionQueue.remove(at: index)
         if pending.isCodexAppServer {
-            // No "skip" verb in the Codex protocol — abandon the request so the
-            // server stops waiting (it will re-prompt or fall back to its TUI).
+            // No "skip" verb in the Codex protocol: the user's skip goes out as
+            // a reply with no answers, which the model reads as questions the
+            // user left unanswered, as Codex's own "Proceed" does.
             pending.resolveCodexAppServer(nil)
         } else {
             let responseData: Data
@@ -3151,8 +3152,8 @@ final class AppState {
     /// Drain all queued questions for a specific session, deciding none: an
     /// AskUserQuestion-derived request gets no decision (its agent asks in its
     /// own prompt, as ``drainPermissions`` leaves a permission), a
-    /// notification question returns empty, and a Codex app-server request is
-    /// abandoned.
+    /// notification question returns empty, and a Codex app-server request
+    /// gets no reply at all.
     private func drainQuestions(
         forSession sessionId: String,
         reason: String = "unknown",
@@ -3161,8 +3162,12 @@ final class AppState {
         questionQueue.removeAll { item in
             guard item.event.sessionId == sessionId, matches(item.event) else { return false }
             if item.isCodexAppServer {
-                // Abandon the Codex app-server request so the server stops waiting.
-                item.resolveCodexAppServer(nil)
+                // Any reply settles a Codex app-server request for every client
+                // of the app-server, Codex Desktop's own question view included,
+                // and one with no answers tells the model the user had none. The
+                // island dropping the card is no answer, so it sends nothing and
+                // the question stays open in Codex.
+                log.notice("⚠️ question dropped, no reply reason=drainQuestions(\(reason, privacy: .public)) session=\(sessionId, privacy: .public) tool=requestUserInput")
             } else if item.isFromPermission {
                 log.notice("⚠️ permission dropped, no decision reason=drainQuestions(\(reason, privacy: .public)) session=\(sessionId, privacy: .public) tool=AskUserQuestion")
                 item.resolution.resumeHook(returning: Self.noDecisionAnswer)

@@ -169,6 +169,58 @@ final class AppStateCodexRequestUserInputTests: XCTestCase {
         XCTAssertEqual(appState.sessions["codexapp:t-other"]?.status, .waitingQuestion)
     }
 
+    /// Codex Desktop's shared app-server settles a request for every client
+    /// once anyone replies, and a reply with no answers tells the model the
+    /// user had none. So only the user's own answer or skip replies: the
+    /// island dropping the card on its own (another event for the thread
+    /// while it waits, the session going) leaves the question open in Codex.
+    func testOnlyTheUserRepliesWhenACodexQuestionCardGoes() throws {
+        let appState = AppState()
+        let threadId = "t-drop"
+        let sessionId = AppState.codexAppSessionPrefix + threadId
+        let questions: [[String: Any]] = [["id": "q1", "question": "Pick", "options": [["label": "A"]]]]
+        var replies: [[String: [String]]?] = []
+
+        // Queued as the app-server delivers it, with the reply recorded
+        // instead of written to a client.
+        func ask(_ id: Int) throws {
+            appState.handleCodexAppServerMessage(makeRequest(threadId: threadId, questions: questions, id: id))
+            let index = try XCTUnwrap(appState.questionQueue.firstIndex { $0.codexRequestId == .int(Int64(id)) })
+            let queued = appState.questionQueue[index]
+            appState.questionQueue[index] = QuestionRequest(
+                event: queued.event,
+                question: queued.question,
+                resolution: .codexAppServer { replies.append($0) },
+                askUserQuestionState: queued.askUserQuestionState,
+                codexRequestId: queued.codexRequestId
+            )
+        }
+
+        try ask(1)
+        XCTAssertEqual(appState.sessions[sessionId]?.status, .waitingQuestion)
+        let hook = try XCTUnwrap(HookEvent(from: JSONSerialization.data(withJSONObject: [
+            "hook_event_name": "PostToolUse",
+            "session_id": threadId,
+            "_source": "codex",
+            "_term_bundle": AppState.codexAppBundleId,
+            "cwd": "/repo",
+            "tool_name": "Bash",
+        ])))
+        appState.handleEvent(hook)
+        XCTAssertTrue(appState.questionQueue.isEmpty, "the activity sweep still takes the card")
+        XCTAssertTrue(replies.isEmpty, "but sends Codex no reply")
+
+        try ask(2)
+        appState.removeSession(sessionId)
+        XCTAssertTrue(appState.questionQueue.isEmpty)
+        XCTAssertTrue(replies.isEmpty, "a session going is no answer either")
+
+        try ask(3)
+        appState.skipQuestion()
+        XCTAssertEqual(replies.count, 1, "the user's skip does reply")
+        XCTAssertNil(replies.first ?? nil, "with no answers")
+    }
+
     func testSharedDaemonUsesOptedInCodexHome() {
         XCTAssertNil(AppState.codexDesktopDaemonSocketPath(environment: [:], codexHome: "/test/codex"))
         XCTAssertNil(AppState.codexDesktopDaemonSocketPath(

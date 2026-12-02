@@ -82,7 +82,8 @@ enum QuestionResolution {
     case hook(CheckedContinuation<Data, Never>)
     /// Reply to a Codex app-server `item/tool/requestUserInput` request.
     /// `answersByKey` maps each question's answerKey to the chosen answer
-    /// string(s); `nil` means the user skipped / the request was abandoned.
+    /// string(s); `nil` means the user skipped it. Only the user's answer or
+    /// skip calls it: a card the island drops on its own gets no reply.
     case codexAppServer((_ answersByKey: [String: [String]]?) -> Void)
 
     /// Resume a hook continuation; no-op for app-server resolutions.
