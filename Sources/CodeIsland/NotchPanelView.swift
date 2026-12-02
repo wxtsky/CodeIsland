@@ -3340,8 +3340,9 @@ struct CompactRightWingWidthKey: PreferenceKey {
 /// on: one dot each, in the session list's order, up to `maxDots`, then a
 /// `+N` for the rest. A dot is filled in the session's status colour while
 /// the session is doing something or wants something — needs you, working,
-/// thinking, stopped, failed — and a grey ring while it is idle or done, so a
-/// row of finished sessions stays quiet and the ones that matter stand out.
+/// thinking, failed — and a grey ring while it rests (idle, done, or stopped
+/// by you), so a row of finished sessions stays quiet and the ones that
+/// matter stand out.
 enum CompactSessionDotsLayout {
     static let maxDots = 8
 
@@ -3358,10 +3359,12 @@ enum CompactSessionDotsLayout {
         let overflow: Int
     }
 
+    /// A turn you interrupted rests like a finished one: its coral is a
+    /// shade off the needs-you orange, and at 6pt the two read as one.
     static func isFilled(_ status: SessionCardStatus) -> Bool {
         switch status {
-        case .idle, .done: return false
-        case .needsYou, .working, .thinking, .stopped, .error: return true
+        case .idle, .done, .stopped: return false
+        case .needsYou, .working, .thinking, .error: return true
         }
     }
 

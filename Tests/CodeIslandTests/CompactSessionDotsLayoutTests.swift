@@ -3,15 +3,17 @@ import XCTest
 
 /// The collapsed bar's session dots (Settings → "Session Dots in Compact
 /// Bar"): a session that is doing or wanting something gets a filled dot in
-/// its status colour, an idle or finished one a grey ring, and past eight
-/// sessions the rest collapse into `+N`.
+/// its status colour, a resting one (idle, done, stopped) a grey ring, and
+/// past eight sessions the rest collapse into `+N`.
 final class CompactSessionDotsLayoutTests: XCTestCase {
 
     func testActiveStatusesFillAndRestingStatusesRing() {
-        for status in [SessionCardStatus.needsYou, .working, .thinking, .stopped, .error] {
+        for status in [SessionCardStatus.needsYou, .working, .thinking, .error] {
             XCTAssertTrue(CompactSessionDotsLayout.isFilled(status), "\(status) should be a filled dot")
         }
-        for status in [SessionCardStatus.idle, .done] {
+        // A turn you stopped rests: its coral would pass for the needs-you
+        // orange at 6pt.
+        for status in [SessionCardStatus.idle, .done, .stopped] {
             XCTAssertFalse(CompactSessionDotsLayout.isFilled(status), "\(status) should be a ring")
         }
         // Every status is decided — a new case has to pick a side here.
