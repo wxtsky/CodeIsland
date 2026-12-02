@@ -136,6 +136,14 @@ final class GeminiDesktopTests: XCTestCase {
         XCTAssertEqual(reversed.parse("Готово, A, B")?.1, .ready)
     }
 
+    // MARK: - Settings
+
+    func testTrackingIsOffUntilTheUserTurnsItOn() {
+        XCTAssertFalse(SettingsDefaults.trackGeminiDesktop)
+        _ = SettingsManager.shared // registers the defaults
+        XCTAssertEqual(UserDefaults.standard.object(forKey: SettingsKey.trackGeminiDesktop) as? Bool, false)
+    }
+
     // MARK: - Polling
 
     /// Reads every 2 s only while Gemini is in front or a turn is running.

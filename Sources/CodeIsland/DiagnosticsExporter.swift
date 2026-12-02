@@ -132,7 +132,10 @@ struct DiagnosticsExporter {
                 "maxVisibleSessions": UserDefaults.standard.integer(forKey: SettingsKey.maxVisibleSessions),
                 "mascotSpeed": UserDefaults.standard.integer(forKey: SettingsKey.mascotSpeed),
                 "displayChoice": UserDefaults.standard.string(forKey: SettingsKey.displayChoice) ?? "auto",
+                "trackGeminiDesktop": UserDefaults.standard.bool(forKey: SettingsKey.trackGeminiDesktop),
             ],
+            // Gemini Desktop and Warp's tab switching need it.
+            "accessibilityTrusted": AXIsProcessTrusted(),
         ]
     }
 
