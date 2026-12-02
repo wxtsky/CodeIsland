@@ -287,7 +287,9 @@ final class RemoteManager: ObservableObject {
     /// brings it back — instead of "Connecting…" with nothing behind it,
     /// which no wake or network change would have retried (#394).
     private func connectTimedOut(_ host: RemoteHost, after limit: TimeInterval) {
-        guard connectionStatus[host.id] == .connecting else { return }
+        // Up or failed already, it would have no deadline: the status shown
+        // can read "disconnected" for a moment while a reused tunnel resets.
+        guard reconnectPolicy.phase(of: host.id) == .connecting else { return }
         Self.log.error("remote \(host.id, privacy: .public) still connecting after \(RemoteInstaller.seconds(limit), privacy: .public) s: stopped")
         let seconds = Int(limit.rounded(.up))
         failConnect(host, message: String(format: L10n.shared["remote_connect_timed_out"], seconds))
