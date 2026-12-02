@@ -126,6 +126,11 @@ struct MorphText: View {
                 Task { @MainActor in
                     try? await Task.sleep(for: .milliseconds(60))
                     guard gen == generation else { return }
+                    // The list started scrolling meanwhile: no second half.
+                    if visibility?.isScrolling == true {
+                        displayImmediately(newText)
+                        return
+                    }
                     displayed = newText
                     withAnimation(.easeOut(duration: 0.15)) { blur = 0 }
                 }

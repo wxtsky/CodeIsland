@@ -677,9 +677,16 @@ private struct CompactLeftWing: View {
         return appState.primarySource
     }
     private var displayStatus: AgentStatus { displaySession?.status ?? .idle }
-    /// Open, the bar shows no tool, and reading the shown session here
-    /// redrew the header on every update of that session.
-    private var liveTool: String? { expanded ? nil : displaySession?.currentTool }
+    /// The shown session's tool, read from that session's own row: open,
+    /// the header keeps following it (a tool that ends lingers on the bar
+    /// it closes to), without redrawing on every other session's update.
+    private var liveTool: String? {
+        let sid = appState.rotatingSessionId ?? appState.activeSessionId
+            ?? appState.sessionListEntries.keys.sorted().first
+        // A row comes and goes with its session.
+        _ = appState.totalSessionCount
+        return sid.flatMap { appState.sessionRow(for: $0)?.snapshot.currentTool }
+    }
     /// The Pixel critter's done / error poses (`MascotOutcome.collapsed`):
     /// error while the shown session sits idle after a failed turn, done
     /// while the completion glance shows and nothing is running or waiting.
@@ -750,14 +757,6 @@ private struct CompactLeftWing: View {
                     }
                 }
             }
-        }
-        // Closing: the bar shows the running tool as it was before it opened.
-        .onChange(of: expanded) { _, open in
-            guard !open else { return }
-            lingerTimer?.invalidate()
-            var transaction = Transaction(animation: nil)
-            transaction.disablesAnimations = true
-            withTransaction(transaction) { shownTool = liveTool }
         }
         // Session rotation: immediately sync tool to avoid stale linger from previous session
         .onChange(of: appState.rotatingSessionId) { _, _ in
@@ -4287,6 +4286,8 @@ struct OverlayScrollerStyle: NSViewRepresentable {
         static let settleDelay: Duration = .milliseconds(150)
 
         weak var visibility: PanelContentVisibility?
+        /// This probe is what last marked the list as scrolling.
+        private var marksScrolling = false
         private weak var configuredScrollView: NSScrollView?
         private var styleObservation: NSKeyValueObservation?
         private var scrollObservers: [NSObjectProtocol] = []
@@ -4302,7 +4303,18 @@ struct OverlayScrollerStyle: NSViewRepresentable {
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            configure()
+            if window == nil {
+                detach()
+            } else {
+                configure()
+            }
+        }
+
+        /// The list stopped being a scroll view, or went away: perhaps
+        /// mid-scroll, before the scroll's end or the settle came.
+        func detach() {
+            stopObserving()
+            configuredScrollView = nil
         }
 
         override func viewDidMoveToSuperview() {
@@ -4369,7 +4381,7 @@ struct OverlayScrollerStyle: NSViewRepresentable {
             settleTask?.cancel()
             settleTask = nil
             inLiveScroll = false
-            setScrolling(false)
+            if marksScrolling { setScrolling(false) }
         }
 
         private func liveScrollChanged(_ live: Bool) {
@@ -4395,6 +4407,7 @@ struct OverlayScrollerStyle: NSViewRepresentable {
         }
 
         private func setScrolling(_ scrolling: Bool) {
+            marksScrolling = scrolling
             if visibility?.isScrolling != scrolling { visibility?.isScrolling = scrolling }
         }
 
@@ -4403,9 +4416,16 @@ struct OverlayScrollerStyle: NSViewRepresentable {
             let clip = scroll.contentView
             let top = document.isFlipped ? 0 : max(0, document.frame.height - clip.bounds.height)
             guard clip.bounds.origin.y != top else { return }
+            // Not a scroll: nothing moves the list under the pointer.
+            lastOrigin = NSPoint(x: clip.bounds.origin.x, y: top)
             clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: top))
             scroll.reflectScrolledClipView(clip)
+            lastOrigin = clip.bounds.origin
         }
+    }
+
+    static func dismantleNSView(_ view: Probe, coordinator: Coordinator) {
+        view.detach()
     }
 
     func makeNSView(context: Context) -> Probe {

@@ -88,6 +88,28 @@ final class SessionCardEquatableTests: XCTestCase {
         XCTAssertNotEqual(try panel.barPixels(), bash, "the bar kept the tool from before the panel opened")
     }
 
+    func testAToolThatEndedWhileOpenLingersOnTheClosedBar() throws {
+        // A tool that has just ended stays on the bar for a moment (as it
+        // does collapsed), whether it ended with the panel open or not.
+        let panel = try IsolatedPanel(sessions: 1)
+        defer { panel.close() }
+        panel.state.surface = .collapsed
+        panel.settle()
+        panel.state.sessions["s0"]?.currentTool = "Bash"
+        panel.settle()
+        let bash = try panel.barPixels()
+
+        panel.state.surface = .sessionList
+        panel.settle()
+        panel.state.sessions["s0"]?.currentTool = nil
+        panel.settle()
+        panel.state.surface = .collapsed
+        panel.settle()
+        panel.settle()
+        // Still within the tool's two-second linger.
+        XCTAssertEqual(try panel.barPixels(), bash, "the ended tool left the bar at once")
+    }
+
     func testUnchangedCardsTakeUpANewFontSize() throws {
         let panel = try IsolatedPanel(sessions: 3)
         defer { panel.close() }

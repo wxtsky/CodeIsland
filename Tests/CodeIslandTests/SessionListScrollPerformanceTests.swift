@@ -47,17 +47,8 @@ final class SessionListScrollPerformanceTests: XCTestCase {
     func testTheListCountsAsScrollingWhileItMoves() throws {
         _ = NSApplication.shared
         let visibility = PanelContentVisibility(isVisible: true)
-        let scrollView = NSScrollView(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
-        let document = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 1000))
-        let probe = OverlayScrollerStyle.Probe(frame: document.bounds)
-        probe.visibility = visibility
-        document.addSubview(probe)
-        scrollView.documentView = document
-        let window = NSWindow(contentRect: scrollView.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = scrollView
+        let (scrollView, _, window) = probedScrollView(visibility)
         defer { window.contentView = nil }
-        probe.configure()
 
         // The list growing or shrinking is not a scroll.
         scrollView.contentView.setBoundsSize(NSSize(width: 400, height: 220))
@@ -79,6 +70,78 @@ final class SessionListScrollPerformanceTests: XCTestCase {
         XCTAssertTrue(visibility.isScrolling, "a live scroll ended before its end")
         NotificationCenter.default.post(name: NSScrollView.didEndLiveScrollNotification, object: scrollView)
         XCTAssertFalse(visibility.isScrolling)
+    }
+
+    /// A scroll view and its probe in a window, as ThinScrollView sets them up.
+    private func probedScrollView(_ visibility: PanelContentVisibility) -> (NSScrollView, OverlayScrollerStyle.Probe, NSWindow) {
+        let scrollView = NSScrollView(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
+        let document = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 1000))
+        let probe = OverlayScrollerStyle.Probe(frame: document.bounds)
+        probe.visibility = visibility
+        document.addSubview(probe)
+        scrollView.documentView = document
+        let window = NSWindow(contentRect: scrollView.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = scrollView
+        probe.configure()
+        return (scrollView, probe, window)
+    }
+
+    func testAListThatStopsScrollingByGoingAwayIsNotLeftScrolling() {
+        // More cards gone than the list holds: it stops being a scroll view
+        // mid-scroll, before the scroll's end comes.
+        _ = NSApplication.shared
+        for live in [false, true] {
+            let visibility = PanelContentVisibility(isVisible: true)
+            let (scrollView, probe, window) = probedScrollView(visibility)
+            defer { window.contentView = nil }
+            if live {
+                NotificationCenter.default.post(name: NSScrollView.willStartLiveScrollNotification, object: scrollView)
+            }
+            scrollView.contentView.scroll(to: NSPoint(x: 0, y: 80))
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            XCTAssertTrue(visibility.isScrolling)
+            probe.removeFromSuperview()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+            XCTAssertFalse(visibility.isScrolling, "live: \(live) — the list stayed scrolling after it went")
+        }
+    }
+
+    func testGoingBackToTheTopOnOpeningIsNotAScroll() {
+        _ = NSApplication.shared
+        let visibility = PanelContentVisibility(isVisible: true)
+        let (scrollView, probe, window) = probedScrollView(visibility)
+        defer { window.contentView = nil }
+        scrollView.contentView.scroll(to: NSPoint(x: 0, y: 300))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        XCTAssertFalse(visibility.isScrolling)
+        probe.scrollToTop()
+        XCTAssertNotEqual(scrollView.contentView.bounds.origin.y, 300, "the list didn't go back")
+        RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        XCTAssertFalse(visibility.isScrolling, "going back to the top counted as a scroll")
+    }
+
+    func testAMorphUnderWayWhenTheListStartsScrollingEndsAtOnce() {
+        _ = NSApplication.shared
+        struct Scene: View {
+            let label: ScrollTestLabel
+            let visibility: PanelContentVisibility
+            var body: some View {
+                MorphText(text: label.text).environment(\.panelContentVisibility, visibility)
+            }
+        }
+        let label = ScrollTestLabel(), visibility = PanelContentVisibility(isVisible: true)
+        let (host, window) = install(Scene(label: label, visibility: visibility), size: CGSize(width: 300, height: 40))
+        defer { window.contentView = nil }
+        settle(host, seconds: 0.1)
+
+        label.text = "Read B.swift"
+        settle(host, seconds: 0.01)
+        visibility.isScrolling = true
+        settle(host, seconds: 0.09)
+        host.layouts = 0
+        settle(host, seconds: 0.3)
+        XCTAssertLessThanOrEqual(host.layouts, 3, "the morph went on animating while the list scrolled")
     }
 
     func testALabelChangedWhileTheListScrollsSwapsAtOnce() {
