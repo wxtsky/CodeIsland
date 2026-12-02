@@ -1,5 +1,6 @@
 import XCTest
 @testable import CodeIsland
+import CodeIslandCore
 
 /// The collapsed bar's session dots (Settings → "Session Dots in Compact
 /// Bar"): a session that is doing or wanting something gets a filled dot in
@@ -19,6 +20,32 @@ final class CompactSessionDotsLayoutTests: XCTestCase {
         }
         // Every status is decided — a new case has to pick a side here.
         XCTAssertEqual(SessionCardStatus.allCases.count, 7)
+    }
+
+    /// "Only list Claude Desktop sessions" shortens the expanded list, not
+    /// the notch: the dots, like the count they replace, stand for every
+    /// session, a terminal one the list leaves out included.
+    func testDotsCountTheSessionsTheListLeavesOut() {
+        let saved = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
+        defer { UserDefaults.standard.setVolatileDomain(saved, forName: UserDefaults.argumentDomain) }
+        UserDefaults.standard.setVolatileDomain(
+            saved.merging([SettingsKey.listOnlyClaudeDesktopSessions: true]) { _, pinned in pinned },
+            forName: UserDefaults.argumentDomain
+        )
+        let state = AppState()
+        var desktop = SessionSnapshot()
+        desktop.source = "claude"
+        desktop.claudeDesktopSessionId = "local_0123"
+        var terminal = SessionSnapshot()
+        terminal.source = "claude"
+        terminal.status = .running
+        state.sessions = ["desktop": desktop, "terminal": terminal]
+        state.refreshDerivedState()
+
+        XCTAssertEqual(state.sessionListOrder(), ["desktop"], "the list leaves the terminal session out")
+        let dots = CompactSessionDotsLayout.sessionIds(in: state)
+        XCTAssertEqual(dots, ["terminal", "desktop"], "the working one first, as the list would order them")
+        XCTAssertEqual(dots.count, state.totalSessionCount, "as many dots as the count they replace")
     }
 
     func testDotsKeepTheListOrder() {

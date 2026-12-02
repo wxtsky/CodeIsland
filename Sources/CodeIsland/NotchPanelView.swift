@@ -3504,6 +3504,17 @@ enum CompactSessionDotsLayout {
         sessions.map { "\($0.name) · \($0.status.label)" }.joined(separator: "\n")
     }
 
+    /// The sessions the dots stand for, in the list's order: every one, as
+    /// the active/total count they replace counts every one. "Only list
+    /// Claude Desktop sessions" shortens the expanded list, not the notch
+    /// (it says so: the notch still counts them). Read through the list's
+    /// own filter, the dots dropped a working terminal session the mascot
+    /// beside them still showed as working.
+    @MainActor
+    static func sessionIds(in appState: AppState) -> [String] {
+        appState.sessionListOrder(desktopOnly: false)
+    }
+
     /// - Parameter sessions: session ids and statuses in the list's order.
     static func model(_ sessions: [(id: String, status: SessionCardStatus)], maxDots: Int = maxDots) -> Model {
         let shown = sessions.prefix(Swift.max(0, maxDots)).map { Dot(id: $0.id, status: $0.status) }
@@ -3523,7 +3534,7 @@ private struct CompactSessionDots: View {
     private static let dotSize: CGFloat = 6
 
     var body: some View {
-        let sessions = appState.sessionListOrder().compactMap { id in
+        let sessions = CompactSessionDotsLayout.sessionIds(in: appState).compactMap { id in
             appState.sessions[id].map { (id: id, session: $0, status: SessionCardStatus($0)) }
         }
         let model = CompactSessionDotsLayout.model(sessions.map { (id: $0.id, status: $0.status) })
