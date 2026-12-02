@@ -1,5 +1,5 @@
 // CodeIsland pi extension
-// version: v11
+// version: v12
 // OMP-compatible install
 
 /**
@@ -91,6 +91,7 @@ const ENV_KEYS = [
   "TMUX",
   "TMUX_PANE",
   "KITTY_WINDOW_ID",
+  "KITTY_LISTEN_ON",
   "CMUX_SURFACE_ID",
   "CMUX_WORKSPACE_ID",
   "ZELLIJ_PANE_ID",

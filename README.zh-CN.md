@@ -143,11 +143,15 @@
 
 **同样支持：** Trae CN、Trae CLI / Trae CLI Next、Qoder CN、Qoder App、QoderWork 与 Qoder CLI、Cursor CLI、CodeBuddy CN、Claude Desktop（Code 标签页与 [Cowork](#cowork)）、[Gemini 桌面端](#gemini-desktop)、ZCode。其他使用 Claude 风格 hook 的工具，可以在 设置 → Hooks 里添加为**自定义 CLI**。
 
+**用 kitty 的话：** 要跳到会话所在的标签页，需要 kitty 的远程控制 socket：在 `kitty.conf` 里加上 `allow_remote_control socket-only` 和 `listen_on unix:$TMPDIR/kitty-{kitty_pid}`，然后重启 kitty。没加时点击只会把 kitty 窗口提到前台——GUI 程序自己没有可供 kitty 控制的终端。CodeIsland 只连你自己的 `unix:` socket，不连 TCP 地址。
+
+Pi 上安装 `@juicesharp/rpiv-ask-user-question` 后，它的 `ask_user_question` 问卷也能在刘海上回答：选选项、多选或自己输入，终端里的对话框随之关闭。选项的预览内容仍只在终端显示。
+
 **多个账号？** 在 **设置 → Hooks** 里登记额外的 Claude Code、Codex、Grok 配置目录（比如第二个 `CLAUDE_CONFIG_DIR`），每个目录单独安装 hook、单独显示状态，会话、transcript 和用量统计都会覆盖到。
 
 **知道它跑在哪：** 运行在 **tmux**、**zellij**、**Herdr** 或 **T3 Code** 里的会话，终端徽标旁会多一个标签，点击跳转会直达对应的面板或线程。
 
-**审批与提问：** hook 会等待决定的工具，都能直接在刘海上批准或回答——Claude Code、Codex、Gemini CLI、Qoder、Qwen Code、Trae CLI Next、ZCode、OpenCode、MiMo Code / Xiaomi MiMo、Pi / Oh My Pi、DeepSeek Harness 等；MiniMax Code CLI 限 mcode 允许 hook 等待的 10 秒内。hook 无法回传决定的工具（Google Antigravity、AiWork）以只读方式显示，审批仍在它们自己的界面里完成。
+**审批与提问：** hook 会等待决定的工具，都能直接在刘海上批准或回答——Claude Code、Codex、Gemini CLI、Qoder、Qwen Code、Trae CLI Next、ZCode、OpenCode、MiMo Code / Xiaomi MiMo、Pi / Oh My Pi、DeepSeek Harness（需[按下面配置](#deepseek-harness)指向 CodeIsland）等；MiniMax Code CLI 限 mcode 允许 hook 等待的 10 秒内。hook 无法回传决定的工具（Google Antigravity、AiWork）以只读方式显示，审批仍在它们自己的界面里完成。
 
 <details>
 <summary><b>各集成安装在哪里</b></summary>
@@ -179,7 +183,7 @@ CodeIsland 启动时会自动写入以下配置，配置被改动时会自动修
 | MiMo Code / Xiaomi MiMo | 插件 `~/.config/mimocode/plugins/codeisland.js`，见[下文](#mimo) |
 | Pi / Oh My Pi | 扩展 `~/.pi/agent/extensions/codeisland.ts` / `~/.omp/agent/extensions/codeisland.ts` |
 | OpenClaw | 插件 `~/.openclaw/codeisland-plugin/` |
-| DeepSeek Harness | [dsh-island](https://github.com/cdxiaodong/dsh-island) 插件，见[下文](#deepseek-harness) |
+| DeepSeek Harness | [dsh-island](https://github.com/cdxiaodong/dsh-island) 插件，需[配置到 CodeIsland](#deepseek-harness) |
 | AiWork | 无需安装，直接读取 AiWork 本机守护进程 |
 
 </details>
@@ -227,6 +231,8 @@ Codex 不会执行没审核过的 hook。安装后启动 Codex，它会提示 `1
 
 Codex 自动审查（Auto Review）仍由 Codex 处理。某一轮使用自动审查时，CodeIsland 会把它的权限请求交还给 Codex，不代替它批准或拒绝。审查方取自本地 rollout 中该轮的 `turn_context`，因此在 Codex 桌面端权限菜单里的选择同样生效；读不到时再看 `config.toml` 里的 `approvals_reviewer`。设为人工审批的轮次和提问仍在刘海里处理。
 
+Codex 桌面端计划模式的提问走的是它自己的连接，刘海接不进去。想在刘海里回答，需要让桌面端改用 Codex 的本机共享 app-server：给两个应用都设置 `CODEX_APP_SERVER_USE_LOCAL_DAEMON=1`（比如运行 `launchctl setenv CODEX_APP_SERVER_USE_LOCAL_DAEMON 1`，注销前一直有效，`launchctl unsetenv` 可撤销），两边用同一个 `CODEX_HOME`，然后退出并重新打开 Codex 桌面端和 CodeIsland。这是 Codex 桌面端自己的开关，不是公开的设置项，Codex 更新后可能会变。重开之后发起的回合，提问会同时出现在两边，先在哪边回答就以哪边为准。
+
 Codex 回合进行中、且没有工具在运行时，收起状态的刘海会显示 Agent 最新的公开输出。隐藏推理、加密内容、工具结果和内部子 Agent 消息永远不会显示。
 
 </details>
@@ -268,11 +274,24 @@ Gateway 聊天（Telegram、Discord、Slack、WhatsApp、邮件等，以及 API 
 
 <br>
 
-DSH 原生支持插件，CodeIsland 不需要安装任何 hook。[dsh-island](https://github.com/cdxiaodong/dsh-island) 插件会监听 DSH 的内置事件并写入 CodeIsland 的 socket：
+DSH 原生支持插件，CodeIsland 不会写入 hook。[dsh-island](https://github.com/cdxiaodong/dsh-island) 插件会监听 DSH 的内置事件，并把它们写到指定的 Unix socket；它默认还会拉起自己的 macOS 菜单栏面板。只接 CodeIsland 时，要把 socket 指向 CodeIsland 并关掉那个面板。
+
+DeepSeek Harness Desktop 使用 `desktop` profile。先启动一次 Desktop 完成初始化，再完全退出，然后用 Desktop 菜单「管理 dsh 命令…」安装的 `dsh` 命令装插件（npm 安装的 `dsh` 不能管理这个 profile）：
 
 ```bash
-dsh plugin --profile <profile> add github:cdxiaodong/dsh-island
+dsh plugin --profile desktop add github:cdxiaodong/dsh-island
 ```
+
+接着在 `$DSH_HOME/profiles/desktop/cordis.patch.yml`（默认是 `~/.dsh/profiles/desktop/cordis.patch.yml`）追加：
+
+```yaml
+- id: dsh-island
+  config:
+    socketPath: /tmp/codeisland-<uid>.sock
+    autoLaunchPanel: false
+```
+
+`<uid>` 用 `id -u` 查；其他 DSH profile 把安装命令和 patch 路径里的 `desktop` 换成对应名字即可。先启动 CodeIsland 再启动 DSH：审批由刘海处理，没有监听方时事件会被丢弃。CodeIsland 通过 `~/.dsh`（或 `$DSH_HOME`）判断 DSH 是否安装，无法检查插件是否已经配置。
 
 </details>
 
@@ -343,7 +362,7 @@ CodeIsland 往每个工具自己的配置里装一个轻量 hook。工具触发�
 | 页面 | 内容 |
 |------|------|
 | **通用** | 语言、开机启动、显示器选择 |
-| **行为** | 自动展开（审批与提问分开设置）、悬停展开延迟、智能抑制、完成提示方式、跟进提醒、会话清理、静默规则、自动放行、推送通知、Webhook |
+| **行为** | 自动展开（审批与提问分开设置）、悬停展开延迟、智能抑制、完成提示方式、跟进提醒、会话清理、Agent 工作时保持唤醒、静默规则、自动放行、推送通知、Webhook |
 | **外观** | 面板尺寸、刘海宽度、字号、回复行数、展开 / 收起速度、项目名、Git 分支、任务进度、会话回顾、模型标签、用量统计、套餐额度 |
 | **角色** | 预览所有像素角色和它们的动画 |
 | **声音** | 按事件的 8-bit 音效、音量、静默时段、离开时自动静音 |

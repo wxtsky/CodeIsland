@@ -58,6 +58,26 @@ final class SessionPersistenceTests: XCTestCase {
         XCTAssertEqual(session.sessionId, "session-1")
         XCTAssertEqual(session.cliPid, 123)
         XCTAssertNil(session.cliStartTime)
+        XCTAssertNil(session.kittyListenOn)
+    }
+
+    /// kitty's socket is kept with the card, so a card restored after a
+    /// relaunch can still switch to its tab.
+    func testKittySocketSurvivesASaveAndLoad() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("persist-kitty-\(UUID().uuidString)").path
+        defer { try? FileManager.default.removeItem(atPath: directory) }
+        var session = SessionSnapshot()
+        session.source = "claude"
+        session.kittyWindowId = "4"
+        session.kittyListenOn = "unix:/tmp/kitty-9001"
+
+        SessionPersistence.save(["s-kitty": session], directory: directory)
+        let loaded = SessionPersistence.load(directory: directory)
+
+        XCTAssertEqual(loaded.count, 1)
+        XCTAssertEqual(loaded.first?.kittyWindowId, "4")
+        XCTAssertEqual(loaded.first?.kittyListenOn, "unix:/tmp/kitty-9001")
     }
 
     func testPersistedSessionRoundTripPreservesCliStartTime() throws {
