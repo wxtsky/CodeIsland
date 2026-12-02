@@ -28,11 +28,20 @@ enum ESP32FocusCoordinator {
         }
     }
 
+    /// Whether Buddy shows a session of `source` as `mascot`: the fold the
+    /// frames use (`esp32DisplayFrame`), Claude's slot for a source without
+    /// one. A button press asks for the agent on screen, and the session on
+    /// screen may be a `traecli`, `qoder-cli` or `cursor-cli` one shown on
+    /// its family's slot, or a source with no slot shown as Claude.
+    nonisolated static func showsSession(of source: String, as mascot: MascotID) -> Bool {
+        (MascotID(sourceName: source) ?? .claude) == mascot
+    }
+
     static func handle(mascot: MascotID, appState: AppState) {
         let targetSource = mascot.sourceName
 
         let candidates = appState.sessions
-            .filter { $0.value.source == targetSource }
+            .filter { showsSession(of: $0.value.source, as: mascot) }
             .sorted { a, b in
                 let pa = priority(a.value.status)
                 let pb = priority(b.value.status)
