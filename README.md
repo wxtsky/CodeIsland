@@ -141,7 +141,7 @@ It works with **30+ AI coding tools**, installs its hooks for you, and keeps eve
 </tr>
 </table>
 
-**Also covered:** Trae CN, Trae CLI / Trae CLI Next, Qoder CN, Qoder App, QoderWork and Qoder CLI, Cursor CLI, CodeBuddy CN, Claude Desktop (Code tab, and [Cowork](#cowork)), ZCode — plus any tool with Claude-style hooks, added as a **custom CLI** in Settings → Hooks.
+**Also covered:** Trae CN, Trae CLI / Trae CLI Next, Qoder CN, Qoder App, QoderWork and Qoder CLI, Cursor CLI, CodeBuddy CN, Claude Desktop (Code tab, and [Cowork](#cowork)), [Gemini Desktop](#gemini-desktop), ZCode — plus any tool with Claude-style hooks, added as a **custom CLI** in Settings → Hooks.
 
 **Using kitty?** Switching to the session's tab needs kitty's remote control socket: add `allow_remote_control socket-only` and `listen_on unix:$TMPDIR/kitty-{kitty_pid}` to `kitty.conf`, then restart kitty. Without them a click only brings kitty forward — a GUI app has no terminal of its own to control kitty through. CodeIsland only uses a `unix:` socket of your own, never a TCP address.
 
@@ -323,6 +323,16 @@ Cowork runs inside Claude Desktop's sandbox, where hooks never fire, so CodeIsla
 
 </details>
 
+<a name="gemini-desktop"></a>
+<details>
+<summary><b>Gemini Desktop</b></summary>
+
+<br>
+
+Google's Gemini app for Mac runs no hooks, so CodeIsland reads its window through macOS Accessibility instead — read-only, on this Mac, and without ever switching the chat you have open. Turn it on under **Settings → Hooks → Gemini Desktop** and allow CodeIsland in System Settings → Privacy & Security → Accessibility; the section says when that access is missing. The open conversation gets a card with its title and live status, and a completion card with up to 600 characters of the reply when it's done (pushed like any agent's reply if you've set up phone or chat pushes). Background tasks report through their sidebar badges, and a task that needs your input waits on its card until you answer in Gemini. Clicking a card brings Gemini to the front. It works in whatever language Gemini runs in, and reads nothing while Gemini isn't running.
+
+</details>
+
 <a name="push"></a>
 <details>
 <summary><b>Phone & chat pushes</b></summary>
@@ -358,7 +368,7 @@ CodeIsland installs lightweight hooks into each tool's own config. When the tool
 | **Sound** | 8-bit sounds per event, volume, quiet hours, mute while away |
 | **Shortcuts** | Global hotkeys for toggle, approve, deny, always-allow, skip, jump |
 | **Remote** | SSH hosts and per-host directory filters |
-| **Hooks** | Install status per tool, reinstall / uninstall, extra config directories, Claude Desktop Cowork, custom CLIs |
+| **Hooks** | Install status per tool, reinstall / uninstall, extra config directories, Claude Desktop Cowork, Gemini Desktop, custom CLIs |
 | **Buddy** | iPhone / Apple Watch pairing, ESP32 hardware buddy |
 | **About** | Version, this version's release notes, updates, diagnostics export |
 

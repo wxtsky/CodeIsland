@@ -3,6 +3,28 @@ import XCTest
 import CodeIslandCore
 
 final class SessionPersistenceTests: XCTestCase {
+    /// A Gemini Desktop card has no process and no prompt, which restore
+    /// otherwise takes for a finished card with nothing to show.
+    @MainActor
+    func testRestoresGeminiConversationCards() {
+        defer { SessionPersistence.clear() }
+        var card = SessionSnapshot()
+        card.source = "gemini"
+        card.termBundleId = GeminiDesktop.bundleID
+        card.sessionTitle = "Research"
+        card.lastAssistantMessage = "Latest answer"
+
+        let id = GeminiDesktop.conversationSessionPrefix + "restored"
+        SessionPersistence.save([id: card])
+
+        let state = AppState()
+        state.restoreSessions()
+        XCTAssertEqual(state.sessions[id]?.lastAssistantMessage, "Latest answer")
+        XCTAssertEqual(state.geminiConversationIDsByTitle, ["Research": id])
+        state.sessions[GeminiDesktop.conversationSessionPrefix + "another"] = card
+        XCTAssertNil(state.geminiConversationIDsByTitle["Research"])
+    }
+
     func testPersistedSessionDecodesWithoutCliStartTimeForBackwardCompatibility() throws {
         let json = """
         {

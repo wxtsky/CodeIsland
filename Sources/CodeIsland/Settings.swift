@@ -41,9 +41,11 @@ enum SettingsKey {
     static let pluginSessionMode = "pluginSessionMode"  // "separate" | "merge" | "hide"
     // Read-only watch of Claude Desktop's Cowork / local Chat session store
     static let trackClaudeDesktopCowork = "trackClaudeDesktopCowork"
+    // Opt-in Accessibility read of Google's Gemini app (GeminiDesktopMonitor)
+    static let trackGeminiDesktop = "trackGeminiDesktop"
     static let hapticOnHover = "hapticOnHover"
     static let hapticIntensity = "hapticIntensity"      // 1=light, 2=medium, 3=strong
-    static let hoverExpandDelay = "hoverExpandDelay"    // seconds the pointer rests before the island opens (0.1–1.0)
+    static let hoverExpandDelay = "hoverExpandDelay"    // seconds the pointer rests before the island opens (0–1.0, zero opens immediately)
     static let showProjectName = "showProjectName"      // false = cards lead with the session title instead of the folder
     static let autoExpandOnQuestion = "autoExpandOnQuestion"
     static let sessionTimeout = "sessionTimeout"
@@ -184,6 +186,7 @@ struct SettingsDefaults {
     static let autoExpandOnCompletion = true
     static let pluginSessionMode = "separate"
     static let trackClaudeDesktopCowork = true
+    static let trackGeminiDesktop = false
     static let hapticOnHover = false
     static let hapticIntensity = 1          // 1=light
     static let hoverExpandDelay = NotchHoverInteraction.expandDelay
@@ -292,6 +295,7 @@ class SettingsManager {
             SettingsKey.autoExpandOnCompletion: SettingsDefaults.autoExpandOnCompletion,
             SettingsKey.pluginSessionMode: SettingsDefaults.pluginSessionMode,
             SettingsKey.trackClaudeDesktopCowork: SettingsDefaults.trackClaudeDesktopCowork,
+            SettingsKey.trackGeminiDesktop: SettingsDefaults.trackGeminiDesktop,
             SettingsKey.hapticOnHover: SettingsDefaults.hapticOnHover,
             SettingsKey.hapticIntensity: SettingsDefaults.hapticIntensity,
             SettingsKey.hoverExpandDelay: SettingsDefaults.hoverExpandDelay,

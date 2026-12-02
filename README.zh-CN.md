@@ -141,7 +141,7 @@
 </tr>
 </table>
 
-**同样支持：** Trae CN、Trae CLI / Trae CLI Next、Qoder CN、Qoder App、QoderWork 与 Qoder CLI、Cursor CLI、CodeBuddy CN、Claude Desktop（Code 标签页与 [Cowork](#cowork)）、ZCode。其他使用 Claude 风格 hook 的工具，可以在 设置 → Hooks 里添加为**自定义 CLI**。
+**同样支持：** Trae CN、Trae CLI / Trae CLI Next、Qoder CN、Qoder App、QoderWork 与 Qoder CLI、Cursor CLI、CodeBuddy CN、Claude Desktop（Code 标签页与 [Cowork](#cowork)）、[Gemini 桌面端](#gemini-desktop)、ZCode。其他使用 Claude 风格 hook 的工具，可以在 设置 → Hooks 里添加为**自定义 CLI**。
 
 **用 kitty 的话：** 要跳到会话所在的标签页，需要 kitty 的远程控制 socket：在 `kitty.conf` 里加上 `allow_remote_control socket-only` 和 `listen_on unix:$TMPDIR/kitty-{kitty_pid}`，然后重启 kitty。没加时点击只会把 kitty 窗口提到前台——GUI 程序自己没有可供 kitty 控制的终端。CodeIsland 只连你自己的 `unix:` socket，不连 TCP 地址。
 
@@ -323,6 +323,16 @@ Cowork 跑在 Claude Desktop 的沙盒里，hook 不会触发，所以 CodeIslan
 
 </details>
 
+<a name="gemini-desktop"></a>
+<details>
+<summary><b>Gemini 桌面端</b></summary>
+
+<br>
+
+Google 的 Gemini Mac 版不运行 hook，所以 CodeIsland 改为通过 macOS 辅助功能读取它的窗口：只读，只在本机进行，也不会切换你正在看的对话。在 **设置 → Hooks → Gemini Desktop** 中打开，并在 系统设置 → 隐私与安全性 → 辅助功能 中允许 CodeIsland；缺少这项权限时设置页会提示。当前打开的对话会有自己的卡片，显示标题和实时状态，回复完成后弹出完成卡片，可预览最多 600 个字符的回复（如果设置了手机或群聊推送，它会和其他智能体的回复一样被推送）。后台任务通过侧栏徽标报告进度，需要你输入的任务会在卡片上显示等待中，直到你在 Gemini 里回复。点击卡片会把 Gemini 调到前台。无论 Gemini 使用哪种界面语言都能识别；Gemini 没有运行时不做任何读取。
+
+</details>
+
 <a name="push"></a>
 <details>
 <summary><b>推送到手机和群聊</b></summary>
@@ -358,7 +368,7 @@ CodeIsland 往每个工具自己的配置里装一个轻量 hook。工具触发�
 | **声音** | 按事件的 8-bit 音效、音量、静默时段、离开时自动静音 |
 | **快捷键** | 全局快捷键：开关面板、批准、拒绝、始终允许、跳过、跳转 |
 | **远程** | SSH 主机及每台主机的目录过滤 |
-| **Hooks** | 各工具安装状态、重新安装 / 卸载、额外配置目录、Claude Desktop Cowork、自定义 CLI |
+| **Hooks** | 各工具安装状态、重新安装 / 卸载、额外配置目录、Claude Desktop Cowork、Gemini 桌面端、自定义 CLI |
 | **Buddy** | iPhone / Apple Watch 配对、ESP32 硬件桌宠 |
 | **关于** | 版本、本版本更新说明、检查更新、导出诊断信息 |
 

@@ -952,6 +952,7 @@ private struct HooksPage: View {
             }
 
             ClaudeDesktopCoworkSection(appState: appState)
+            GeminiDesktopSettingsSection()
 
             Section(l10n["extra_config_dirs_title"]) {
                 Text(l10n["extra_config_dirs_desc"])

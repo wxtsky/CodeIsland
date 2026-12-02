@@ -617,7 +617,8 @@ final class AppState {
             where !processMonitor.isWatching(key)
             && session.status != .idle
             && !session.isRemote
-            && !key.hasPrefix(Self.coworkSessionPrefix) {
+            && !key.hasPrefix(Self.coworkSessionPrefix)
+            && !key.hasPrefix(GeminiDesktop.sessionPrefix) {
             let elapsed = -session.lastActivity.timeIntervalSinceNow
             let threshold: TimeInterval
             switch session.status {
@@ -3421,11 +3422,26 @@ final class AppState {
         SessionPersistence.save(sessions)
     }
 
+    /// Gemini exposes conversation titles to Accessibility. Only an unambiguous
+    /// title can reconnect a restored card to the next observation.
+    var geminiConversationIDsByTitle: [String: String] {
+        let conversations = sessions.compactMap { id, session -> (title: String, id: String)? in
+            guard id.hasPrefix(GeminiDesktop.conversationSessionPrefix),
+                  session.source == "gemini", session.termBundleId == GeminiDesktop.bundleID,
+                  let title = session.sessionTitle, !title.isEmpty else { return nil }
+            return (title, id)
+        }
+        return Dictionary(grouping: conversations, by: \.title)
+            .compactMapValues { $0.count == 1 ? $0.first?.id : nil }
+    }
+
     func restoreSessions() {
         let persisted = SessionPersistence.load()
         let cutoff = Date().addingTimeInterval(-30 * 60) // 30 minutes
         for p in persisted where p.lastActivity > cutoff {
             guard let source = SessionSnapshot.normalizedSupportedSource(p.source) else { continue }
+            let isGeminiConversation = source == "gemini" && p.termBundleId == GeminiDesktop.bundleID
+                && p.sessionId.hasPrefix(GeminiDesktop.conversationSessionPrefix)
             let restoredSessionId = CodexDiscovery.canonicalRestoredCodexSessionId(
                 sessionId: p.sessionId,
                 source: source,
@@ -3500,6 +3516,7 @@ final class AppState {
             // Keep Cursor Task tombstones / foldable orphans so applyCursor… can still
             // honor closedSubagentIds after relaunch (otherwise merge can revive them).
             if snapshot.cliPid == nil && snapshot.status == .idle && snapshot.lastUserPrompt == nil,
+               !(isGeminiConversation && snapshot.sessionLabel != nil),
                !Self.shouldKeepRestoredIdleCursorSession(
                 source: source,
                 sessionId: restoredSessionId,

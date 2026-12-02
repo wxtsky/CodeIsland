@@ -46,15 +46,18 @@ enum NotchHoverInteraction {
     static let prehoverWidthDelta: CGFloat = 7
     static let prehoverScale: CGFloat = 1.004
 
-    /// User-tunable range for `expandDelay` (Settings → Behavior). Below 0.1s
-    /// every pass of the pointer toward the menu bar would pop the panel open;
-    /// past 1s the island stops feeling like it responds to hover at all.
-    static let expandDelayRange: ClosedRange<TimeInterval> = 0.1...1.0
+    /// User-tunable range for `expandDelay` (Settings → Behavior). 0 opens the
+    /// list as the pointer arrives, for those who want that; every pass of
+    /// the pointer toward the menu bar then opens it too, which is why the
+    /// default waits. Past 1s the island stops feeling like it responds to
+    /// hover at all.
+    static let expandDelayRange: ClosedRange<TimeInterval> = 0...1.0
     static let expandDelayStep: TimeInterval = 0.05
 
     /// The stored preference, clamped into `expandDelayRange`. A value written
-    /// by hand (`defaults write`) or a corrupt one must never yield a zero or
-    /// negative timer interval, so non-finite input falls back to the default.
+    /// by hand (`defaults write`) or a corrupt one must never yield a negative
+    /// timer interval (0 means no timer: the list opens on entry), so
+    /// non-finite input falls back to the default.
     static func expandDelay(forSetting raw: Double) -> TimeInterval {
         guard raw.isFinite else { return expandDelay }
         return min(max(raw, expandDelayRange.lowerBound), expandDelayRange.upperBound)
@@ -250,6 +253,36 @@ struct NotchPanelView: View {
             hasNotch: hasNotch,
             spareWidth: maxPanelWidth - collapsedBarWidth
         )
+    }
+
+    /// Opens the session list from a hover: once the delay has run, or as
+    /// the pointer arrives at 0.00 s.
+    private func expandOnHover() {
+        // Guard: mouse may have left during the delay
+        guard isHovered else { return }
+        guard NotchHoverInteraction.hoverExpansionMayReplace(appState.surface) else { return }
+        if hapticOnHover {
+            let performer = NSHapticFeedbackManager.defaultPerformer
+            switch hapticIntensity {
+            case 3: // strong: two taps
+                performer.perform(.levelChange, performanceTime: .now)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                    performer.perform(.levelChange, performanceTime: .now)
+                }
+            case 2: // medium
+                performer.perform(.levelChange, performanceTime: .default)
+            default: // light
+                performer.perform(.alignment, performanceTime: .default)
+            }
+        }
+        hoverPhase = NotchHoverInteraction.nextPhase(from: hoverPhase, event: .expandDelayElapsed)
+        withAnimation(NotchAnimation.open) {
+            appState.surface = .sessionList
+            appState.cancelCompletionQueue()
+            if appState.activeSessionId == nil {
+                appState.activeSessionId = appState.sessions.keys.sorted().first
+            }
+        }
     }
 
     var body: some View {
@@ -505,43 +538,23 @@ struct NotchPanelView: View {
 
                 isHovered = hovering
                 if hovering {
-                    // Immediate lightweight acknowledgement; a quick pass-through
-                    // only ever plays this first stage and reverses.
-                    withAnimation(NotchAnimation.hoverPrehover) {
-                        hoverPhase = NotchHoverInteraction.nextPhase(from: hoverPhase, event: .mouseEntered)
-                    }
-                    // Delay full expansion to avoid accidental triggers
                     hoverTimer?.invalidate()
-                    hoverTimer = Timer.scheduledTimer(
-                        withTimeInterval: NotchHoverInteraction.expandDelay(forSetting: hoverExpandDelay),
-                        repeats: false
-                    ) { _ in
-                        Task { @MainActor in
-                            // Guard: mouse may have left during the delay
-                            guard isHovered else { return }
-                            guard NotchHoverInteraction.hoverExpansionMayReplace(appState.surface) else { return }
-                            if hapticOnHover {
-                                let performer = NSHapticFeedbackManager.defaultPerformer
-                                switch hapticIntensity {
-                                case 3: // strong: two taps
-                                    performer.perform(.levelChange, performanceTime: .now)
-                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                                        performer.perform(.levelChange, performanceTime: .now)
-                                    }
-                                case 2: // medium
-                                    performer.perform(.levelChange, performanceTime: .default)
-                                default: // light
-                                    performer.perform(.alignment, performanceTime: .default)
-                                }
-                            }
-                            hoverPhase = NotchHoverInteraction.nextPhase(from: hoverPhase, event: .expandDelayElapsed)
-                            withAnimation(NotchAnimation.open) {
-                                appState.surface = .sessionList
-                                appState.cancelCompletionQueue()
-                                if appState.activeSessionId == nil {
-                                    appState.activeSessionId = appState.sessions.keys.sorted().first
-                                }
-                            }
+                    let delay = NotchHoverInteraction.expandDelay(forSetting: hoverExpandDelay)
+                    if delay == 0 {
+                        // 0.00 s: the list opens as the pointer arrives, so there
+                        // is no wait to acknowledge. It still opens the usual way.
+                        hoverTimer = nil
+                        hoverPhase = NotchHoverInteraction.nextPhase(from: hoverPhase, event: .mouseEntered)
+                        expandOnHover()
+                    } else {
+                        // Immediate lightweight acknowledgement; a quick pass-through
+                        // only ever plays this first stage and reverses.
+                        withAnimation(NotchAnimation.hoverPrehover) {
+                            hoverPhase = NotchHoverInteraction.nextPhase(from: hoverPhase, event: .mouseEntered)
+                        }
+                        // Delay full expansion to avoid accidental triggers
+                        hoverTimer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { _ in
+                            Task { @MainActor in expandOnHover() }
                         }
                     }
                 } else {
@@ -1019,7 +1032,7 @@ private struct CompactToolStatus: View {
         let folder = displaySession?.cwd.flatMap { $0.isEmpty ? nil : ($0 as NSString).lastPathComponent }
         return SessionHeadline.contextLabel(
             projectName: folder,
-            sessionLabel: displaySession?.sessionLabel,
+            session: displaySession,
             showProjectName: showProjectName
         )
     }
@@ -2036,7 +2049,7 @@ private struct NotchCardContextRow: View {
             }
             if let label = SessionHeadline.contextLabel(
                 projectName: cwd.map { ($0 as NSString).lastPathComponent },
-                sessionLabel: session?.sessionLabel,
+                session: session,
                 showProjectName: showProjectName
             ) {
                 Text(label)
