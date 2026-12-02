@@ -29,22 +29,28 @@ struct SessionStoreReaders: Sendable {
     /// The status of some steps of a Google Antigravity conversation, by its
     /// conversation database.
     var antigravitySteps: @Sendable (_ databasePath: String, _ steps: Set<Int>) -> AntigravityToolCallStore.Steps?
+    /// What a read of that database depends on, from its files' metadata
+    /// alone: an unchanged stamp is an unchanged answer.
+    var antigravityStoreStamp: @Sendable (_ databasePath: String) -> AntigravityStepReader.Stamp?
 
     static let live = SessionStoreReaders(
         title: { SessionTitleStore.title(for: $0.sessionId, provider: $0.provider, cwd: $0.cwd) },
         model: { SessionDiscovery.readModelForSession(sessionId: $0, session: $1) },
         nativeAppFinishedTurn: { SessionDiscovery.nativeAppFinishedTurnTimestamp(sessionId: $0, session: $1) },
         cursorYoloMode: { CursorDiscovery.detectCursorYoloMode() },
-        antigravitySteps: { AntigravityStepReader.read(databasePath: $0, steps: $1) }
+        antigravitySteps: { AntigravityStepReader.read(databasePath: $0, steps: $1) },
+        antigravityStoreStamp: { AntigravityStepReader.stamp(databasePath: $0) }
     )
 
-    /// Finds nothing: no title, no model, no turn end, YOLO off, no steps.
+    /// Finds nothing: no title, no model, no turn end, YOLO off, no steps,
+    /// no stamp.
     static let inert = SessionStoreReaders(
         title: { _ in nil },
         model: { _, _ in nil },
         nativeAppFinishedTurn: { _, _ in nil },
         cursorYoloMode: { false },
-        antigravitySteps: { _, _ in nil }
+        antigravitySteps: { _, _ in nil },
+        antigravityStoreStamp: { _ in nil }
     )
 
     /// `inert` in a test process, `live` otherwise.

@@ -8,6 +8,14 @@ struct AntigravityOpenToolCall: Equatable {
     var description: String?
 }
 
+/// The last read of a card's conversation store that landed: the store's
+/// stamp before it, and the card it was read for.
+struct AntigravityStoreRead: Equatable {
+    var stamp: AntigravityStepReader.Stamp
+    var lastActivity: Date
+    var openSteps: Set<Int>
+}
+
 /// Google Antigravity's tool calls that no hook ever closes.
 ///
 /// Antigravity raises its own permission prompt after `PreToolUse` and fires
@@ -42,6 +50,7 @@ extension AppState {
                   antigravityOpenToolCalls[sessionId]?.removeValue(forKey: step) != nil else { return }
             if antigravityOpenToolCalls[sessionId]?.isEmpty == true {
                 antigravityOpenToolCalls.removeValue(forKey: sessionId)
+                antigravityStoreReads.removeValue(forKey: sessionId)
             }
             if antigravityPromptSteps[sessionId] == step {
                 antigravityPromptSteps.removeValue(forKey: sessionId)
@@ -86,6 +95,12 @@ extension AppState {
 
     /// Read the store off the main actor; what it says is applied when the
     /// read lands, if no hook reached the card in between.
+    ///
+    /// The tick asks every 3 s for as long as a call stays open — a prompt
+    /// left up, a long build — so a store nothing was written to since the
+    /// last read that landed, for a card no hook reached since, is not opened
+    /// again: only its stamp is taken. It still says what that read said, and
+    /// that has been applied.
     func checkAntigravityOpenToolCalls(
         sessionId: String,
         session: SessionSnapshot,
@@ -96,17 +111,27 @@ extension AppState {
                 conversationId: sessionId
               ),
               antigravityStepReadsInFlight.insert(sessionId).inserted else { return }
-        let read = storeReaders.antigravitySteps
+        let readers = storeReaders
         let openSteps = Set(openCalls.keys)
         let lastActivity = session.lastActivity
+        let lastRead = antigravityStoreReads[sessionId]
+        let readStamp = lastRead?.lastActivity == lastActivity && lastRead?.openSteps == openSteps
+            ? lastRead?.stamp
+            : nil
         Task.detached(priority: .utility) { [weak self] in
-            let steps = read(databasePath, openSteps)
+            // Taken before the read: a write during it moves the next stamp.
+            let stamp = readers.antigravityStoreStamp(databasePath)
+            let unchanged = stamp != nil && stamp == readStamp
+            let steps = unchanged ? nil : readers.antigravitySteps(databasePath, openSteps)
             await MainActor.run { [weak self] in
                 guard let self else { return }
                 self.antigravityStepReadsInFlight.remove(sessionId)
                 guard let steps,
                       self.sessions[sessionId]?.lastActivity == lastActivity,
                       self.antigravityOpenToolCalls[sessionId] == openCalls else { return }
+                self.antigravityStoreReads[sessionId] = stamp.map {
+                    AntigravityStoreRead(stamp: $0, lastActivity: lastActivity, openSteps: openSteps)
+                }
                 self.applyAntigravityToolCallState(
                     AntigravityToolCallStore.state(openSteps: openSteps, steps: steps),
                     sessionId: sessionId
@@ -169,6 +194,7 @@ extension AppState {
     private func forgetAntigravityToolCalls(_ sessionId: String) {
         antigravityOpenToolCalls.removeValue(forKey: sessionId)
         antigravityPromptSteps.removeValue(forKey: sessionId)
+        antigravityStoreReads.removeValue(forKey: sessionId)
     }
 
     /// Antigravity's own hooks, or `agy` reading hooks wired with

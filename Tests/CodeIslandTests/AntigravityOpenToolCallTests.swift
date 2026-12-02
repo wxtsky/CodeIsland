@@ -297,6 +297,64 @@ final class AntigravityOpenToolCallTests: XCTestCase {
         XCTAssertTrue(appState.antigravityOpenToolCalls.isEmpty)
     }
 
+    // MARK: - Reading the store again
+
+    func testAStoreNothingWasWrittenToIsNotReadAgain() async throws {
+        let appState = appStateReadingNothing()
+        let probe = StepReadProbe()
+        let writes = StepStatusBox(1)
+        appState.storeReaders.antigravityStoreStamp = { _ in Self.stamp(writes.value) }
+        appState.storeReaders.antigravitySteps = { path, steps in
+            probe.record(path: path, steps: steps)
+            return .init(statuses: [6: 9], lastStepIndex: 6)
+        }
+        try openQuietToolCall(in: appState, step: 6)
+        appState.checkAntigravityOpenToolCalls()
+        await waitUntil("the prompt never showed on the card") {
+            appState.sessions[self.sessionId]?.status == .waitingApproval
+        }
+        await waitUntil("the read never landed") { !appState.antigravityStepReadsInFlight.contains(self.sessionId) }
+
+        // The prompt stays up and Antigravity writes nothing: a tick only
+        // takes the stamp.
+        for _ in 0..<3 {
+            appState.checkAntigravityOpenToolCalls()
+            await waitUntil("the tick never finished") { !appState.antigravityStepReadsInFlight.contains(self.sessionId) }
+        }
+        XCTAssertEqual(probe.calls, 1, "a store nothing was written to was read again")
+        XCTAssertEqual(appState.sessions[sessionId]?.status, .waitingApproval)
+        XCTAssertEqual(appState.displayOnlyWaitKind(forSession: sessionId), .approval)
+
+        // The user answers in Antigravity, which writes the step's status.
+        writes.value = 2
+        appState.checkAntigravityOpenToolCalls()
+        await waitUntil("the store was not read after a write") { probe.calls == 2 }
+    }
+
+    func testAHookSinceTheLastReadHasTheStoreReadAgain() async throws {
+        let appState = appStateReadingNothing()
+        let probe = StepReadProbe()
+        appState.storeReaders.antigravityStoreStamp = { _ in Self.stamp(1) }
+        appState.storeReaders.antigravitySteps = { path, steps in
+            probe.record(path: path, steps: steps)
+            return .init(statuses: [3: 2, 4: 2], lastStepIndex: 4)
+        }
+        appState.handleEvent(try agyEvent("PreToolUse", step: 3))
+        appState.handleEvent(try agyEvent("PreToolUse", step: 4, tool: "read_file", args: ["AbsolutePath": "/tmp/b"]))
+        appState.sessions[sessionId]?.lastActivity = Date().addingTimeInterval(-10)
+        appState.checkAntigravityOpenToolCalls()
+        await waitUntil("the read never landed") {
+            probe.calls == 1 && !appState.antigravityStepReadsInFlight.contains(self.sessionId)
+        }
+
+        // Another call ends; the stamp is the same, the card is not.
+        appState.handleEvent(try agyEvent("PostToolUse", step: 4, tool: "read_file"))
+        appState.sessions[sessionId]?.lastActivity = Date().addingTimeInterval(-10)
+        appState.checkAntigravityOpenToolCalls()
+        await waitUntil("the card was not asked about after its hook") { probe.calls == 2 }
+        XCTAssertEqual(probe.steps, [3])
+    }
+
     // MARK: - The store
 
     func testStepsAreReadFromTheConversationDatabase() throws {
@@ -339,6 +397,31 @@ final class AntigravityOpenToolCallTests: XCTestCase {
         XCTAssertNil(AntigravityStepReader.read(databasePath: textPath, steps: [9]))
     }
 
+    func testReadingTheStoreLeavesItsStampWhereItWas() throws {
+        XCTAssertNil(AntigravityStepReader.stamp(databasePath: dir.path + "/nope.db"))
+
+        // `agy` holds the conversation open: WAL mode, -wal and -shm beside it.
+        let path = try makeConversationDatabase(steps: [(5, 3), (6, 2)])
+        var writer: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(path, &writer), SQLITE_OK)
+        defer { sqlite3_close_v2(writer) }
+        XCTAssertEqual(sqlite3_exec(writer, """
+            PRAGMA journal_mode=WAL;
+            UPDATE steps SET status = 9 WHERE idx = 6;
+            """, nil, nil, nil), SQLITE_OK)
+        let asked = try XCTUnwrap(AntigravityStepReader.stamp(databasePath: path))
+        XCTAssertNotNil(asked.writeAheadLog)
+
+        XCTAssertEqual(AntigravityStepReader.read(databasePath: path, steps: [6])?.statuses, [6: 9])
+        XCTAssertEqual(AntigravityStepReader.stamp(databasePath: path), asked,
+                       "reading moved the stamp: every tick would read again")
+
+        // Declined: Antigravity commits the step's new status.
+        XCTAssertEqual(sqlite3_exec(writer, "UPDATE steps SET status = 7 WHERE idx = 6;", nil, nil, nil), SQLITE_OK)
+        XCTAssertNotEqual(AntigravityStepReader.stamp(databasePath: path), asked)
+        XCTAssertEqual(AntigravityStepReader.read(databasePath: path, steps: [6])?.statuses, [6: 7])
+    }
+
     func testTheLastStepIsReadEvenWhenItIsNotAskedFor() throws {
         let path = try makeConversationDatabase(steps: [(6, 7), (7, 3), (8, 2)])
         XCTAssertEqual(
@@ -378,6 +461,11 @@ final class AntigravityOpenToolCallTests: XCTestCase {
         }
         payload.merge(extra) { _, new in new }
         return try XCTUnwrap(HookEvent(from: JSONSerialization.data(withJSONObject: payload)))
+    }
+
+    /// A store stamp that moves when `writes` does.
+    nonisolated private static func stamp(_ writes: Int) -> AntigravityStepReader.Stamp {
+        .init(database: .init(inode: 1, size: Int64(writes), modifiedNanoseconds: Int64(writes)), writeAheadLog: nil)
     }
 
     /// A card whose `PreToolUse` for `step` was the last it heard, a while ago.

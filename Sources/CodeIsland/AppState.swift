@@ -422,12 +422,15 @@ final class AppState {
     private(set) var nativeAppTurnReadsInFlight: Set<String> = []
     /// Per Google Antigravity card: the tool calls a `PreToolUse` opened and
     /// no hook has closed, by step index; the step its permission prompt is
-    /// about while the card waits on one; and the cards whose conversation
-    /// store is being read. See AppState+AntigravityToolCalls.
+    /// about while the card waits on one; the last read of its conversation
+    /// store that landed; and the cards whose store is being read. See
+    /// AppState+AntigravityToolCalls.
     @ObservationIgnored
     var antigravityOpenToolCalls: [String: [Int: AntigravityOpenToolCall]] = [:]
     @ObservationIgnored
     var antigravityPromptSteps: [String: Int] = [:]
+    @ObservationIgnored
+    var antigravityStoreReads: [String: AntigravityStoreRead] = [:]
     @ObservationIgnored
     var antigravityStepReadsInFlight: Set<String> = []
     /// The reads of the agents' own stores made for a known card, run off
@@ -981,6 +984,7 @@ final class AppState {
         modelReadRetryAt.removeValue(forKey: sessionId)
         antigravityOpenToolCalls.removeValue(forKey: sessionId)
         antigravityPromptSteps.removeValue(forKey: sessionId)
+        antigravityStoreReads.removeValue(forKey: sessionId)
         subagentModelObservations.removeValue(forKey: sessionId)
         subagentModelReads.removeValue(forKey: sessionId)
         hermesStoreReads.removeValue(forKey: sessionId)

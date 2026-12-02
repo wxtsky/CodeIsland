@@ -43,3 +43,39 @@ enum AntigravityStepReader {
         }
     }
 }
+
+extension AntigravityStepReader {
+    /// What a read of a conversation database depends on: the database file
+    /// and its write-ahead log, each by inode, size and modification time.
+    /// Antigravity commits a step's status to one of the two and a reader
+    /// writes to neither (a WAL reader's marks go to `-shm`, left out on
+    /// purpose), so a store whose stamp has not moved still says what it
+    /// said.
+    struct Stamp: Equatable, Sendable {
+        var database: FileStamp
+        var writeAheadLog: FileStamp?
+    }
+
+    struct FileStamp: Equatable, Sendable {
+        var inode: UInt64
+        var size: Int64
+        var modifiedNanoseconds: Int64
+    }
+
+    /// nil when there is no database at `databasePath`.
+    static func stamp(databasePath: String) -> Stamp? {
+        guard let database = fileStamp(atPath: databasePath) else { return nil }
+        return Stamp(database: database, writeAheadLog: fileStamp(atPath: databasePath + "-wal"))
+    }
+
+    private static func fileStamp(atPath path: String) -> FileStamp? {
+        var info = stat()
+        guard stat(path, &info) == 0 else { return nil }
+        let modified = info.st_mtimespec
+        return FileStamp(
+            inode: UInt64(info.st_ino),
+            size: Int64(info.st_size),
+            modifiedNanoseconds: Int64(modified.tv_sec) * 1_000_000_000 + Int64(modified.tv_nsec)
+        )
+    }
+}
