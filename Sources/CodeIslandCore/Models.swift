@@ -265,8 +265,8 @@ public enum CLIProcessResolver {
     /// time. So the nearest Codex process must run the `app-server` subcommand,
     /// and its direct parent must be the app itself; `exec codex` in ChatGPT's
     /// own terminal also leaves ChatGPT as the parent.
-    /// Bundled tool hosts share that outer bundle ID. Desktop uses either
-    /// the main app executable or its dedicated Aperitif helper as the parent.
+    /// Bundled tool hosts share that outer bundle ID, so the parent must also
+    /// be the app itself (see ``isCodexDesktopHost(_:appPath:)``).
     public static func codexDesktopTermBundle(ancestry: [ProcessAncestor]) -> String? {
         guard let codexIndex = ancestry.firstIndex(where: {
             sourceMatchesExecutablePath($0.executablePath ?? "", source: "codex")
@@ -274,22 +274,38 @@ public enum CLIProcessResolver {
               codexIndex + 1 < ancestry.count,
               ancestry[codexIndex + 1].bundleIdentifier == "com.openai.codex",
               let parentPath = ancestry[codexIndex + 1].executablePath,
-              let appPath = HostHarnessResolver.outermostAppBundlePath(forExecutable: parentPath) else {
+              let appPath = HostHarnessResolver.outermostAppBundlePath(forExecutable: parentPath),
+              isCodexDesktopHost(ancestry[codexIndex + 1], appPath: appPath) else {
             return nil
         }
-        let parentURL = URL(fileURLWithPath: parentPath).standardizedFileURL
-        let appURL = URL(fileURLWithPath: appPath).standardizedFileURL
-        if parentURL.deletingLastPathComponent().path == appURL.appendingPathComponent("Contents/MacOS").path {
-            return "com.openai.codex"
-        }
-
-        let versions = appURL.appendingPathComponent("Contents/Frameworks/Codex Framework.framework/Versions").pathComponents
-        let helper = ["Helpers", "Codex (Aperitif).app", "Contents", "MacOS", "Codex (Aperitif)"]
-        guard parentURL.pathComponents.starts(with: versions),
-              parentURL.pathComponents.dropFirst(versions.count + 1).elementsEqual(helper),
-              let codexPath = ancestry[codexIndex].executablePath,
-              HostHarnessResolver.outermostAppBundlePath(forExecutable: codexPath) == appPath else { return nil }
         return "com.openai.codex"
+    }
+
+    /// Whether the app-server's parent is ChatGPT itself rather than a tool it
+    /// bundles (`Contents/Resources/cua_node/bin/node_repl`). Older builds start
+    /// the app-server from the main executable in `Contents/MacOS`; newer ones
+    /// (ChatGPT 26.1117) start it from a Node-service utility process: a helper
+    /// app inside the app's own `Contents/Frameworks`, run with
+    /// `--type=utility --utility-sub-type=node.mojom.NodeService`.
+    ///
+    /// Only those arguments mark the helper, not its name or place. ChatGPT
+    /// 26.1120 runs it as `Codex Framework.framework/Versions/<v>/Helpers/
+    /// Codex (Aperitif).app` because Chromium 157 turned on its AperitifHelpers
+    /// feature; with the feature off the same process runs from the helpers'
+    /// pre-157 names, and an Electron build keeps its helpers directly in
+    /// `Contents/Frameworks` (`Codex Helper.app`).
+    static func isCodexDesktopHost(_ parent: ProcessAncestor, appPath: String) -> Bool {
+        guard let parentPath = parent.executablePath else { return false }
+        let parentDirectory = URL(fileURLWithPath: parentPath).standardizedFileURL.deletingLastPathComponent().path
+        let app = URL(fileURLWithPath: appPath).standardizedFileURL
+        if parentDirectory == app.appendingPathComponent("Contents/MacOS").path {
+            return true
+        }
+        let frameworks = app.appendingPathComponent("Contents/Frameworks").path + "/"
+        return parentDirectory.hasPrefix(frameworks)
+            && parentDirectory.hasSuffix(".app/Contents/MacOS")
+            && parent.arguments.contains("--type=utility")
+            && parent.arguments.contains("--utility-sub-type=node.mojom.NodeService")
     }
 
     /// Desktop runs `codex [-c key=value]… app-server …`. Anything else ahead
