@@ -31,6 +31,41 @@ final class AppStateCodexAppServerTests: XCTestCase {
         ))
     }
 
+    /// Discovery reads the app-server's parent on its own. ChatGPT 26.1117
+    /// and later start the app-server from a Node-service helper that only its
+    /// arguments mark as Desktop's host; read without them, Desktop's
+    /// app-server counted as a CLI session at `/`, which claims CLI rollouts.
+    func testDiscoveryKnowsTheAppServerTheNodeServiceHelperStarts() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let app = root.appendingPathComponent("ChatGPT.app")
+        try FileManager.default.createDirectory(at: app.appendingPathComponent("Contents"), withIntermediateDirectories: true)
+        let plist: NSDictionary = ["CFBundleIdentifier": AppState.codexAppBundleId]
+        XCTAssertTrue(plist.write(to: app.appendingPathComponent("Contents/Info.plist"), atomically: true))
+
+        let codex = app.appendingPathComponent(AppState.bundledCodexCLIRelativePath).path
+        let helper = app.appendingPathComponent(
+            "Contents/Frameworks/Codex Framework.framework/Versions/158.0.8127.89/Helpers/Codex (Aperitif).app/Contents/MacOS/Codex (Aperitif)"
+        ).path
+        let appServer = ["codex", "-c", "features.code_mode_host=true", "app-server", "--analytics-default-enabled"]
+        func role(helperArguments: [String]) -> CodexProcessRole? {
+            AgentProcessFinder.bundledCodexProcessRole(
+                pid: 900,
+                executablePath: codex,
+                parentPid: { $0 == 900 ? 820 : nil },
+                parentExecutablePath: { $0 == 820 ? helper : nil },
+                arguments: { $0 == 900 ? appServer : $0 == 820 ? helperArguments : nil }
+            )
+        }
+
+        XCTAssertEqual(role(helperArguments: [helper, "--type=utility", "--utility-sub-type=node.mojom.NodeService"]), .desktopHost)
+        XCTAssertEqual(
+            role(helperArguments: [helper, "--type=utility", "--utility-sub-type=network.mojom.NetworkService"]),
+            .session,
+            "ChatGPT's network service hosts no app-server"
+        )
+    }
+
     func testCodexDiscoveryUsesTranscriptCwdForDesktopProcess() {
         XCTAssertTrue(CodexDiscovery.codexDiscoveryUsesTranscriptCwd(processCwd: nil))
         XCTAssertTrue(CodexDiscovery.codexDiscoveryUsesTranscriptCwd(processCwd: "/"))
