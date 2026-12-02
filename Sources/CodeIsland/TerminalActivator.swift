@@ -7,20 +7,24 @@ import CodeIslandCore
 /// Falls back to app-level activation for: Alacritty, Warp, Hyper, Tabby, Rio.
 struct TerminalActivator {
     /// DeepSeek Harness desktop — an Electron app with a single window and no
-    /// terminal of its own. Sessions from it carry source `dsh` (and, once the
-    /// dsh-island bridge reports them, `_term_bundle`); a `dsh` CLI run inside a
-    /// real terminal carries that terminal's bundle ID, so the check below only
-    /// catches the desktop case.
+    /// terminal of its own. Sessions from it carry source `dsh`.
     static let deepSeekHarnessBundleId = "com.deepseek.dsh"
 
-    /// True for a DeepSeek Harness desktop session. The app is a single-window
-    /// Electron shell with no terminal, so it has no `_term_bundle` of its own
-    /// (older bridge versions send none), while a `dsh` CLI run inside a real
-    /// terminal reports that terminal's bundle id and must keep its terminal
-    /// jump.
+    /// True for a DeepSeek Harness desktop session: a `dsh` session that names
+    /// the app's bundle, or that names no terminal at all. The dsh-island plugin
+    /// writes DSH's events to the socket itself, with no `_term_bundle`,
+    /// `_term_app` or tty (the bridge, which adds them, never runs), and the
+    /// desktop app is where DSH sessions run. A `dsh` session that does name a
+    /// terminal — a plugin that forwards one for a terminal profile — keeps
+    /// that terminal's jump.
     static func isDeepSeekHarnessDesktopSession(_ session: SessionSnapshot) -> Bool {
         guard session.source == "dsh" else { return false }
-        return session.termBundleId == nil || session.termBundleId == deepSeekHarnessBundleId
+        if session.termBundleId == deepSeekHarnessBundleId { return true }
+        let namesATerminal = session.termBundleId != nil
+            || session.termApp?.isEmpty == false
+            || session.ttyPath != nil
+            || session.tmuxPane != nil
+        return !namesATerminal
     }
 
     // Internal (not private) so support tests can assert a terminal is recognized,
@@ -127,9 +131,9 @@ struct TerminalActivator {
         // steal their click-to-jump whenever the desktop app happens to be open.
         "com.anthropic.claudefordesktop": "Claude",
         // DeepSeek Harness desktop. Like Claude Desktop, deliberately NOT in
-        // sourceToNativeAppBundleId — a DSH CLI run in a terminal must keep its
-        // terminal jump; the early `dsh` branch in `activate` handles the
-        // desktop-app case by bundle ID (`_term_bundle`) instead.
+        // sourceToNativeAppBundleId — a `dsh` session that names a terminal
+        // keeps its terminal jump; the early `dsh` branch in `activate`
+        // (isDeepSeekHarnessDesktopSession) handles the desktop app.
         deepSeekHarnessBundleId: "DeepSeek Harness",
     ]
 
