@@ -1002,10 +1002,13 @@ export default function codeislandExtension(pi: ExtensionAPI) {
     if (!isRecord(event) || event.active !== false) return;
     cancelAskBridge(event.toolCallId);
   });
-  // rpiv refused our answer (an RPC host, a questionnaire already closed, a
-  // payload it cannot use): the terminal dialog remains the fallback.
+  // A verdict follows an answer, and ours is sent once our card has gone: a
+  // refusal while the card is still up was another bridge's attempt on this
+  // bus. Only an RPC host's own dialogs (`unsupported_host`) mean the card
+  // can never be answered here; a malformed or misplaced answer leaves the
+  // questionnaire open, and the card with it.
   subscribeAskEvent(RPIV_ASK_ANSWER_RESULT_EVENT, (event) => {
-    if (!isRecord(event) || event.ok !== false) return;
+    if (!isRecord(event) || event.ok !== false || event.code !== "unsupported_host") return;
     cancelAskBridge(event.toolCallId);
   });
 

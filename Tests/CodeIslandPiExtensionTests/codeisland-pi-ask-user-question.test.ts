@@ -469,6 +469,32 @@ describe("questionnaires through CodeIsland", () => {
     expect(answerEvents).toEqual([]);
   });
 
+  test("another bridge's refused answer leaves the card up", async () => {
+    const { fire, bus, answerEvents } = loadExtension("ask-other-bridge");
+    await fire("before_agent_start", { prompt: "go" });
+    askAnswer = () => "hold";
+
+    bus.emit("rpiv:ask-user:prompt", { toolCallId: "call-other", questions: questions() });
+    await waitFor(() => askRequestFor("call-other"), "the island request");
+
+    // A phone bridge's malformed attempt: the questionnaire stays open.
+    bus.emit("rpiv:ask-user:answer-result", {
+      ok: false,
+      code: "invalid_answer",
+      requestId: "phone-1",
+      toolCallId: "call-other",
+    });
+    await pause(150);
+    expect(socketClosed.find((request) => request._pi_tool_call_id === "call-other")).toBeUndefined();
+
+    bus.emit("rpiv:ask-user:blocked", { active: false, toolCallId: "call-other" });
+    await waitFor(
+      () => socketClosed.find((request) => request._pi_tool_call_id === "call-other"),
+      "the card's bridge to close",
+    );
+    expect(answerEvents).toEqual([]);
+  });
+
   test("a session ending drops the card it was waiting on", async () => {
     const { fire, bus, answerEvents } = loadExtension("ask-shutdown");
     await fire("before_agent_start", { prompt: "go" });
