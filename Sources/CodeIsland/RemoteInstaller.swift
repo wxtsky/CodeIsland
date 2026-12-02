@@ -1700,6 +1700,8 @@ print(" · ".join(parts))
         let result = await ssh.runner.run(
             ssh.executable,
             arguments: sshArguments(host: host) + [command],
+            // The host's SSH agent (#81), as the tunnel gets it.
+            environment: SSHForwarder.environment(for: host),
             timeout: timeout
         )
         let ms = Int((started.duration(to: clock.now) / .milliseconds(1)).rounded())

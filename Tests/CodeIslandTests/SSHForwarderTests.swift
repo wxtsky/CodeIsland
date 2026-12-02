@@ -120,6 +120,19 @@ final class SSHForwarderTests: XCTestCase {
         XCTAssertTrue(args.contains("ConnectTimeout=5"))
     }
 
+    // MARK: - environment
+
+    /// The host's SSH agent socket, `~` expanded, replaces the one the app
+    /// inherited; a host without one keeps that (#81).
+    func testTheHostsAgentSocketReplacesTheInheritedOne() {
+        let base = ["SSH_AUTH_SOCK": "/private/tmp/launchd-1/Listeners", "PATH": "/usr/bin"]
+        let withAgent = RemoteHost(name: "t", host: "devbox", authSocket: "  ~/.1password/agent.sock ")
+        let environment = SSHForwarder.environment(for: withAgent, base: base)
+        XCTAssertEqual(environment["SSH_AUTH_SOCK"], (NSHomeDirectory() as NSString).appendingPathComponent(".1password/agent.sock"))
+        XCTAssertEqual(environment["PATH"], "/usr/bin")
+        XCTAssertEqual(SSHForwarder.environment(for: RemoteHost(name: "t", host: "devbox"), base: base), base)
+    }
+
     // MARK: - tunnelArguments
 
     /// The host's hooks are forwarded to the socket the island bound for that

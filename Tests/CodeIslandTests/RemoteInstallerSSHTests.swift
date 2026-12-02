@@ -133,6 +133,27 @@ final class RemoteInstallerSSHTests: XCTestCase {
         XCTAssertEqual(steps, ["check", "upload-hook"], "a step started after the cancel")
     }
 
+    /// The host's SSH agent socket (#81) reaches every ssh the island runs
+    /// for it, not only the tunnel: the check before the tunnel runs first,
+    /// and without the agent a host that needs it never got past it.
+    func testTheChecksAndTheInstallUseTheHostsSSHAgent() async throws {
+        let seen = fakes.folder.appendingPathComponent("agent.log").path
+        let script = try fakes.script("ssh", """
+        echo "$SSH_AUTH_SOCK" >> '\(seen)'
+        echo 'CODEISLAND-SOCKET-FOLDER {"uid": 501, "folder": "/tmp/codeisland-501", "problem": null}'
+        echo 'CODEISLAND-SOCKET-CHECK {"ok": true, "problem": null}'
+        """)
+        let ssh = RemoteSSH(executable: script)
+        let host = RemoteHost(name: "devbox", host: "devbox.invalid", user: "me", authSocket: "~/.bitwarden-ssh-agent.sock")
+        let agent = (NSHomeDirectory() as NSString).appendingPathComponent(".bitwarden-ssh-agent.sock")
+
+        _ = try await RemoteInstaller.prepareRemoteSocketPath(host: host, ssh: ssh).get()
+        let installed = await RemoteInstaller.installAll(host: host, remoteSocketPath: "/tmp/codeisland-501/island.sock", ssh: ssh)
+        XCTAssertTrue(installed.ok, installed.message)
+        let agents = try String(contentsOfFile: seen, encoding: .utf8).split(whereSeparator: \.isNewline).map(String.init)
+        XCTAssertEqual(agents, Array(repeating: agent, count: 5), "check, socket check, two uploads, install")
+    }
+
     /// A socket check that was stopped never vouches for the socket, and is
     /// not tried again.
     func testAStoppedSocketCheckNeverVouchesForTheSocket() async throws {
