@@ -23,11 +23,15 @@ enum GeminiDesktop {
         let event: String
         var reply: String? = nil
         let sessionID: String
+        /// A Notification saying Gemini waits on the user: the card waits
+        /// display-only, like a terminal's permission prompt.
+        var needsAttention = false
 
         var payload: [String: String] {
             var fields = ["session_id": sessionID, "session_title": title,
                           "hook_event_name": event, "_source": "gemini", "_term_bundle": bundleID]
             fields["last_assistant_message"] = reply
+            if needsAttention { fields["notification_type"] = "permission_prompt" }
             return fields
         }
     }
@@ -38,6 +42,8 @@ enum GeminiDesktop {
             var turn: String?
             var window: CFHashCode?
             var lastSeen: Date
+            /// Gemini marked it "Needs attention" and the card waits.
+            var waiting = false
         }
         private var active: [String: Active] = [:]
         private struct Finished {
@@ -104,6 +110,11 @@ enum GeminiDesktop {
             for (title, chat) in chats where !chat.ambiguous {
                 if chat.generating || chat.badge == .working {
                     if var run = active[title] {
+                        if run.waiting {
+                            // Answered in Gemini: the turn runs on.
+                            run.waiting = false
+                            changes.append(Change(title: title, event: "UserPromptSubmit", sessionID: run.sessionID))
+                        }
                         run.turn = chat.turn ?? run.turn
                         run.window = chat.window ?? run.window
                         run.lastSeen = now
@@ -128,8 +139,15 @@ enum GeminiDesktop {
                         finished[title] = Finished(turn: chat.turn ?? run.turn, number: chat.turnNumber, at: now)
                         active.removeValue(forKey: title)
                     } else if chat.badge == .attention {
-                        changes.append(Change(title: title, event: "SessionEnd", sessionID: run.sessionID))
-                        active.removeValue(forKey: title)
+                        // "Gemini needs your input to continue": the card waits
+                        // with it, for as long as the badge shows, and can only
+                        // be answered in Gemini.
+                        if !run.waiting {
+                            changes.append(Change(title: title, event: "Notification", sessionID: run.sessionID,
+                                                  needsAttention: true))
+                        }
+                        active[title]?.waiting = true
+                        active[title]?.lastSeen = now
                     }
                 } else if let old = previous[title], let turn = chat.turn, let reply = chat.reply,
                           old.window != nil, old.window == chat.window, old.turn != nil, old.turn != turn,

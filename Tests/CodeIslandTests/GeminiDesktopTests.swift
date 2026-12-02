@@ -1,4 +1,5 @@
 import XCTest
+import CodeIslandCore
 @testable import CodeIsland
 
 final class GeminiDesktopTests: XCTestCase {
@@ -37,16 +38,70 @@ final class GeminiDesktopTests: XCTestCase {
         XCTAssertEqual(changes.first { $0.title == "B" }?.reply, "only for B")
     }
 
-    func testHistoricalRepliesAndDisappearingOrBlockedChatsNeverChime() {
+    func testHistoricalRepliesAndDisappearingChatsNeverChime() {
         var tracker = GeminiDesktop.Tracker()
         let now = Date()
         XCTAssertTrue(tracker.update(["Past": Chat(badge: .ready, window: 2, turn: "old", reply: "old answer")]).isEmpty)
+        // Waiting on the user before monitoring began is old news too.
+        XCTAssertTrue(tracker.update(["Blocked": Chat(badge: .attention)]).isEmpty)
         _ = tracker.update(["A": Chat(badge: .working)], now: now)
         XCTAssertTrue(tracker.update([:], now: now.addingTimeInterval(1)).isEmpty)
         XCTAssertEqual(tracker.update([:], now: now.addingTimeInterval(65)).map(\.event), ["SessionEnd"])
-        _ = tracker.update(["B": Chat(generating: true, turn: "new")])
-        XCTAssertEqual(tracker.update(["B": Chat(badge: .attention)]).map(\.event), ["SessionEnd"])
         XCTAssertTrue(tracker.reset().isEmpty)
+    }
+
+    /// "Needs attention" is Gemini waiting on the user ("Gemini needs your
+    /// input to continue"). The card used to disappear right then; it now
+    /// waits, display-only, until the badge moves on.
+    func testAChatThatNeedsAttentionWaitsUntilGeminiMovesOn() {
+        var tracker = GeminiDesktop.Tracker()
+        let now = Date()
+        let start = tracker.update(["B": Chat(generating: true, turn: "new")], now: now)
+        let wait = tracker.update(["B": Chat(badge: .attention)], now: now.addingTimeInterval(2))
+        XCTAssertEqual(wait.map(\.event), ["Notification"])
+        XCTAssertEqual(wait.first?.payload["notification_type"], "permission_prompt")
+        // Still waiting a while later: no repeat, and not retired as unseen.
+        XCTAssertTrue(tracker.update(["B": Chat(badge: .attention)], now: now.addingTimeInterval(50)).isEmpty)
+        XCTAssertTrue(tracker.update(["B": Chat(badge: .attention)], now: now.addingTimeInterval(100)).isEmpty)
+        // Answered in Gemini: running again, then done.
+        let resumed = tracker.update(["B": Chat(badge: .working)], now: now.addingTimeInterval(110))
+        XCTAssertEqual(resumed.map(\.event), ["UserPromptSubmit"])
+        XCTAssertTrue(tracker.update(["B": Chat(badge: .working)], now: now.addingTimeInterval(112)).isEmpty)
+        let done = tracker.update(["B": Chat(badge: .ready)], now: now.addingTimeInterval(114))
+        XCTAssertEqual(done.map(\.event), ["Stop"])
+        XCTAssertEqual(Set((start + wait + resumed + done).map(\.sessionID)).count, 1)
+    }
+
+    /// The same changes through AppState: the card waits on the user
+    /// without anything the island could answer, then runs and finishes.
+    @MainActor
+    func testANeedsAttentionCardWaitsOnTheUserUntilGeminiRunsAgain() throws {
+        let state = AppState()
+        var tracker = GeminiDesktop.Tracker()
+        func apply(_ changes: [GeminiDesktop.Change]) throws {
+            for change in changes {
+                var payload = change.payload
+                if change.needsAttention { payload["message"] = "Gemini needs your input" }
+                state.handleEvent(try XCTUnwrap(HookEvent(json: payload)))
+            }
+        }
+        try apply(tracker.update(["Trip": Chat(badge: .working)]))
+        let id = try XCTUnwrap(state.sessions.keys.first { $0.hasPrefix(GeminiDesktop.conversationSessionPrefix) })
+        XCTAssertEqual(state.sessions[id]?.status, .processing)
+
+        try apply(tracker.update(["Trip": Chat(badge: .attention)]))
+        XCTAssertEqual(state.sessions[id]?.status, .waitingApproval)
+        XCTAssertEqual(state.sessions[id]?.toolDescription, "Gemini needs your input")
+        XCTAssertEqual(state.displayOnlyWaitKind(forSession: id), .approval)
+        XCTAssertTrue(state.permissionQueue.isEmpty)
+
+        try apply(tracker.update(["Trip": Chat(badge: .working)]))
+        XCTAssertEqual(state.sessions[id]?.status, .processing)
+        XCTAssertNil(state.displayOnlyWaitKind(forSession: id))
+
+        try apply(tracker.update(["Trip": Chat(badge: .ready)]))
+        XCTAssertEqual(state.sessions[id]?.status, .idle)
+        XCTAssertEqual(state.sessions.count, 1)
     }
 
     func testRapidTurnInSameChatHasItsOwnAnswer() {

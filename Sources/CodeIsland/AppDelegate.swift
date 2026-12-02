@@ -273,6 +273,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                     if change.event == "Stop", change.reply == nil {
                         payload["last_assistant_message"] = L10n.shared["reply_complete_placeholder"]
                     }
+                    if change.needsAttention {
+                        payload["message"] = L10n.shared["gemini_desktop_needs_input"]
+                    }
                     if let event = HookEvent(json: payload) { appState.handleEvent(event) }
                 }
             }
