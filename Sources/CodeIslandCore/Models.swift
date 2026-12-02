@@ -491,9 +491,15 @@ public struct HookEvent {
     /// conversation was parked in `subagents` (SessionStart and prompts never
     /// reached the card) and its first Stop tombstoned the id, so every later
     /// turn was dropped. The raw id stays in `rawJSON`.
+    ///
+    /// The dsh-island plugin that bridges DeepSeek Harness does the same: it
+    /// sends every event of an agent with that agent's id as both `session_id`
+    /// and `agent_id`, a subagent's included, which gets a card of its own. Read
+    /// as a subagent, a DSH conversation's tool steps and approvals were filed
+    /// under a subagent of its own card instead of on the card.
     static func agentIdMarksSubagent(source: String?) -> Bool {
         switch SessionSnapshot.normalizedSupportedSource(source) {
-        case "trae", "traecn": return false
+        case "trae", "traecn", "dsh": return false
         default: return true
         }
     }
