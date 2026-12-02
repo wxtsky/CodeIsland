@@ -64,6 +64,32 @@ final class FrameClockTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(rate, 5, "the mascots stopped moving")
     }
 
+    func testThePixelCritterMovesOnTheClockAndHoldsStillAtSpeedOff() {
+        // The optional critter style draws Claude and Codex in its own view:
+        // every pose, done and error included, on the island clock — and
+        // still once Animation Speed is Off.
+        for speed in [1.0, 0] {
+            let critters = HStack(spacing: 0) {
+                ForEach([AgentStatus.idle, .processing, .running, .waitingApproval, .waitingQuestion], id: \.self) { status in
+                    PixelCritterView(status: status, size: 20, style: .clawd)
+                }
+                PixelCritterView(status: .idle, outcome: .done, size: 20, style: .dex)
+                PixelCritterView(status: .idle, outcome: .error, size: 20, style: .dex)
+            }
+            .environment(\.mascotAnimationsActive, true)
+            .environment(\.mascotSpeed, speed)
+            let host = install(critters, size: CGSize(width: 140, height: 20))
+            let rate = layoutRate(of: host)
+            if speed > 0 {
+                XCTAssertLessThanOrEqual(rate, Self.clockRateCeiling, "the critter updates on every display frame")
+                XCTAssertGreaterThanOrEqual(rate, 5, "the critter stopped moving")
+            } else {
+                XCTAssertEqual(rate, 0, "the critter keeps redrawing at speed Off")
+            }
+            uninstall(host)
+        }
+    }
+
     func testAnimationSpeedOffHoldsTheMascotsStill() {
         // "Off" froze the picture but kept redrawing it on every frame.
         let mascots = HStack {
