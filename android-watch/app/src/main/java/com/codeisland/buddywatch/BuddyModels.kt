@@ -48,7 +48,17 @@ enum class Mascot(
     ANTIGRAVITY(12, "AntiGravity", "AG", 0xFF84CC16.toInt()),
     WORKBUDDY(13, "WorkBuddy", "WB", 0xFF7961DE.toInt()),
     HERMES(14, "Hermes", "HM", 0xFF7A58B0.toInt()),
-    KIMI(15, "Kimi", "KM", 0xFFF43F5E.toInt());
+    KIMI(15, "Kimi", "KM", 0xFFF43F5E.toInt()),
+    // 16..23 have no drawing of their own yet: BuddyMascotView draws them as
+    // the generic Buddy with their own colour, under their own name.
+    GROK(16, "Grok", "GK", 0xFFF5F5F5.toInt()),
+    CLINE(17, "Cline", "CN", 0xFF00B37D.toInt()),
+    PI(18, "Pi", "PI", 0xFF8C6EF2.toInt()),
+    OPENCLAW(19, "OpenClaw", "CW", 0xFFED5C3D.toInt()),
+    KIRO(20, "Kiro", "KR", 0xFF9E73FF.toInt()),
+    MINIMAX(21, "MiniMax", "MM", 0xFFFF5C4D.toInt()),
+    AIWORK(22, "AiWork", "AW", 0xFF1FB847.toInt()),
+    MIMO(23, "MiMo", "MI", 0xFFFF6900.toInt());
 
     companion object {
         fun fromWireId(value: Int): Mascot {
