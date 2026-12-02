@@ -535,15 +535,20 @@ private struct BehaviorPage: View {
                     animation: .clickJumpCollapse
                 )
                 VStack(alignment: .leading, spacing: 2) {
-                    Picker(l10n["completion_notification"], selection: $completionStyle) {
+                    // Open Only for Decisions pops nothing for a finished
+                    // turn: the picker says so, and keeps the user's own
+                    // choice for when the mode is off again.
+                    Picker(l10n["completion_notification"], selection: permissionOnlyMode
+                           ? .constant(AppState.CompletionStyle.off.rawValue) : $completionStyle) {
                         Text(l10n["completion_style_expand"]).tag(AppState.CompletionStyle.expand.rawValue)
                         Text(l10n["completion_style_glance"]).tag(AppState.CompletionStyle.glance.rawValue)
                         Text(l10n["completion_style_off"]).tag(AppState.CompletionStyle.off.rawValue)
                     }
+                    .disabled(permissionOnlyMode)
                     .onChange(of: completionStyle) { _, newValue in
                         UserDefaults.standard.set(newValue, forKey: SettingsKey.completionNotificationStyle)
                     }
-                    Text(l10n["completion_notification_desc"])
+                    Text(l10n[permissionOnlyMode ? "completion_notification_permission_only" : "completion_notification_desc"])
                         .font(.system(size: 11))
                         .foregroundStyle(.tertiary)
                 }
