@@ -35,6 +35,7 @@ final class FollowUpReminderPushTests: XCTestCase {
     private var saved: [String: Any?] = [:]
     private let keys = [
         SettingsKey.autoExpandOnPermission, SettingsKey.smartSuppress, SettingsKey.completionNotificationStyle,
+        SettingsKey.permissionOnlyMode,
     ]
 
     override func setUp() async throws {
@@ -43,6 +44,7 @@ final class FollowUpReminderPushTests: XCTestCase {
         UserDefaults.standard.set(true, forKey: SettingsKey.autoExpandOnPermission)
         UserDefaults.standard.set(true, forKey: SettingsKey.smartSuppress)
         UserDefaults.standard.set("glance", forKey: SettingsKey.completionNotificationStyle)
+        UserDefaults.standard.set(false, forKey: SettingsKey.permissionOnlyMode)
 
         defaults = UserDefaults(suiteName: suiteName)
         defaults.removePersistentDomain(forName: suiteName)
@@ -143,6 +145,24 @@ final class FollowUpReminderPushTests: XCTestCase {
         await advance(60)
         XCTAssertEqual(played, ["PermissionRequest"])
         XCTAssertEqual(appState.surface, .approvalCard(sessionId: "present-front"))
+    }
+
+    /// "Open Only for Decisions" lets the card past Smart Suppress, not its
+    /// follow-up: with the session's terminal in front and the user there,
+    /// nothing plays on the Mac and nothing is pushed, as with the mode off.
+    func testOpenOnlyForDecisionsStillKeepsAReminderQuietWhileTheTerminalIsInFront() async throws {
+        UserDefaults.standard.set(true, forKey: SettingsKey.permissionOnlyMode)
+        defaults.set(false, forKey: SettingsKey.pushOnlyWhenAway)
+        presence = PushPresenceSnapshot(idleSeconds: 2)
+        try await requestApproval("decisions-front")
+        XCTAssertEqual(appState.surface, .approvalCard(sessionId: "decisions-front"),
+                       "the mode opens the card with the terminal in front")
+        appState.surface = .collapsed
+
+        await advance(60)
+        XCTAssertEqual(played, [], "the user is at the agent's terminal")
+        XCTAssertEqual(appState.surface, .collapsed)
+        XCTAssertEqual(PushNotifier.shared.lastDecision, .skipped(.smartSuppressed))
     }
 
     func testPushGateDecidesOnTheLocalSuppression() {

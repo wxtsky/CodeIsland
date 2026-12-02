@@ -1465,7 +1465,7 @@ final class AppState {
     /// Fast app-level suppress check (main-thread safe, no blocking): Smart
     /// Suppress is on and the session's own terminal is in front.
     private func shouldSuppressAppLevel(for sessionId: String) -> Bool {
-        !shouldAutoOpenPendingSurface(for: sessionId)
+        isSmartSuppressed(sessionId: sessionId)
     }
 
     private func showCompletion(_ sessionId: String) {
