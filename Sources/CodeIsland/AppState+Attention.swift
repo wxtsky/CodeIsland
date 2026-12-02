@@ -21,7 +21,11 @@ extension AppState {
         return AttentionContext(
             sounds: sounds.preferences,
             soundHold: sounds.hold,
-            completionStyle: Self.completionStyle(),
+            // A session "Only list Claude Desktop sessions" leaves off the
+            // list pops nothing for a finished turn: its card, its glance dot
+            // and their follow-up would point at a row that isn't there. Its
+            // sound and push are as before; its requests still surface.
+            completionStyle: isInSessionList(sessionId) ? Self.completionStyle() : .off,
             pushEnabled: PushNotifier.shared.isEnabled,
             sessionInFront: { [weak self] in
                 guard let self else { return false }

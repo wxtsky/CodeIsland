@@ -180,14 +180,17 @@ enum SessionListOrdering {
         requestSessionIds: Set<String>
     ) -> Set<String> {
         guard desktopOnly else { return Set(sessions.keys) }
-        return Set(sessions.compactMap { id, session in
-            let parentIsListed = session.parentSessionId
-                .flatMap { sessions[$0] }
-                .map { isListed($0, desktopOnly: true) } ?? false
-            return isListed(session, desktopOnly: true) || parentIsListed
-                || requestSessionIds.contains(id) || SessionCardStatus(session) == .needsYou
-                ? id : nil
-        })
+        return Set(sessions.keys.filter { isShown($0, in: sessions, requestSessionIds: requestSessionIds) })
+    }
+
+    /// `listedIds` for one session, with the switch on.
+    static func isShown(_ id: String, in sessions: [String: SessionSnapshot], requestSessionIds: Set<String>) -> Bool {
+        guard let session = sessions[id] else { return false }
+        let parentIsListed = session.parentSessionId
+            .flatMap { sessions[$0] }
+            .map { isListed($0, desktopOnly: true) } ?? false
+        return isListed(session, desktopOnly: true) || parentIsListed
+            || requestSessionIds.contains(id) || SessionCardStatus(session) == .needsYou
     }
 }
 
@@ -332,9 +335,19 @@ extension AppState {
 
     /// The sessions the expanded list shows (`SessionListOrdering.listedIds`).
     func listedSessionIds(desktopOnly: Bool = AppState.listsOnlyClaudeDesktopSessions()) -> Set<String> {
-        let requests = permissionQueue.map { $0.event.sessionId ?? "default" }
-            + questionQueue.map { $0.event.sessionId ?? "default" }
-        return SessionListOrdering.listedIds(sessions, desktopOnly: desktopOnly, requestSessionIds: Set(requests))
+        SessionListOrdering.listedIds(sessions, desktopOnly: desktopOnly, requestSessionIds: requestSessionIds)
+    }
+
+    /// Whether the expanded list shows `sessionId` — always, with the switch off.
+    func isInSessionList(_ sessionId: String) -> Bool {
+        guard Self.listsOnlyClaudeDesktopSessions() else { return true }
+        return SessionListOrdering.isShown(sessionId, in: sessions, requestSessionIds: requestSessionIds)
+    }
+
+    /// Sessions with an approval or a question queued.
+    private var requestSessionIds: Set<String> {
+        Set(permissionQueue.map { $0.event.sessionId ?? "default" }
+            + questionQueue.map { $0.event.sessionId ?? "default" })
     }
 }
 
