@@ -201,6 +201,27 @@ final class RetainedPanelLifecycleTests: XCTestCase {
                        "the hidden list still lies under the collapsed island")
     }
 
+    func testScrollableHeightIsTheCardsHeight() throws {
+        // A lazy stack guessed the height of the cards it had not built yet:
+        // the list's scrollable height (and the measurement deciding whether
+        // it scrolls at all) changed as it was scrolled through.
+        let panel = try RealPanel(sessions: 8, notchHeight: 32)
+        defer { panel.close() }
+        panel.state.surface = .sessionList
+        panel.settle()
+        let scroll = try XCTUnwrap(panel.scrollView())
+        let document = try XCTUnwrap(scroll.documentView)
+        let before = document.frame.height
+        XCTAssertGreaterThan(before, scroll.contentView.bounds.height)
+        for fraction in [0.5, 1.0] {
+            let y = (document.frame.height - scroll.contentView.bounds.height) * fraction
+            scroll.contentView.scroll(to: NSPoint(x: 0, y: document.isFlipped ? y : document.frame.height - scroll.contentView.bounds.height - y))
+            scroll.reflectScrolledClipView(scroll.contentView)
+            panel.settle(0.3)
+        }
+        XCTAssertEqual(document.frame.height, before, accuracy: 0.5, "the scrollable height changed while scrolling")
+    }
+
     // MARK: - The real panel
 
     func testRetainedListStillFitsAWindowShorterThanItsBudget() throws {

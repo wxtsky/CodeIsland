@@ -3083,7 +3083,7 @@ private struct SessionListView: View {
         let markedForRemoval = onlySessionId == nil
             ? appState.pendingIdleSessionRemoval?.sessionIDs ?? []
             : []
-        let content = LazyVStack(spacing: density == .compact ? CompactSessionRowMetrics.spacing : 6) {
+        let content = VStack(spacing: density == .compact ? CompactSessionRowMetrics.spacing : 6) {
             ForEach(groups, id: \.header) { group in
                 if !group.header.isEmpty {
                     HStack(spacing: 6) {
