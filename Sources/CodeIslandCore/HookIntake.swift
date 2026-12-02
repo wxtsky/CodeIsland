@@ -156,6 +156,7 @@ public struct HookIntake {
         "CMUX_SURFACE_ID", "CMUX_WORKSPACE_ID",
         "ZELLIJ", "ZELLIJ_PANE_ID", "ZELLIJ_SESSION_NAME",
         "WEZTERM_PANE",
+        "TERN_PANE", "TERN_WINDOW_KEY",
         "HERDR_ENV", "HERDR_PANE_ID", "HERDR_SOCKET_PATH", "HERDR_BIN_PATH",
         "SUPERSET_WORKSPACE_ID", "SUPERSET_PANE_ID", "SUPERSET_TERMINAL_ID",
         "ORCA_TERMINAL_HANDLE", "ORCA_WORKTREE_ID",
@@ -612,6 +613,17 @@ public struct HookIntake {
             json["_wezterm_pane"] = weztermPane
         }
 
+        // Tern (so.stencil.tern) exports the id of the block running the hook; that id is
+        // exactly the argument `tern focus <block>` takes, so click-to-jump can reach one
+        // pane. TERN_WINDOW_KEY is empty for the first window and set for the others, which
+        // is what keeps a block id unambiguous when several Tern windows are open.
+        if let ternPane = env["TERN_PANE"], !ternPane.isEmpty {
+            json["_tern_pane"] = ternPane
+            if let windowKey = env["TERN_WINDOW_KEY"], !windowKey.isEmpty {
+                json["_tern_window_key"] = windowKey
+            }
+        }
+
         // Herdr injects an exact pane plus owning server socket into every managed pane.
         // Require the complete pair so a pane id is never sent to Herdr's default server.
         if env["HERDR_ENV"] == "1",
@@ -688,6 +700,11 @@ public struct HookIntake {
         guard waitsForAnswer, !response.isEmpty else { return nil }
         switch answerFormat {
         case .verbatim:
+            // Qoder IDE reads a flat PermissionRequest response. Its hooks
+            // share a source tag with New Qoder, which reads the CLI format.
+            if isPermission, source == "qoder", payload["_term_bundle"] as? String == "com.qoder.ide" {
+                return Self.qoderIDEPermissionResponse(response)
+            }
             return response
         case .geminiDecision:
             if let jsonObj = try? JSONSerialization.jsonObject(with: response) as? [String: Any],
@@ -707,6 +724,23 @@ public struct HookIntake {
             }
             return response
         }
+    }
+
+    private static func qoderIDEPermissionResponse(_ response: Data) -> Data {
+        guard let json = try? JSONSerialization.jsonObject(with: response) as? [String: Any],
+              let output = json["hookSpecificOutput"] as? [String: Any],
+              let decision = output["decision"] as? [String: Any],
+              let behavior = decision["behavior"] as? String,
+              behavior == "allow" || behavior == "deny" else { return response }
+
+        var ideOutput: [String: Any] = ["hookEventName": "PermissionRequest", "permissionDecision": behavior]
+        if behavior == "allow", let input = decision["updatedInput"] as? [String: Any] {
+            ideOutput["updatedInput"] = input
+        }
+        if let reason = decision["message"] as? String {
+            ideOutput["permissionDecisionReason"] = reason
+        }
+        return (try? JSONSerialization.data(withJSONObject: ["hookSpecificOutput": ideOutput])) ?? response
     }
 
     // MARK: - Helpers

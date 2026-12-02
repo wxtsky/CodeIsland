@@ -6,6 +6,27 @@ import CodeIslandCore
 /// Supports tab-level switching for: Ghostty, iTerm2, Terminal.app, WezTerm, kitty.
 /// Falls back to app-level activation for: Alacritty, Warp, Hyper, Tabby, Rio.
 struct TerminalActivator {
+    /// DeepSeek Harness desktop — an Electron app with a single window and no
+    /// terminal of its own. Sessions from it carry source `dsh`.
+    static let deepSeekHarnessBundleId = "com.deepseek.dsh"
+
+    /// True for a DeepSeek Harness desktop session: a `dsh` session that names
+    /// the app's bundle, or that names no terminal at all. The dsh-island plugin
+    /// writes DSH's events to the socket itself, with no `_term_bundle`,
+    /// `_term_app` or tty (the bridge, which adds them, never runs), and the
+    /// desktop app is where DSH sessions run. A `dsh` session that does name a
+    /// terminal — a plugin that forwards one for a terminal profile — keeps
+    /// that terminal's jump.
+    static func isDeepSeekHarnessDesktopSession(_ session: SessionSnapshot) -> Bool {
+        guard session.source == "dsh" else { return false }
+        if session.termBundleId == deepSeekHarnessBundleId { return true }
+        let namesATerminal = session.termBundleId != nil
+            || session.termApp?.isEmpty == false
+            || session.ttyPath != nil
+            || session.tmuxPane != nil
+        return !namesATerminal
+    }
+
     // Internal (not private) so support tests can assert a terminal is recognized,
     // matching sourceToNativeAppBundleId's visibility. See TeraxSupportTests.
     static let knownTerminals: [(name: String, bundleId: String)] = [
@@ -15,6 +36,7 @@ struct TerminalActivator {
         ("WezTerm", "com.github.wez.wezterm"),
         ("Kaku", "fun.tw93.kaku"),
         ("kitty", "net.kovidgoyal.kitty"),
+        ("Tern", "so.stencil.tern"),
         ("Alacritty", "org.alacritty"),
         ("Terax", "app.crynta.terax"),
         ("Warp", "dev.warp.Warp-Stable"),
@@ -76,7 +98,8 @@ struct TerminalActivator {
     /// out of the map above so a running Codex.app can't steal a CLI session's
     /// jump; with no session there is no jump to steal.
     static func desktopAppBundleId(forSource source: String) -> String? {
-        sourceToNativeAppBundleId[source] ?? (source == "codex" ? AppState.codexAppBundleId : nil)
+        if source == "dsh" { return deepSeekHarnessBundleId }
+        return sourceToNativeAppBundleId[source] ?? (source == "codex" ? AppState.codexAppBundleId : nil)
     }
 
     /// Bundle IDs of apps that have both APP and CLI modes.
@@ -89,6 +112,7 @@ struct TerminalActivator {
         "cn.trae.app": "Trae CN",
         "com.qoder.ide": "Qoder IDE",
         "com.qoder.app": "Qoder",
+        "com.qodercn.app": "Qoder CN",
         "com.factory.app": "Factory",
         "com.tencent.codebuddy": "CodeBuddy",
         "com.tencent.codebuddy.cn": "CodyBuddyCN",
@@ -108,6 +132,11 @@ struct TerminalActivator {
         // most "claude" sessions are terminal CLI runs, and that fallback would
         // steal their click-to-jump whenever the desktop app happens to be open.
         "com.anthropic.claudefordesktop": "Claude",
+        // DeepSeek Harness desktop. Like Claude Desktop, deliberately NOT in
+        // sourceToNativeAppBundleId — a `dsh` session that names a terminal
+        // keeps its terminal jump; the early `dsh` branch in `activate`
+        // (isDeepSeekHarnessDesktopSession) handles the desktop app.
+        deepSeekHarnessBundleId: "DeepSeek Harness",
     ]
 
     static func activate(
@@ -145,6 +174,18 @@ struct TerminalActivator {
             return
         }
         if allowHerdr && activateHerdrIfAvailable(session: session, sessionId: sessionId) {
+            return
+        }
+
+        // DeepSeek Harness desktop: an Electron app with one window and no
+        // terminal, so app-level activation is the whole jump. It must happen
+        // before the generic terminal path — a desktop session has no TTY and
+        // would otherwise fall through to `detectRunningTerminal()` and raise
+        // an unrelated terminal (or nothing). `activateByBundleId` deliberately
+        // skips AppleScript, so the click needs no Automation permission and
+        // still switches Spaces like other Electron apps.
+        if isDeepSeekHarnessDesktopSession(session) {
+            activateByBundleId(deepSeekHarnessBundleId)
             return
         }
 
@@ -375,6 +416,16 @@ struct TerminalActivator {
 
         if lower.contains("kitty") {
             activateKitty(session: session)
+            return
+        }
+
+        // --- Tern (CLI: tern focus <block>) ---
+        // Tern sets TERM_PROGRAM=tern but leaves __CFBundleIdentifier empty, so it matched no
+        // branch and fell through to the generic fallback — which, when no known terminal was
+        // running, launched Terminal.app instead of the terminal the session lives in. TERN_PANE
+        // carries the exact block id `tern focus` takes; TERN_WINDOW_KEY disambiguates windows.
+        if session.termBundleId == ternBundleId || lower == "tern" || session.ternPaneId != nil {
+            activateTern(paneId: session.ternPaneId, windowKey: session.ternWindowKey)
             return
         }
 
@@ -1101,6 +1152,26 @@ struct TerminalActivator {
         }
     }
 
+    // MARK: - Tern (CLI: tern focus <block>)
+
+    static let ternBundleId = "so.stencil.tern"
+
+    /// Raise Tern and, when the hook carried TERN_PANE, switch its UI to that block.
+    /// The `tern` binary is looked up at fixed paths only (TernCLI.binary), never on
+    /// PATH or from the hook's TERN_EXE.
+    private static func activateTern(paneId: String?, windowKey: String?) {
+        // By bundle id: Tern's name would also match any running app whose
+        // bundle id merely contains "tern" (bringToFront's loose match).
+        activateByBundleId(ternBundleId)
+
+        guard let args = TernCLI.focusArguments(paneId: paneId, windowKey: windowKey),
+              let bin = TernCLI.binary() else { return }
+
+        DispatchQueue.global(qos: .userInitiated).async {
+            _ = runProcess(bin, args: args)
+        }
+    }
+
     /// Where kitty's CLI may be, absolute paths only: Homebrew links it into
     /// its bin folder, while kitty's own installer leaves it inside kitty.app
     /// (its docs suggest a link in ~/.local/bin, which a fixed list can't
@@ -1784,5 +1855,88 @@ struct TerminalActivator {
             kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: prompt
         ] as CFDictionary
         return AXIsProcessTrustedWithOptions(options)
+    }
+}
+
+/// Tern's command line, for the two things CodeIsland asks of it: show a block
+/// (`tern focus`) and tell whether a block is the one on screen
+/// (`tern ls --json`). The block id and the window key come from the hook's
+/// environment (TERN_PANE, TERN_WINDOW_KEY), so they are checked before they go
+/// on a command line, and the binary is found at fixed paths only.
+enum TernCLI {
+    /// A block id as Tern hands them out (TERN_PANE): digits.
+    static func blockId(_ raw: String?) -> String? {
+        guard let raw, !raw.isEmpty, raw.count <= 20,
+              raw.unicodeScalars.allSatisfy({ $0.isASCII && CharacterSet.decimalDigits.contains($0) })
+        else { return nil }
+        return raw
+    }
+
+    /// A window key for `--window`: a plain ASCII token. nil for the first
+    /// window, whose key is empty and which tern picks without one, and for
+    /// anything else — a value starting with `-` would read as another flag.
+    static func windowKey(_ raw: String?) -> String? {
+        guard let raw, !raw.isEmpty, raw.count <= 128, !raw.hasPrefix("-") else { return nil }
+        let token = raw.unicodeScalars.allSatisfy { scalar in
+            scalar.isASCII && (CharacterSet.alphanumerics.contains(scalar) || "._:-".unicodeScalars.contains(scalar))
+        }
+        return token ? raw : nil
+    }
+
+    /// `tern focus [--window KEY] BLOCK`, or nil without a usable block id.
+    static func focusArguments(paneId: String?, windowKey: String?) -> [String]? {
+        guard let block = blockId(paneId) else { return nil }
+        var args = ["focus"]
+        if let key = self.windowKey(windowKey) { args += ["--window", key] }
+        args.append(block)
+        return args
+    }
+
+    /// `tern ls --json` for the block's window: tern lists one window's
+    /// sessions, the first window's unless told otherwise.
+    static func listArguments(windowKey: String?) -> [String] {
+        var args = ["ls", "--json"]
+        if let key = self.windowKey(windowKey) { args += ["--window", key] }
+        return args
+    }
+
+    /// The `tern` binary: inside the app, the link Tern's installer puts in
+    /// ~/.local/bin, then Homebrew's and the system's places. Never PATH, and
+    /// never the TERN_EXE a hook reports.
+    static func binary(fileManager: FileManager = .default) -> String? {
+        let home = NSHomeDirectory()
+        return [
+            "/Applications/Tern.app/Contents/MacOS/tern",
+            home + "/Applications/Tern.app/Contents/MacOS/tern",
+            home + "/.local/bin/tern",
+            "/opt/homebrew/bin/tern",
+            "/usr/local/bin/tern",
+        ].first { fileManager.isExecutableFile(atPath: $0) }
+    }
+
+    /// Whether `block` is the one on screen in a `tern ls --json` listing:
+    /// the focused block of the shown tab of the shown session. Tern keeps a
+    /// focused block in every tab, hidden tabs included, so `focused` alone
+    /// would call a block in a background tab visible. A listing without
+    /// these fields tells nothing — not shown, and the notification goes out.
+    static func isBlockShown(_ block: String, inListing data: Data) -> Bool {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let sessions = root["sessions"] as? [[String: Any]] else { return false }
+        for session in sessions {
+            for tab in session["tabs"] as? [[String: Any]] ?? [] {
+                for candidate in tab["blocks"] as? [[String: Any]] ?? [] where idString(candidate["id"]) == block {
+                    return session["shown"] as? Bool == true
+                        && tab["shown"] as? Bool == true
+                        && candidate["focused"] as? Bool == true
+                }
+            }
+        }
+        return false
+    }
+
+    private static func idString(_ value: Any?) -> String? {
+        if let string = value as? String { return string }
+        if let number = value as? NSNumber { return number.stringValue }
+        return nil
     }
 }
