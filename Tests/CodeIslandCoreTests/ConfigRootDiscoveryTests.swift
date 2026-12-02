@@ -63,6 +63,17 @@ final class ConfigRootDiscoveryTests: XCTestCase {
         )
     }
 
+    /// When it withholds the environment (a restricted process read by
+    /// another), the kernel cuts the buffer right after argv — NUL padding of
+    /// a rewritten argv included. Skipping that padding must still end in
+    /// "unknown", not "read in full, nothing set".
+    func testARewrittenArgvWhoseEnvironmentIsWithheldIsStillUnknown() {
+        var padded = procArgs(argc: 2, argv: ["pi", ""], env: [], terminate: false)
+        padded.append(contentsOf: Array(repeating: 0, count: 16))
+        XCTAssertNil(ProcArgsParser.completeEnvironment(padded, keys: keys))
+        XCTAssertNil(ProcArgsParser.completeEnvironment(padded, keys: ["KITTY_LISTEN_ON"]))
+    }
+
     // MARK: - Process root
 
     func testAVariableThatIsNotAnAbsolutePathIsUnknownNotUnset() {
