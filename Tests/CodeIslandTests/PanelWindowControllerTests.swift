@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import XCTest
 @testable import CodeIsland
 
@@ -62,5 +63,51 @@ final class PanelWindowControllerTests: XCTestCase {
         field.addSubview(inner)
 
         XCTAssertTrue(PanelKeyPolicy.mayBecomeKey(forClickOn: inner))
+    }
+
+    /// The click into a SwiftUI text field is the one the panel must take the
+    /// keyboard for, and AppKit hands it straight to the AppKit text field
+    /// SwiftUI puts there, past the hosting view. A real panel, never put on
+    /// screen (so it cannot become key and the test takes no focus), checks
+    /// it where every click passes: the window.
+    @MainActor
+    func testAClickIntoASwiftUITextFieldLetsThePanelTakeTheKeyboard() throws {
+        struct Card: View {
+            @State private var answer = ""
+            var body: some View {
+                VStack(spacing: 0) {
+                    Button("Allow") {}.frame(width: 200, height: 40)
+                    TextField("Type an answer", text: $answer).textFieldStyle(.plain).frame(width: 200, height: 40)
+                }
+                .frame(width: 200, height: 80)
+            }
+        }
+        let panel = KeyablePanel(
+            contentRect: NSRect(x: 0, y: 0, width: 200, height: 80),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        panel.isReleasedWhenClosed = false
+        let host = NSHostingView(rootView: Card())
+        host.frame = NSRect(x: 0, y: 0, width: 200, height: 80)
+        panel.contentView = host
+        for _ in 0..<3 {
+            host.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
+        func click(at point: NSPoint) throws {
+            panel.sendEvent(try XCTUnwrap(NSEvent.mouseEvent(
+                with: .leftMouseDown, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+            )))
+        }
+
+        // Window coordinates run bottom-up: the button is the top half.
+        try click(at: NSPoint(x: 100, y: 60))
+        XCTAssertFalse(panel.allowsKeyForTextInput, "a button needs no keyboard")
+        try click(at: NSPoint(x: 100, y: 20))
+        XCTAssertTrue(panel.allowsKeyForTextInput, "a click into the answer field takes the keyboard")
+        XCTAssertFalse(panel.isKeyWindow, "off screen, the test's panel never takes the keyboard for real")
     }
 }

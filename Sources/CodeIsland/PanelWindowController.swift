@@ -22,9 +22,19 @@ enum PanelKeyPolicy {
         }
         return false
     }
+
+    /// The same check for a click at `locationInWindow`: the view AppKit
+    /// hands the click to is the one hit-tested from the window's content.
+    static func mayBecomeKey(forClickAt locationInWindow: NSPoint, in window: NSWindow) -> Bool {
+        guard let content = window.contentView else { return false }
+        // `hitTest` takes a point in the superview's coordinates.
+        let point = content.superview?.convert(locationInWindow, from: nil) ?? locationInWindow
+        return mayBecomeKey(forClickOn: content.hitTest(point))
+    }
 }
 
-private class KeyablePanel: NSPanel {
+/// The island's window (internal for its tests).
+final class KeyablePanel: NSPanel {
     /// Set by a click into a text field (`PanelKeyPolicy`) and cleared when
     /// the panel resigns key, so the island never takes focus by itself —
     /// not on a click elsewhere, and not on AppKit promoting it after a
@@ -33,6 +43,21 @@ private class KeyablePanel: NSPanel {
 
     override var canBecomeKey: Bool { allowsKeyForTextInput }
     override var canBecomeMain: Bool { false }
+
+    /// Every click passes here before AppKit hands it to the view under it.
+    /// The check can't wait for the hosting view's `mouseDown`: a SwiftUI
+    /// text field is an AppKit text field of its own, the click goes straight
+    /// to it, and the hosting view never sees the one click that needs the
+    /// keyboard. Made key first, the panel takes that click as the key
+    /// window, so the caret and the typing land in the field.
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .leftMouseDown, !isKeyWindow,
+           PanelKeyPolicy.mayBecomeKey(forClickAt: event.locationInWindow, in: self) {
+            allowsKeyForTextInput = true
+            makeKey()
+        }
+        super.sendEvent(event)
+    }
 
     override func resignKey() {
         super.resignKey()
@@ -56,18 +81,6 @@ private class KeyablePanel: NSPanel {
 private class NotchHostingView<Content: View>: NSHostingView<Content> {
     /// When true, the deferred handler is setting super — don't re-defer.
     private var applyingDeferred = false
-
-    override func mouseDown(with event: NSEvent) {
-        if let panel = window as? KeyablePanel, !panel.isKeyWindow {
-            // `hitTest` takes a point in the superview's coordinates.
-            let point = superview?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow
-            if PanelKeyPolicy.mayBecomeKey(forClickOn: hitTest(point)) {
-                panel.allowsKeyForTextInput = true
-                panel.makeKey()
-            }
-        }
-        super.mouseDown(with: event)
-    }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
@@ -855,7 +868,7 @@ class PanelWindowController: NSObject, NSWindowDelegate {
 
     /// Whether the island currently holds keyboard focus. It only becomes key
     /// when the user clicks into one of its text fields
-    /// (NotchHostingView.mouseDown, `PanelKeyPolicy`).
+    /// (`KeyablePanel.sendEvent`, `PanelKeyPolicy`).
     var isPanelKeyWindow: Bool {
         panel?.isKeyWindow == true
     }
