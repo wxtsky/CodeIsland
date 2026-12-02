@@ -58,6 +58,45 @@ final class PanelFitLayoutTests: XCTestCase {
         XCTAssertGreaterThan(try panel.gapUnderPanel(), 0, "the session list runs off the bottom of the window")
     }
 
+    func testBudgetCountsForNoMoreThanTheWindowsRoom() {
+        // "Unlimited" budgets 99 cards (8,910pt); the window had 800pt.
+        XCTAssertTrue(SessionListMetrics.needsScroll(isCompletionCard: false, sessionCount: 12, contentHeight: 1_070, maxVisibleSessions: 99, room: 800))
+        XCTAssertFalse(SessionListMetrics.needsScroll(isCompletionCard: false, sessionCount: 8, contentHeight: 760, maxVisibleSessions: 99, room: 800))
+        XCTAssertTrue(SessionListMetrics.needsScroll(isCompletionCard: false, sessionCount: 30, contentHeight: 1_115, maxVisibleSessions: 99, density: .compact, room: 800))
+        // The budget still counts where it is the smaller.
+        XCTAssertTrue(SessionListMetrics.needsScroll(isCompletionCard: false, sessionCount: 4, contentHeight: 620, maxVisibleSessions: 5, room: 800))
+    }
+
+    func testUnlimitedListScrollsInsideAShortScreen() throws {
+        // "Unlimited" budgets 99 cards and the window stops at the bottom of
+        // the screen: with 875pt under the menu bar (a 13" display at
+        // 1440×900), twelve cards ran past the window, footer and all, and
+        // the list never scrolled to reach them.
+        let panel = try shortScreenPanel(sessions: 12, height: 875, maxVisibleSessions: 99)
+        defer { panel.close() }
+        try assertListScrollsInsideTheWindow(panel)
+
+        // On a taller display every card fits again, and the list stops
+        // scrolling rather than keep a scroll area the window's height.
+        panel.window.setContentSize(NSSize(width: 620, height: 1400))
+        panel.settle()
+        XCTAssertNil(panel.scrollView(), "the list still scrolls with room for every card")
+    }
+
+    func testLargeSettingScrollsInsideAShortScreen() throws {
+        // Ten cards budget 900pt; with 775pt under the menu bar (1280×800),
+        // nine of them ran past the window.
+        let panel = try shortScreenPanel(sessions: 9, height: 775, maxVisibleSessions: 10)
+        defer { panel.close() }
+        try assertListScrollsInsideTheWindow(panel)
+    }
+
+    func testCompactUnlimitedListScrollsInsideAShortScreen() throws {
+        let panel = try shortScreenPanel(sessions: 30, height: 875, maxVisibleSessions: 99, density: .compact)
+        defer { panel.close() }
+        try assertListScrollsInsideTheWindow(panel)
+    }
+
     // MARK: - Question card
 
     func testQuestionWithManyOptionsKeepsItsButtonsInsideTheWindow() async throws {
@@ -147,5 +186,40 @@ final class PanelFitLayoutTests: XCTestCase {
         state.refreshDerivedState()
         state.surface = .sessionList
         return Demo(state: state, release: {})
+    }
+
+    /// The session list open in a window as short as `height`, the screen's
+    /// room under the menu bar.
+    private func shortScreenPanel(
+        sessions: Int,
+        height: CGFloat,
+        maxVisibleSessions: Int,
+        density: SessionListDensity = .comfortable
+    ) throws -> RetainedPanelLifecycleTests.RealPanel {
+        // In the panel's own store: other test runs write the shared defaults.
+        let panel = try RetainedPanelLifecycleTests.RealPanel(sessions: sessions, notchHeight: 32, height: height, settings: [
+            SettingsKey.maxVisibleSessions: maxVisibleSessions,
+            SettingsKey.sessionListDensity: density.rawValue,
+            SettingsKey.sessionGroupingMode: "all",
+            SettingsKey.listOnlyClaudeDesktopSessions: false,
+            SettingsKey.contentFontSize: SettingsDefaults.contentFontSize,
+            SettingsKey.showUsageStats: true,
+        ])
+        panel.state.surface = .sessionList
+        panel.settle()
+        return panel
+    }
+
+    private func assertListScrollsInsideTheWindow(
+        _ panel: RetainedPanelLifecycleTests.RealPanel,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) throws {
+        let scroll = try XCTUnwrap(panel.scrollView(), "the list runs past the window without scrolling", file: file, line: line)
+        let document = try XCTUnwrap(scroll.documentView, file: file, line: line)
+        XCTAssertGreaterThan(document.frame.height, scroll.contentView.bounds.height + 10,
+                             "the cards fit; the test proves nothing", file: file, line: line)
+        XCTAssertGreaterThan(try panel.gapUnderPanel(), 0,
+                             "the list and its footer run off the bottom of the window", file: file, line: line)
     }
 }

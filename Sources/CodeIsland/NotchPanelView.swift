@@ -316,7 +316,8 @@ struct NotchPanelView: View {
                 SessionListView(
                     appState: appState,
                     onlySessionId: nil,
-                    reservedHeight: pending == nil ? 0 : removalBannerHeight
+                    reservedHeight: pending == nil ? 0 : removalBannerHeight,
+                    heightAbove: notchHeight + 0.5
                 )
                 .equatable()
             }
@@ -3004,6 +3005,11 @@ enum SessionListMetrics {
     /// to push the list and its footer off the bottom of the window with no
     /// way to reach them.
     ///
+    /// The budget counts for no more than `room`, what the window has for the
+    /// list (counted like `contentHeight`). The window stops at the bottom of
+    /// the screen and "Unlimited" budgets 99 cards: on a 13" display a dozen
+    /// cards ran past the window, footer and all, and the list never scrolled.
+    ///
     /// Compact rows go by height alone: the window is still sized for
     /// `maxVisibleSessions` cards, and one-line rows fill that room — eight
     /// fit where five cards did — before the list scrolls.
@@ -3012,10 +3018,11 @@ enum SessionListMetrics {
         sessionCount: Int,
         contentHeight: CGFloat,
         maxVisibleSessions: Int,
-        density: SessionListDensity = .comfortable
+        density: SessionListDensity = .comfortable,
+        room: CGFloat = .infinity
     ) -> Bool {
         guard !isCompletionCard else { return false }
-        let tooTall = contentHeight > scrollHeight(maxVisibleSessions: maxVisibleSessions) + 0.5
+        let tooTall = contentHeight > min(scrollHeight(maxVisibleSessions: maxVisibleSessions), room) + 0.5
         switch density {
         case .comfortable: return sessionCount > maxVisibleSessions || tooTall
         case .compact: return tooTall
@@ -3031,6 +3038,9 @@ private struct SessionListView: View, Equatable {
     /// remove-idle banner): the list scrolls that much sooner, so its footer
     /// and the panel's bottom stay in the window.
     var reservedHeight: CGFloat = 0
+    /// What the panel stacks above the list in the window, the banner aside:
+    /// the notch bar and the divider.
+    var heightAbove: CGFloat = 0
     @AppStorage(SettingsKey.sessionGroupingMode) private var groupingMode = SettingsDefaults.sessionGroupingMode
     @AppStorage(SettingsKey.maxVisibleSessions) private var maxVisibleSessions = SettingsDefaults.maxVisibleSessions
     @AppStorage(SettingsKey.showUsageStats) private var showUsageStats = SettingsDefaults.showUsageStats
@@ -3043,10 +3053,14 @@ private struct SessionListView: View, Equatable {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Natural height of the session cards, scrolling or not.
     @State private var contentHeight: CGFloat = 0
+    /// The footer's height, all its lines.
+    @State private var footerHeight: CGFloat = 0
     /// The order on screen is held while the pointer is over the list.
     @State private var orderFreeze = SessionOrderFreeze()
     @State private var thawTask: Task<Void, Never>?
     @Environment(\.panelContentVisibility) private var visibility
+    /// The panel window's height, which stops at the bottom of the screen.
+    @Environment(CompletionCardSpace.self) private var space: CompletionCardSpace?
     /// What the list showed when it was hidden. A list kept across openings
     /// draws from this until it opens again: reading the live sessions, any
     /// session's update redrew and laid out a list nobody could see.
@@ -3064,7 +3078,7 @@ private struct SessionListView: View, Equatable {
     /// what it reads (nothing, while hidden), not the panel redrawing.
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.appState === rhs.appState && lhs.onlySessionId == rhs.onlySessionId
-            && lhs.reservedHeight == rhs.reservedHeight
+            && lhs.reservedHeight == rhs.reservedHeight && lhs.heightAbove == rhs.heightAbove
     }
 
     private var liveMarkedForRemoval: Set<String> {
@@ -3083,6 +3097,14 @@ private struct SessionListView: View, Equatable {
             showCodexLimits: true,
             hasCodexLimits: true
         ).extraHeight
+    }
+
+    /// The room the window has for the cards: its height (clamped to the
+    /// screen) less what sits above them and the footer. Unbounded until the
+    /// window is measured, and for the completion card, which sizes its reply.
+    private var cardRoom: CGFloat {
+        guard onlySessionId == nil, let windowHeight = space?.windowHeight, windowHeight > 0 else { return .infinity }
+        return max(0, windowHeight - heightAbove - reservedHeight - footerHeight)
     }
 
     private var density: SessionListDensity {
@@ -3160,12 +3182,14 @@ private struct SessionListView: View, Equatable {
         let density = self.density
         // A second footer line comes out of the list's room, like the banner.
         let reserved = reservedHeight + footerExtraHeight
+        let cardRoom = self.cardRoom
         let needsScroll = SessionListMetrics.needsScroll(
             isCompletionCard: onlySessionId != nil,
             sessionCount: totalSessionCount,
             contentHeight: contentHeight + reserved,
             maxVisibleSessions: maxVisibleSessions,
-            density: density
+            density: density,
+            room: cardRoom + reserved
         )
         // Compact rows share their column widths so the status words line up.
         let fontSize = CGFloat(contentFontSize)
@@ -3266,7 +3290,7 @@ private struct SessionListView: View, Equatable {
 
         VStack(spacing: 0) {
             if needsScroll {
-                ThinScrollView(maxHeight: SessionListMetrics.scrollHeight(maxVisibleSessions: maxVisibleSessions) - reserved) {
+                ThinScrollView(maxHeight: min(SessionListMetrics.scrollHeight(maxVisibleSessions: maxVisibleSessions) - reserved, cardRoom)) {
                     content
                 }
                 .clipShape(
@@ -3283,12 +3307,17 @@ private struct SessionListView: View, Equatable {
             // Full session list only — the completion card stays focused on
             // the finished session.
             if onlySessionId == nil {
-                SessionListFooter(
-                    appState: appState,
-                    showUsageStats: showUsageStats,
-                    showClaudeQuota: showClaudeQuota,
-                    showCodexLimits: showCodexLimits
-                )
+                // Measured as one: on the footer itself, the measurement would
+                // reach each of its lines on its own.
+                VStack(spacing: 0) {
+                    SessionListFooter(
+                        appState: appState,
+                        showUsageStats: showUsageStats,
+                        showClaudeQuota: showClaudeQuota,
+                        showCodexLimits: showCodexLimits
+                    )
+                }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { footerHeight = $0 }
             }
         }
         .onChange(of: isHidden, initial: true) { _, hidden in
