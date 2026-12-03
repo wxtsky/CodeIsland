@@ -293,6 +293,8 @@ DeepSeek Harness Desktop 使用 `desktop` profile。先启动一次 Desktop 完�
 dsh plugin --profile desktop add github:cdxiaodong/dsh-island
 ```
 
+`github:` 前缀不能省：插件要从 GitHub 安装，npm 上名为 `dsh-island` 的包是另一个项目。
+
 接着在 `$DSH_HOME/profiles/desktop/cordis.patch.yml`（默认是 `~/.dsh/profiles/desktop/cordis.patch.yml`）追加下面这段，然后重启 DSH：
 
 ```yaml

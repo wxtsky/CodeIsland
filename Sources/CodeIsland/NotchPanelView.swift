@@ -6240,6 +6240,7 @@ let cliIconFiles: [String: String] = [
     "omp": "pi",
     "opencode": "opencode",
     "cline": "cline",
+    // A stand-in for DeepSeek Harness Desktop's own icon (`cliIconAppBundleIds`).
     "dsh": "dsh",
     // AiWork (formerly DTCoder). GUI and CLI share one asset, as qoder/qoder-cli
     // and cursor/cursor-cli do; the NSWorkspace branch in cliIcon() prefers the
@@ -6254,16 +6255,28 @@ let cliIconFiles: [String: String] = [
     "mimo": "mimo",
 ]
 
+/// Sources that show the installed app's own icon, by the app's bundle id;
+/// the bundled image (`cliIconFiles`) stands in while it is not installed.
+/// AiWork (formerly DTCoder) has its own. DeepSeek Harness's whale is
+/// DeepSeek's brand material, which its BRAND_GUIDELINES.md asks others not
+/// to present in a way that suggests endorsement, so CodeIsland does not
+/// ship it: DeepSeek Harness Desktop supplies it, and dsh.png stands in.
+let cliIconAppBundleIds: [String: String] = [
+    "aiwork": "com.alipay.dtcoder.ide",
+    "aiwork-cli": "com.alipay.dtcoder.ide",
+    "dsh": "com.deepseek.dsh",
+]
+
 private var cliIconCache: [String: NSImage] = [:]
 
 func cliIcon(source: String, size: CGFloat = 16) -> NSImage? {
     let key = "\(source)_\(Int(size))"
     if let cached = cliIconCache[key] { return cached }
 
-    // AiWork (formerly DTCoder): prefer the installed app's own icon, falling
-    // back to the bundled aiwork.png below when AiWork is not installed.
-    if source == "aiwork" || source == "aiwork-cli",
-       let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.alipay.dtcoder.ide") {
+    // The installed app's own icon first (`cliIconAppBundleIds`), then the
+    // bundled image below.
+    if let bundleId = cliIconAppBundleIds[source],
+       let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleId) {
         let icon = NSWorkspace.shared.icon(forFile: appURL.path)
         icon.size = NSSize(width: size, height: size)
         cliIconCache[key] = icon

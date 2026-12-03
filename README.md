@@ -293,6 +293,8 @@ DeepSeek Harness Desktop uses the `desktop` profile. Launch the app once to init
 dsh plugin --profile desktop add github:cdxiaodong/dsh-island
 ```
 
+Keep the `github:` prefix: the plugin comes from GitHub, and the npm package named `dsh-island` is a different project.
+
 Append this to `$DSH_HOME/profiles/desktop/cordis.patch.yml` (`~/.dsh/profiles/desktop/cordis.patch.yml` by default), then restart DSH:
 
 ```yaml
