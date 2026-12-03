@@ -10,40 +10,36 @@ final class KiroHooksTests: XCTestCase {
     private let fm = FileManager.default
     private var root = ""
     private var played: [String] = []
-    private var savedDefaults: [String: Any?] = [:]
-    private let watchedKeys = [
-        SettingsKey.soundEnabled,
-        SettingsKey.soundTaskComplete,
-        SettingsKey.soundPromptSubmit,
-        SettingsKey.quietHoursEnabled,
-    ]
+    private var savedArguments: [String: Any] = [:]
 
     override func setUpWithError() throws {
         root = fm.temporaryDirectory.appendingPathComponent("codeisland-kiro-\(UUID().uuidString)").path
         try fm.createDirectory(atPath: root, withIntermediateDirectories: true)
         played = []
-        for key in watchedKeys {
-            savedDefaults[key] = UserDefaults.standard.object(forKey: key)
-        }
         SoundManager.shared.playSink = { [weak self] name in
             self?.played.append(name)
         }
-        UserDefaults.standard.set(true, forKey: SettingsKey.soundEnabled)
-        UserDefaults.standard.set(true, forKey: SettingsKey.soundTaskComplete)
-        UserDefaults.standard.set(true, forKey: SettingsKey.soundPromptSubmit)
-        UserDefaults.standard.set(false, forKey: SettingsKey.quietHoursEnabled)
+        // Pinned in this process's argument domain, which outranks the
+        // defaults every `swift test` on this Mac shares: another run can't
+        // turn a sound off between a test's two turns, and a locked screen
+        // doesn't hold one back.
+        savedArguments = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
+        let pinned: [String: Any] = [
+            SettingsKey.soundEnabled: true,
+            SettingsKey.soundTaskComplete: true,
+            SettingsKey.soundPromptSubmit: true,
+            SettingsKey.quietHoursEnabled: false,
+            SettingsKey.autoMuteWhenAway: false,
+        ]
+        UserDefaults.standard.setVolatileDomain(
+            savedArguments.merging(pinned) { _, pinnedValue in pinnedValue },
+            forName: UserDefaults.argumentDomain
+        )
     }
 
     override func tearDownWithError() throws {
         SoundManager.shared.playSink = nil
-        for key in watchedKeys {
-            if let value = savedDefaults[key] ?? nil {
-                UserDefaults.standard.set(value, forKey: key)
-            } else {
-                UserDefaults.standard.removeObject(forKey: key)
-            }
-        }
-        savedDefaults = [:]
+        UserDefaults.standard.setVolatileDomain(savedArguments, forName: UserDefaults.argumentDomain)
         try? fm.removeItem(atPath: root)
     }
 
