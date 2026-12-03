@@ -211,16 +211,27 @@ public struct HookIntake {
     // MARK: - Before stdin
 
     /// Whether the hook is forwarded at all: not with CODEISLAND_SKIP set, and
-    /// inside Grok only its own `--source grok` hook (``GrokHookForwardingPolicy``).
-    public static func admits(sourceTag: String?, environment: [String: String]) -> Bool {
+    /// inside Grok only its own `--source grok` hook while that is installed
+    /// (``GrokHookForwardingPolicy``). `managedGrokHookInstalled` is asked only
+    /// for a hook Grok imported; an edge that cannot look keeps the default.
+    public static func admits(
+        sourceTag: String?,
+        environment: [String: String],
+        managedGrokHookInstalled: () -> Bool = { true }
+    ) -> Bool {
         guard environment["CODEISLAND_SKIP"] == nil else { return false }
         // Grok Build imports ~/.claude and ~/.cursor hooks for compatibility in
         // addition to its own $GROK_HOME/hooks files. Once the dedicated CodeIsland
         // Grok hook is installed, forwarding those imported copies would deliver every
         // lifecycle event two or three times (and can mislabel it as Claude/Cursor).
         // Grok injects these variables for every hook subprocess, so keep only the
-        // explicitly managed `--source grok` invocation in that runtime.
-        return GrokHookForwardingPolicy.shouldForward(source: sourceTag, environment: environment)
+        // explicitly managed `--source grok` invocation in that runtime — unless it
+        // is not installed, when the imported copies are all the island gets.
+        return GrokHookForwardingPolicy.shouldForward(
+            source: sourceTag,
+            environment: environment,
+            managedHookInstalled: managedGrokHookInstalled
+        )
     }
 
     /// What the hook must print before anything else can end it, whatever the
@@ -258,7 +269,9 @@ public struct HookIntake {
         // any piped in with the stdin, so nothing interprets a hook twice.
         json.removeValue(forKey: HookEdgeFacts.key)
         let env = facts.environment
-        let sourceTag = facts.sourceTag
+        // Inside Grok a hook that got through is Grok's event, also when Grok
+        // ran it from Claude Code's or Cursor's config (`admits`).
+        let sourceTag = GrokHookForwardingPolicy.forwardedSource(facts.sourceTag, environment: env)
         let eventTag = facts.eventTag
 
         // Cursor also runs CodeIsland's Claude Code hook (it imports Claude Code
@@ -282,6 +295,15 @@ public struct HookIntake {
         // fallbacks cover hook variants and make the bridge resilient to truncated
         // passive payloads without inventing a PID-based session identifier.
         let isGrokRuntime = GrokHookForwardingPolicy.isGrokRuntime(environment: env)
+        // Grok runs a step's hooks from Claude Code's and Cursor's configs
+        // alike, so where CodeIsland is wired into both, a step without
+        // CodeIsland's own Grok hook arrives once per config. The copies read
+        // the same stdin; its digest lets the island keep one.
+        if GrokHookForwardingPolicy.isImportedHook(source: facts.sourceTag, environment: env),
+           json[CursorHookPayload.digestKey] == nil,
+           let digest = facts.stdinDigest() {
+            json[CursorHookPayload.digestKey] = digest
+        }
         if isGrokRuntime {
             if json["hookEventName"] == nil,
                let event = Self.nonEmptyString(env["GROK_HOOK_EVENT"]) {

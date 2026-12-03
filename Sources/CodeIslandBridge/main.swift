@@ -239,8 +239,19 @@ func writeImmediateStdout(_ stdout: String?) {
 }
 writeImmediateStdout(HookIntake.immediateStdout(sourceTag: sourceTag, eventName: eventTag))
 
-// Quick exit: CODEISLAND_SKIP, or a hook Grok imported from another agent's config
-guard HookIntake.admits(sourceTag: sourceTag, environment: env) else { exit(0) }
+// Quick exit: CODEISLAND_SKIP, or a hook Grok imported from another agent's
+// config while CodeIsland's own Grok hook delivers the same events
+guard HookIntake.admits(
+    sourceTag: sourceTag,
+    environment: env,
+    managedGrokHookInstalled: {
+        GrokHookForwardingPolicy.isManagedHookInstalled(
+            environment: env,
+            homeDirectory: FileManager.default.homeDirectoryForCurrentUser.path,
+            contentsOfFile: { try? String(contentsOfFile: $0, encoding: .utf8) }
+        )
+    }
+) else { exit(0) }
 
 // Quick exit: no socket of this user's at the path. Either the island isn't
 // running, or someone else took the path, and a socket of theirs would get
