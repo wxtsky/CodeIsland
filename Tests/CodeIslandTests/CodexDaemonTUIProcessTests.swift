@@ -138,6 +138,55 @@ final class CodexDaemonTUIProcessTests: XCTestCase {
         }
     }
 
+    /// Two TUIs in one folder: a card takes neither until one is known to be
+    /// another thread's, then the other.
+    @MainActor
+    func testACardNeverGuessesBetweenTwoTUIsInItsFolder() async throws {
+        let project = try folder("project")
+        let first = try await startCodex(at: "Caskroom/codex/0.173.0/bin/codex", in: project)
+        let second = try await startCodex(at: "Caskroom/codex/0.173.0/bin/codex", in: project)
+        let appState = AppState()
+        appState.handleEvent(try daemonHook(session: "codex-second-thread", cwd: project))
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertNil(appState.sessions["codex-second-thread"]?.cliPid)
+
+        var firstCard = SessionSnapshot()
+        firstCard.source = "codex"
+        firstCard.cwd = project
+        firstCard.hooksFromAppServerDaemon = true
+        firstCard.cliPid = first
+        firstCard.cliStartTime = ProcessTable.getProcessStartTime(first)
+        appState.sessions["codex-first-thread"] = firstCard
+        appState.handleEvent(try daemonHook(session: "codex-second-thread", cwd: project))
+        await waitUntil("the card never took the TUI no other thread has") {
+            appState.sessions["codex-second-thread"]?.cliPid == second
+        }
+    }
+
+    /// A card whose TUI just quit is ending: a hook in its last seconds (the
+    /// daemon interrupting the turn) does not hand it the other TUI there.
+    @MainActor
+    func testACardWhoseTUIQuitTakesNoOtherTUI() async throws {
+        let project = try folder("project")
+        let tui = try await startCodex(at: "Caskroom/codex/0.173.0/bin/codex", in: project)
+        let appState = AppState()
+        appState.handleEvent(try daemonHook(session: "codex-daemon-thread", cwd: project))
+        await waitUntil("the card never watched its TUI") {
+            appState.sessions["codex-daemon-thread"]?.cliPid == tui
+        }
+        let other = try await startCodex(at: "Caskroom/codex/0.173.0/bin/codex", in: project)
+        for child in ProcessTable.allProcessIds() where ProcessTable.parentPid(of: child) == tui {
+            kill(child, SIGKILL)
+        }
+        kill(tui, SIGKILL)
+        await waitUntil("the card never saw its TUI quit") {
+            appState.sessions["codex-daemon-thread"]?.status == .idle
+        }
+        appState.handleEvent(try daemonHook(session: "codex-daemon-thread", cwd: project))
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertNotEqual(appState.sessions["codex-daemon-thread"]?.cliPid, other)
+    }
+
     /// The card watches the TUI, so it lives and ends with it.
     @MainActor
     func testACardTheDaemonFeedsWatchesItsTUI() async throws {

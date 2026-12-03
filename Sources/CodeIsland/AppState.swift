@@ -1395,15 +1395,21 @@ final class AppState {
         guard let cwd = sessions[sessionId]?.cwd else { return }
         let source = sessions[sessionId]?.source
         // Hooks from Codex's app-server daemon name no process (`_ppid` 0):
-        // the card's own is its thread's TUI, in the card's folder.
+        // the card's own is its thread's TUI, in the card's folder. A card
+        // whose TUI just quit is ending, and a TUI found now is another's.
         let fromCodexDaemon = source == "codex" && sessions[sessionId]?.hooksFromAppServerDaemon == true
+        if fromCodexDaemon, exitingSessions[sessionId] != nil { return }
         Task.detached {
-            let pid = fromCodexDaemon
-                ? AgentProcessFinder.findCodexThreadClientPids(inCwd: cwd).first
-                : AgentProcessFinder.findPidForCwd(cwd, source: source)
+            let tuis = fromCodexDaemon ? AgentProcessFinder.findCodexThreadClientPids(inCwd: cwd) : []
+            let found = fromCodexDaemon ? nil : AgentProcessFinder.findPidForCwd(cwd, source: source)
             await MainActor.run { [weak self] in
-                guard let self = self, let pid = pid,
-                      self.sessions[sessionId] != nil else { return }
+                guard let self = self, self.sessions[sessionId] != nil else { return }
+                let pid = fromCodexDaemon
+                    ? (self.exitingSessions[sessionId] == nil
+                        ? Self.codexDaemonCardProcess(for: sessionId, among: tuis, sessions: self.sessions)
+                        : nil)
+                    : found
+                guard let pid else { return }
                 guard let discoveredProcess = ProcessTable.liveProcessIdentity(for: pid) else { return }
 
                 let preferredProcess: ProcessIdentity
@@ -1441,6 +1447,50 @@ final class AppState {
         sessions[sessionId]?.cliPid = nil
         sessions[sessionId]?.cliStartTime = nil
         sessions[sessionId]?.hooksFromAppServerDaemon = true
+    }
+
+    /// The process a card that Codex's app-server daemon feeds is bound to,
+    /// from the `codex` TUIs in its folder (`findCodexThreadClientPids`).
+    /// Its hooks name none, so the folder must leave no doubt: exactly one
+    /// of those TUIs is not another thread's, and no other card of the
+    /// daemon's in that folder is still without its own. A subagent's card
+    /// and its parent's are one family with one TUI: a family member's live
+    /// process is the card's, and no family member is a rival.
+    nonisolated static func codexDaemonCardProcess(
+        for sessionId: String,
+        among tuis: [pid_t],
+        sessions: [String: SessionSnapshot],
+        isLive: (ProcessIdentity) -> Bool = { ProcessTable.isLiveProcess($0) }
+    ) -> pid_t? {
+        guard let cwd = sessions[sessionId]?.cwd else { return nil }
+        func family(_ id: String) -> String {
+            var current = id
+            var seen: Set<String> = [id]
+            while let parent = sessions[current]?.parentSessionId, seen.insert(parent).inserted {
+                current = parent
+            }
+            return current
+        }
+        let own = family(sessionId)
+        var familyProcesses = Set<pid_t>()
+        var taken = Set<pid_t>()
+        var rivalWithout = false
+        for (id, other) in sessions where id != sessionId && other.source == "codex" && !other.isRemote {
+            let live = other.cliPid.flatMap { pid in
+                isLive(ProcessIdentity(pid: pid, startTime: other.cliStartTime)) ? pid : nil
+            }
+            if family(id) == own {
+                if let live { familyProcesses.insert(live) }
+            } else if let live {
+                taken.insert(live)
+            } else if other.hooksFromAppServerDaemon, other.cwd == cwd {
+                rivalWithout = true
+            }
+        }
+        if familyProcesses.count == 1 { return familyProcesses.first }
+        guard familyProcesses.isEmpty, !rivalWithout else { return nil }
+        let free = Set(tuis).subtracting(taken)
+        return free.count == 1 ? free.first : nil
     }
 
     typealias CompletionStyle = CodeIslandCore.CompletionStyle

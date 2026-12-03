@@ -276,6 +276,42 @@ final class CodexAppServerDaemonTests: XCTestCase {
         XCTAssertEqual(found, [10, 41])
     }
 
+    /// A card the daemon feeds takes a TUI in its folder only when the folder
+    /// leaves no doubt which is its own.
+    func testADaemonCardTakesATUIOnlyWhenItsFolderLeavesNoDoubt() {
+        func card(_ cwd: String = "/work/project", pid: pid_t? = nil, marked: Bool = true,
+                  parent: String? = nil) -> SessionSnapshot {
+            var session = SessionSnapshot()
+            session.source = "codex"
+            session.cwd = cwd
+            session.cliPid = pid
+            session.hooksFromAppServerDaemon = marked
+            session.parentSessionId = parent
+            return session
+        }
+        func pick(_ sessions: [String: SessionSnapshot], _ tuis: [pid_t], for id: String = "a") -> pid_t? {
+            AppState.codexDaemonCardProcess(for: id, among: tuis, sessions: sessions,
+                                            isLive: { [10, 20, 30].contains($0.pid) })
+        }
+        XCTAssertEqual(pick(["a": card()], [10]), 10)
+        // Two TUIs, neither another thread's: no guess.
+        XCTAssertNil(pick(["a": card()], [10, 20]))
+        // One is another card's: the other one.
+        XCTAssertEqual(pick(["a": card(), "b": card(pid: 20)], [10, 20]), 10)
+        XCTAssertNil(pick(["a": card(), "b": card(pid: 10)], [10]))
+        // Another card of the daemon's in the folder has no TUI (yet, or any
+        // more): the one TUI could be its.
+        XCTAssertNil(pick(["a": card(), "b": card()], [10]))
+        XCTAssertNil(pick(["a": card(), "b": card(pid: 99)], [10]))
+        // One in another folder, or one whose hooks name its process, could not.
+        XCTAssertEqual(pick(["a": card(), "b": card("/work/other")], [10]), 10)
+        XCTAssertEqual(pick(["a": card(), "b": card(marked: false)], [10]), 10)
+        // A subagent's card takes its parent's TUI, whatever else is there,
+        // and the parent's card is no rival to it, nor the other way round.
+        XCTAssertEqual(pick(["a": card(parent: "p"), "p": card(pid: 30), "b": card()], [10, 20]), 30)
+        XCTAssertEqual(pick(["p": card(), "a": card(parent: "p")], [10], for: "p"), 10)
+    }
+
     /// Relaunching CodeIsland keeps it known, so the jump does not fall back
     /// to the daemon's pane before the card's next hook.
     @MainActor
