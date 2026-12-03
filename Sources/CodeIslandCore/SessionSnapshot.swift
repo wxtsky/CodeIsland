@@ -173,6 +173,13 @@ public struct SessionSnapshot: Equatable, Sendable {
     public var tmuxClientTty: String?   // tmux client TTY for real terminal detection
     public var tmuxEnv: String?         // raw TMUX env var (socket info for non-default tmux server)
     public var termBundleId: String?    // __CFBundleIdentifier for precise terminal ID
+    /// A CLI run in the integrated terminal of the app `termBundleId` names,
+    /// whose own agent reports the same source: Qoder CN's CLI and IDE both
+    /// fire the ~/.qoder-cn hooks. The bridge tells them apart by the hook's
+    /// ancestry (`CLIProcessResolver.isCLIInAppTerminal`) and says so under
+    /// `cliInAppTerminalKey`.
+    public var cliInAppTerminal = false
+    public static let cliInAppTerminalKey = "_cli_in_app_terminal"
     public var cmuxSurfaceId: String?   // cmux surface UUID (from CMUX_SURFACE_ID env var)
     public var cmuxWorkspaceId: String? // cmux workspace UUID (from CMUX_WORKSPACE_ID env var)
     public var zellijPaneId: String?    // Zellij pane id (numeric string) from ZELLIJ_PANE_ID env var
@@ -827,8 +834,10 @@ public struct SessionSnapshot: Equatable, Sendable {
         case "traecli": return "TRAE CLI"
         case "qoder": return termBundleId == "com.qoder.ide" ? "Qoder IDE" : "Qoder"
         // Qoder CN's desktop app and IDE report the CLI's source, as their
-        // hooks share its ~/.qoder-cn root; the bundle id says which it is.
+        // hooks share its ~/.qoder-cn root; the bundle id says which it is,
+        // unless it is the CLI run in the app's terminal.
         case "qoder-cli":
+            guard isNativeAppMode else { return "Qoder CLI" }
             switch termBundleId {
             case "com.aliyun.lingma.ide": return "Qoder CN IDE"
             case "com.qodercn.app": return "Qoder CN"
@@ -868,9 +877,10 @@ public struct SessionSnapshot: Equatable, Sendable {
 
     /// True when the session runs inside a native app in APP mode (Cursor agent, Codex APP, etc.)
     /// — the app IS the agent, not just a terminal hosting a CLI.
-    /// Requires both bundle ID AND source to match (Claude CLI in Cursor terminal ≠ native app mode).
+    /// Requires both bundle ID AND source to match (Claude CLI in Cursor terminal ≠ native app mode),
+    /// and not a CLI the bridge saw run in the app's terminal (`cliInAppTerminal`).
     public var isNativeAppMode: Bool {
-        guard let bid = termBundleId else { return false }
+        guard let bid = termBundleId, !cliInAppTerminal else { return false }
         guard let expectedSource = Self.appBundleSources[bid] else { return false }
         return source == expectedSource
     }
@@ -1826,6 +1836,7 @@ private func applyHookEvent(
         }
         if let app = event.rawJSON["_term_app"] as? String, !app.isEmpty { sessions[sessionId]?.termApp = app }
         if let bundle = event.rawJSON["_term_bundle"] as? String, !bundle.isEmpty { sessions[sessionId]?.termBundleId = bundle }
+        if event.rawJSON[SessionSnapshot.cliInAppTerminalKey] as? Bool == true { sessions[sessionId]?.cliInAppTerminal = true }
         if let ses = event.rawJSON["_iterm_session"] as? String, !ses.isEmpty { sessions[sessionId]?.itermSessionId = ses }
         if let tty = event.rawJSON["_tty"] as? String, !tty.isEmpty { sessions[sessionId]?.ttyPath = tty }
         if let kitty = event.rawJSON["_kitty_window"] as? String, !kitty.isEmpty { sessions[sessionId]?.kittyWindowId = kitty }
@@ -2379,6 +2390,9 @@ public func extractMetadata(into sessions: inout [String: SessionSnapshot], sess
     }
     if let bundle = event.rawJSON["_term_bundle"] as? String, !bundle.isEmpty {
         sessions[sessionId]?.termBundleId = bundle
+    }
+    if event.rawJSON[SessionSnapshot.cliInAppTerminalKey] as? Bool == true {
+        sessions[sessionId]?.cliInAppTerminal = true
     }
     // Fallback: extract terminal/multiplexer info from _env sub-object (direct plugin format)
     if let env = event.rawJSON["_env"] as? [String: String] {

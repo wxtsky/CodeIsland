@@ -674,6 +674,16 @@ public struct HookIntake {
                 json["_term_bundle"] = desktopBundle
             }
         }
+        // A Qoder CLI in Qoder CN's IDE terminal fires the same ~/.qoder-cn
+        // hooks as the IDE's own agent and inherits its bundle id; the
+        // ancestry says which it is.
+        if CLIProcessResolver.isCLIInAppTerminal(
+            source: source,
+            hostBundle: Self.nonEmptyString(json["_term_bundle"]),
+            ancestry: facts.ancestry
+        ) {
+            json[SessionSnapshot.cliInAppTerminalKey] = true
+        }
 
         // iTerm2 session — extract GUID after "w0t0p0:" prefix for AppleScript matching
         if let iterm = env["ITERM_SESSION_ID"], !iterm.isEmpty {

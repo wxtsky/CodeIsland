@@ -66,6 +66,10 @@ struct PersistedSession: Codable {
     /// The session a child card works for (`SessionSnapshot.parentSessionId`),
     /// so a restored child still never rings for its own turns.
     var parentSessionId: String? = nil
+    /// A CLI in its app's terminal (`SessionSnapshot.cliInAppTerminal`), so a
+    /// restored card is still not taken for the app's own. nil = false, as in
+    /// older files.
+    var cliInAppTerminal: Bool? = nil
 }
 
 enum SessionPersistence {
@@ -177,7 +181,8 @@ enum SessionPersistence {
                 reasoningEffort: s.reasoningEffort,
                 claudeDesktopSessionId: s.claudeDesktopSessionId,
                 hermesChatElsewhere: s.hermesChatElsewhere ? true : nil,
-                parentSessionId: s.parentSessionId
+                parentSessionId: s.parentSessionId,
+                cliInAppTerminal: s.cliInAppTerminal ? true : nil
             )
         }
         do {

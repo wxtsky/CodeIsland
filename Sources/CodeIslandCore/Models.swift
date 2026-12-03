@@ -259,6 +259,50 @@ public enum CLIProcessResolver {
         return "codybuddycn"
     }
 
+    /// Qoder CN's IDE and desktop app fire the hooks in ~/.qoder-cn, which
+    /// report `qoder-cli` as the Qoder CN CLI's own do, and a CLI run in the
+    /// IDE's integrated terminal inherits the IDE's bundle id: only the
+    /// ancestry tells the IDE's agent from a CLI in its terminal. Walking up
+    /// from the hook, a Qoder CLI reached before any app's process is such a
+    /// CLI, and its card stays a CLI card in that terminal, as the
+    /// international Qoder's CLI is told from its IDE (`cliVariantOverride`).
+    public static func isCLIInAppTerminal(
+        source: String?,
+        hostBundle: String?,
+        ancestry: [HookIntake.Ancestor]
+    ) -> Bool {
+        guard SessionSnapshot.normalizedSupportedSource(source) == "qoder-cli",
+              let hostBundle,
+              SessionSnapshot.sourceForAppBundleId(hostBundle) == "qoder-cli" else { return false }
+        for ancestor in ancestry {
+            if let path = ancestor.executablePath?.lowercased(), path.contains(".app/contents/") {
+                return false
+            }
+            if isQoderCLIProcess(executablePath: ancestor.executablePath, arguments: ancestor.arguments) {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// A Qoder CLI: the international `qodercli` or the China `qoderclicn`,
+    /// a native build (versioned files under ~/.qoder/bin, ~/.qoder-cn/bin) or
+    /// the npm package Node runs, named by its script or by the command it was
+    /// started through (`qodercn` is the China package's other command).
+    static func isQoderCLIProcess(executablePath: String?, arguments: () -> [String]) -> Bool {
+        if let executablePath, isQoderCLIPath(executablePath) { return true }
+        return arguments().dropFirst().contains(where: isQoderCLIPath)
+    }
+
+    private static func isQoderCLIPath(_ path: String) -> Bool {
+        let lowercasedPath = path.lowercased()
+        let name = (lowercasedPath as NSString).lastPathComponent
+        return name == "qodercli" || name == "qoderclicn" || name == "qodercn"
+            || name.hasPrefix("qodercli-") || name.hasPrefix("qoderclicn-")
+            || lowercasedPath.contains("/@qoder-ai/qodercli/")
+            || lowercasedPath.contains("/@qodercn-ai/qoderclicn/")
+    }
+
     /// The source the bridge stamps on an event, and whether it came through
     /// another agent's hook (`_via_plugin`).
     ///
