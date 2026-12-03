@@ -844,8 +844,8 @@ public struct HookIntake {
         }
 
         // Claude Desktop Code tab: Claude Desktop's own id for this session. The hook's
-        // session_id is the CLI's id, which Claude Desktop's `claude://code/continue`
-        // link does not accept; this one opens that exact session on click.
+        // session_id is the CLI's id, which names no session in Claude Desktop's
+        // `claude://claude.ai/epitaxy/<id>` link; this one opens that exact session on click.
         if let host = env[ClaudeDesktopCodeSession.hostSessionEnvKey], !host.isEmpty {
             json["_claude_desktop_session"] = host
         }
