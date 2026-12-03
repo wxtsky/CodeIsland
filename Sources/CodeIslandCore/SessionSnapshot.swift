@@ -442,7 +442,7 @@ public struct SessionSnapshot: Equatable, Sendable {
             "oh my pi": "pi",
             "z-code": "zcode",
             "z code": "zcode",
-            // MiniMax Code CLI — the executable is `mcode` (npm @minimax-ai/code)
+            // MiniMax Code — the executable is `mcode` (npm @minimax-ai/code)
             // and the Node runtime renames the process title to `minimax-code`,
             // so both spellings (and the product name) normalize onto `minimax`.
             "mcode": "minimax",
@@ -836,7 +836,7 @@ public struct SessionSnapshot: Equatable, Sendable {
         case "zcode": return "ZCode"
         case "aiwork": return "AiWork"
         case "aiwork-cli": return "AiWork CLI"
-        case "minimax": return "MiniMax Code CLI"
+        case "minimax": return "MiniMax Code"
         default:
             if let customName = Self.loadCustomSourceNames()[source] {
                 return customName

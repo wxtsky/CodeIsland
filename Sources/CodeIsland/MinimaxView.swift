@@ -26,7 +26,7 @@ struct MinimaxView: View {
         }
         .frame(width: size, height: size)
         .clipped()
-        .accessibilityLabel("MiniMax Code CLI")
+        .accessibilityLabel("MiniMax Code")
         .onAppear { alive = true }
         .onChange(of: status) {
             alive = false

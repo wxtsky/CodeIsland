@@ -2,7 +2,7 @@ import XCTest
 @testable import CodeIsland
 @testable import CodeIslandCore
 
-/// Locks in the wire-level pieces of MiniMax Code CLI (`mcode`) support —
+/// Locks in the wire-level pieces of MiniMax Code (`mcode`) support —
 /// the parts that don't need a live mcode install to verify, but where a typo
 /// would silently break the whole integration: source normalization, the
 /// process matcher, the plugin-pack installer, and the hook event list.
@@ -35,6 +35,7 @@ final class MinimaxSupportTests: XCTestCase {
     func testMinimaxIsRecognizedAsSupportedSource() {
         XCTAssertEqual(SessionSnapshot.normalizedSupportedSource("minimax"), "minimax")
         XCTAssertEqual(SessionSnapshot.normalizedSupportedSource("MiniMax Code CLI"), "minimax")
+        XCTAssertEqual(SessionSnapshot.normalizedSupportedSource("MiniMax Code"), "minimax")
     }
 
     func testMinimaxAliasesNormalizeToMinimax() {
@@ -49,10 +50,15 @@ final class MinimaxSupportTests: XCTestCase {
         XCTAssertEqual(SessionSnapshot.normalizedSupportedSource("minimax-pro"), "minimax")
     }
 
-    func testMinimaxDisplayName() {
+    /// The product's own name: "MiniMax Code", for the CLI and the desktop
+    /// app alike (MiniMax-AI/minimax-code README).
+    func testMinimaxDisplayName() throws {
         var snapshot = SessionSnapshot()
         snapshot.source = "minimax"
-        XCTAssertEqual(snapshot.sourceLabel, "MiniMax Code CLI")
+        XCTAssertEqual(snapshot.sourceLabel, "MiniMax Code")
+        let cli = try XCTUnwrap(ConfigInstaller.allCLIs.first { $0.source == "minimax" })
+        XCTAssertEqual(cli.name, "MiniMax Code")
+        XCTAssertEqual(SessionListGrouping.cliSections.first { $0.source == "minimax" }?.name, "MiniMax Code")
     }
 
     // MARK: - CLIProcessResolver
@@ -136,7 +142,6 @@ final class MinimaxSupportTests: XCTestCase {
 
     func testMinimaxCLIEntryPointsAtThePluginHooksFile() throws {
         let cli = try XCTUnwrap(ConfigInstaller.allCLIs.first { $0.source == "minimax" })
-        XCTAssertEqual(cli.name, "MiniMax Code CLI")
         XCTAssertEqual(cli.format, .minimaxPlugin)
         XCTAssertEqual(cli.configPath, "plugins/codeisland/hooks/hooks.json")
         XCTAssertEqual(cli.configKey, "hooks")
@@ -211,6 +216,9 @@ final class MinimaxSupportTests: XCTestCase {
         XCTAssertTrue(fm.fileExists(atPath: manifestPath))
         let manifest = try String(contentsOfFile: manifestPath, encoding: .utf8)
         XCTAssertTrue(manifest.contains("CodeIsland"), "manifest must carry the uninstall marker")
+        // Only the Claude-format manifest: mcode would read a native
+        // .minimax-plugin one instead and run the hooks in its own format.
+        XCTAssertFalse(fm.fileExists(atPath: home + "/plugins/codeisland/.minimax-plugin"))
 
         // The generated hooks.json must parse back as installed (generic
         // detection reads it through the CLIConfig's rootOverride).

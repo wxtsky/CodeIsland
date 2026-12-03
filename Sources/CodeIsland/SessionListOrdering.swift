@@ -265,7 +265,7 @@ enum SessionListGrouping {
         ("kiro", "Kiro"),
         ("cline", "Cline"),
         ("zcode", "ZCode"),
-        ("minimax", "MiniMax Code CLI"),
+        ("minimax", "MiniMax Code"),
         ("dsh", "DeepSeek Harness"),
         ("aiwork", "AiWork"),
         ("aiwork-cli", "AiWork CLI"),

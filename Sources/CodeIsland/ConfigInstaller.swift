@@ -67,7 +67,7 @@ enum HookFormat {
     /// is a blocking approval hook: its stdout decision resolves ZCode's
     /// permission dialog (#258).
     case zcode
-    /// MiniMax Code CLI (`mcode`, npm @minimax-ai/code). The hook contract is
+    /// MiniMax Code (`mcode`, npm @minimax-ai/code). The hook contract is
     /// Claude-compatible (same PascalCase events, same stdin/stdout JSON), but
     /// mcode has NO settings.json hooks key — shell hooks are only loadable
     /// through a Plugin. The installer writes a local plugin pack
@@ -282,7 +282,7 @@ struct ConfigInstaller {
 
     // MARK: - MiniMax Code home resolution
 
-    /// Resolve MiniMax Code CLI's data root. `MINIMAX_DATA_DIR` overrides the
+    /// Resolve MiniMax Code's data root. `MINIMAX_DATA_DIR` overrides the
     /// default `~/.minimax` (the docs list `MAVIS_DATA_DIR` as a compatibility
     /// fallback with lower priority). Whitespace-only values are treated as unset.
     static func minimaxHome() -> String {
@@ -712,13 +712,13 @@ struct ConfigInstaller {
             format: .zcode,
             events: defaultEvents(for: .zcode)
         ),
-        // MiniMax Code CLI (`mcode`) — hook contract is Claude-compatible, but
+        // MiniMax Code (`mcode`) — hook contract is Claude-compatible, but
         // hooks are only loadable through a local Plugin. The dedicated
         // installer (see `.minimaxPlugin`) writes the whole plugin pack;
         // configPath below is the hooks file inside it, for display/repair.
         // mcode auto-discovers the plugin on the next session start.
         CLIConfig(
-            name: "MiniMax Code CLI", source: "minimax",
+            name: "MiniMax Code", source: "minimax",
             configPath: "plugins/codeisland/hooks/hooks.json", configKey: "hooks",
             format: .minimaxPlugin,
             events: defaultEvents(for: .minimaxPlugin),
@@ -1271,7 +1271,7 @@ struct ConfigInstaller {
         if source == "zcode" { return FileManager.default.fileExists(atPath: NSHomeDirectory() + "/.zcode") }
         // Kimi Code CLI moved from ~/.kimi (kimi-cli) to ~/.kimi-code.
         if source == "kimi" { return kimiPresenceDetected() }
-        // MiniMax Code CLI: detect the data root (honors $MINIMAX_DATA_DIR) —
+        // MiniMax Code: detect the data root (honors $MINIMAX_DATA_DIR) —
         // the plugin dir only exists AFTER we install hooks.
         if source == "minimax" { return minimaxPresenceDetected() }
         guard let cli = allCLIs.first(where: { $0.source == source }) else { return false }
@@ -2844,6 +2844,15 @@ struct ConfigInstaller {
     // stdout decision resolves mcode's approval prompt. No registration file,
     // no restart of any daemon — the plugin is picked up by the next mcode
     // session start.
+    //
+    // The pack deliberately has no native `.minimax-plugin/plugin.json`.
+    // mcode reads that manifest in place of the Claude one when both are
+    // there (local-runtime-v2 plugin-system/plugin/package/package-readers.ts),
+    // and then runs the hooks in its own format: tool names and inputs stay
+    // mcode's (`bash`, not `Bash`; plugin-hooks/src/wire-tool-adapter.ts),
+    // and an `updatedInput` in the answer is dropped (runner.ts). Its schema
+    // also wants an author, a category, example queries and an icon file, and
+    // a manifest it rejects takes every hook of the pack with it.
 
     /// Marker written into the manifest so uninstall only ever removes OUR pack.
     private static let minimaxManifestMarker = "CodeIsland MiniMax Code plugin"
