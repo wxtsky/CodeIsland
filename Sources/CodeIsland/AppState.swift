@@ -686,6 +686,78 @@ final class AppState {
         return daemonBackedSources.contains(normalized)
     }
 
+    /// What the cleanup tick does with a card that has been thinking with no
+    /// tool and no hook for a while, its process watched.
+    enum QuietTurnStep: Equatable {
+        /// Leave it thinking.
+        case wait
+        /// Read its transcript for the turn's end (`checkNativeAppTurnEnded`).
+        case readTurnEnd
+        /// Settle it idle.
+        case settle
+    }
+
+    /// How long a watched card may think with no tool and no hook before it
+    /// settles idle: agents can think for several minutes.
+    nonisolated static let monitoredThinkingTimeout: TimeInterval = 300
+    /// The same for the apps in `quickSettlingAppBundleIds`.
+    nonisolated static let nativeAppThinkingTimeout: TimeInterval = 30
+    /// How long a native app's card is quiet before its transcript is read
+    /// for the turn's end.
+    nonisolated static let nativeTurnReadDelay: TimeInterval = 3
+
+    /// The native apps whose quiet card settles idle after 30 s: those mapped
+    /// up to 1.0.42, which keep the behaviour they had. A native app writes
+    /// its transcript as it goes, so for Codex, Qoder and CodeBuddy, whose
+    /// transcripts are read, a turn end not found by then was taken to be
+    /// missed. An app mapped since then (Kimi Code, Qwen Code, ZCode, the
+    /// OpenClaw app, OpenCode's beta and dev builds, …) has none of them read
+    /// and settles like a CLI: its transcript, if read, from 3 s, else the
+    /// 300 s timeout. A desktop agent thinking for minutes no longer reads as
+    /// idle after 30 s. A fixed list, the bundle ids `appBundleSources` had at
+    /// 90091ff: mapping an app never adds it here.
+    nonisolated static let quickSettlingAppBundleIds: Set<String> = [
+        "com.google.GeminiMacOS",
+        "com.todesktop.230313mzl4w4u92",
+        "com.trae.app",
+        "cn.trae.app",
+        "com.qoder.ide",
+        "com.qoder.app",
+        "com.qodercn.app",
+        "com.factory.app",
+        "com.tencent.codebuddy",
+        "com.tencent.codebuddy.cn",
+        "com.stepfun.app",
+        "com.openai.codex",
+        "ai.opencode.desktop",
+        "com.google.antigravity",
+        "com.anthropic.claudefordesktop",
+        "com.alipay.dtcoder.ide",
+        "com.xiaomi.mimo.desktop",
+        "com.xiaomi.mimo.desktop-ai",
+        "com.deepseek.dsh",
+    ]
+
+    /// The step for `session`, quiet for `elapsed` seconds.
+    nonisolated static func quietTurnStep(for session: SessionSnapshot, elapsed: TimeInterval) -> QuietTurnStep {
+        quietTurnStep(nativeAppBundleId: session.isNativeAppMode ? session.termBundleId : nil, elapsed: elapsed)
+    }
+
+    /// The step for a card quiet for `elapsed` seconds, run by the native app
+    /// `nativeAppBundleId`, or by a CLI when nil. A CLI card waits out
+    /// `monitoredThinkingTimeout`; a native app's card has its transcript
+    /// read from `nativeTurnReadDelay` on, until its app's timeout.
+    nonisolated static func quietTurnStep(nativeAppBundleId: String?, elapsed: TimeInterval) -> QuietTurnStep {
+        guard let nativeAppBundleId else {
+            return elapsed > monitoredThinkingTimeout ? .settle : .wait
+        }
+        let timeout = quickSettlingAppBundleIds.contains(nativeAppBundleId)
+            ? nativeAppThinkingTimeout
+            : monitoredThinkingTimeout
+        if elapsed > timeout { return .settle }
+        return elapsed >= nativeTurnReadDelay ? .readTurnEnd : .wait
+    }
+
     private func cleanupIdleSessions() {
         // 1. Verify monitored PIDs are still alive (DispatchSource can silently miss exits)
         //    Also kill orphaned processes (ppid <= 1, terminal closed but process survived).
@@ -744,9 +816,6 @@ final class AppState {
         // can leave the UI stuck in bare "thinking" forever after an interrupt. If we've had no
         // follow-up hook activity for a long time and there isn't even a live tool/description,
         // reset that silent processing state back to idle.
-        let monitoredThinkingTimeout: TimeInterval = 300
-        let nativeAppThinkingTimeout: TimeInterval = 30
-        let codexTerminalTurnSettleTime: TimeInterval = 3
         for (key, session) in sessions
             where session.status == .processing
             && session.currentTool == nil
@@ -762,19 +831,14 @@ final class AppState {
                 continue
             }
             guard processMonitor.isWatching(key) else { continue }
-            // Native apps write transcripts synchronously — if the transcript check below
-            // didn't find a stop marker after 30s, the session is almost certainly idle.
-            if session.isNativeAppMode, elapsed > nativeAppThinkingTimeout {
-                sessions[key]?.status = .idle
-                continue
-            }
-            // Before that, the turn's end in its transcript settles it: read
-            // off the main actor, applied when the read lands.
-            if session.isNativeAppMode, elapsed >= codexTerminalTurnSettleTime {
-                checkNativeAppTurnEnded(sessionId: key, session: session, settleTime: codexTerminalTurnSettleTime)
-                continue
-            }
-            if elapsed > monitoredThinkingTimeout {
+            switch Self.quietTurnStep(for: session, elapsed: elapsed) {
+            case .wait:
+                break
+            case .readTurnEnd:
+                // The turn's end in its transcript settles it: read off the
+                // main actor, applied when the read lands.
+                checkNativeAppTurnEnded(sessionId: key, session: session, settleTime: Self.nativeTurnReadDelay)
+            case .settle:
                 sessions[key]?.status = .idle
             }
         }
