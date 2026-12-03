@@ -421,9 +421,14 @@ public final class AiWorkWatchClient: @unchecked Sendable {
     /// else under every `defaultStateDirs()`.
     public static func discoverReadyDaemons(
         stateDir: String? = nil,
-        fileManager: FileManager = .default
+        fileManager: FileManager = .default,
+        watched: [String: String] = [:]
     ) -> [(agentId: String, socketPath: String)] {
-        discoverReadyDaemons(stateDirs: stateDir.map { [$0] } ?? defaultStateDirs(), fileManager: fileManager)
+        discoverReadyDaemons(
+            stateDirs: stateDir.map { [$0] } ?? defaultStateDirs(),
+            fileManager: fileManager,
+            watched: watched
+        )
     }
 
     /// Ready daemons under each of `stateDirs`, in order. A daemon is known by
@@ -434,10 +439,16 @@ public final class AiWorkWatchClient: @unchecked Sendable {
     /// name found more than once goes to the daemon whose socket takes a
     /// connection, then to the one that became ready last (its
     /// `agent.ready`, written as it starts); on a tie, the earlier directory.
+    ///
+    /// `watched` maps the names a client already follows to the socket it
+    /// follows. Such a name is never probed (discovery runs every 3 s, and
+    /// would connect to each of its sockets each time): it keeps that socket
+    /// while it is still found, else gets the earlier directory's.
     public static func discoverReadyDaemons(
         stateDirs: [String],
         fileManager: FileManager = .default,
-        isListening: (String) -> Bool = socketAcceptsConnections
+        isListening: (String) -> Bool = socketAcceptsConnections,
+        watched: [String: String] = [:]
     ) -> [(agentId: String, socketPath: String)] {
         var names: [String] = []
         var found: [String: [String]] = [:]
@@ -450,6 +461,9 @@ public final class AiWorkWatchClient: @unchecked Sendable {
         return names.compactMap { name in
             guard let sockets = found[name], let first = sockets.first else { return nil }
             guard sockets.count > 1 else { return (agentId: name, socketPath: first) }
+            if let socket = watched[name] {
+                return (agentId: name, socketPath: sockets.contains(socket) ? socket : first)
+            }
             let listening = sockets.filter(isListening)
             let pool = listening.isEmpty ? sockets : listening
             func readyAt(_ socket: String) -> Date {

@@ -116,4 +116,32 @@ final class AiWorkFakeDaemonTests: XCTestCase {
         // The session itself keeps streaming; only the metadata lookup waits.
         XCTAssertEqual(appState.sessions["aiwork:" + sid]?.status, .processing)
     }
+
+    /// Rediscovery runs every 3 s on the main actor. A name found in two
+    /// distributions is probed to find the daemon that listens, but not once
+    /// a client watches it.
+    @MainActor
+    func testRediscoveryDoesNotProbeAWatchedDaemon() async throws {
+        let daemon = try FakeAgentixDaemon { _ in .close }
+        defer { daemon.stop() }
+        let fm = FileManager.default
+        let stale = "/tmp/ci-agentix-\(UUID().uuidString.prefix(8))"
+        defer { try? fm.removeItem(atPath: stale) }
+        try fm.createDirectory(atPath: stale + "/run/coder", withIntermediateDirectories: true)
+        try Data().write(to: URL(fileURLWithPath: stale + "/run/coder/agent.sock"))
+        try Data("1".utf8).write(to: URL(fileURLWithPath: stale + "/run/coder/agent.ready"))
+
+        let appState = AppState()
+        appState.aiworkStateDirsOverride = [stale, daemon.stateDir]
+        XCTAssertEqual(appState.discoverAiWorkDaemons().map(\.socketPath), [daemon.socketPath], "the one that listens")
+        await waitUntil("the probe never reached the daemon") { daemon.connectionCount == 1 }
+
+        appState.aiworkWatchClients["coder"] = AiWorkWatchClient(socketPath: daemon.socketPath)
+        defer { appState.aiworkWatchClients.removeAll() }
+        for _ in 0..<3 {
+            XCTAssertEqual(appState.discoverAiWorkDaemons().map(\.socketPath), [daemon.socketPath])
+        }
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(daemon.connectionCount, 1, "a watched daemon was probed again")
+    }
 }

@@ -315,6 +315,10 @@ final class AppState {
     /// real daemon on the developer's machine.
     @ObservationIgnored
     var aiworkStateDirOverride: String?
+    /// Several state dirs in place of `aiworkStateDirOverride`, as
+    /// `defaultStateDirs()` gives for two AiWork distributions. Tests only.
+    @ObservationIgnored
+    var aiworkStateDirsOverride: [String]?
     /// Guards overlapping `agent.stats` reconciles from the 3s rediscovery timer.
     @ObservationIgnored
     var aiworkReconcileInFlight = false

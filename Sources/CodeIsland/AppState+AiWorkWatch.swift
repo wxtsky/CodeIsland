@@ -51,9 +51,16 @@ extension AppState {
         aiworkHydrateFailedAt.removeAll()
     }
 
-    /// Ready daemons under the Agentix state dirs (or the test override).
+    /// Ready daemons under the Agentix state dirs (or the test overrides).
+    /// A daemon a client already watches is not probed again: this runs
+    /// every 3 s on the main actor.
     func discoverAiWorkDaemons() -> [(agentId: String, socketPath: String)] {
-        AiWorkWatchClient.discoverReadyDaemons(stateDir: aiworkStateDirOverride)
+        AiWorkWatchClient.discoverReadyDaemons(
+            stateDirs: aiworkStateDirsOverride
+                ?? aiworkStateDirOverride.map { [$0] }
+                ?? AiWorkWatchClient.defaultStateDirs(),
+            watched: aiworkWatchClients.mapValues(\.socketPath)
+        )
     }
 
     // MARK: - Client lifecycle

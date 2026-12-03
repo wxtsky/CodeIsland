@@ -264,6 +264,44 @@ final class AiWorkWatchClientTests: XCTestCase {
         XCTAssertFalse(AiWorkWatchClient.socketAcceptsConnections(path + ".missing"))
     }
 
+    /// Discovery runs every 3 s. A name a client already follows is not
+    /// probed: its sockets get no connection, and it keeps the client's.
+    func testAWatchedDaemonIsNotProbedAgain() throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent("agentix-watched-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: base) }
+        let primary = base.appendingPathComponent(".agentix").path
+        let global = base.appendingPathComponent(".agentix-global").path
+        let ready = Date(timeIntervalSince1970: 1_780_000_000)
+        for dir in [primary, global] {
+            try readyDaemon(dir, "coder", readyAt: ready)
+            try readyDaemon(dir, "writer", readyAt: ready)
+        }
+        let coder = (primary: primary + "/run/coder/agent.sock", global: global + "/run/coder/agent.sock")
+        let writer = (primary: primary + "/run/writer/agent.sock", global: global + "/run/writer/agent.sock")
+        var probed: [String] = []
+        func discover(watched: [String: String]) -> [String: String] {
+            let found = AiWorkWatchClient.discoverReadyDaemons(
+                stateDirs: [primary, global], fileManager: fm,
+                isListening: { probed.append($0); return $0.hasPrefix(global) },
+                watched: watched
+            )
+            return Dictionary(uniqueKeysWithValues: found.map { ($0.agentId, $0.socketPath) })
+        }
+
+        XCTAssertEqual(discover(watched: [:]), ["coder": coder.global, "writer": writer.global])
+        XCTAssertEqual(Set(probed), [coder.primary, coder.global, writer.primary, writer.global])
+
+        probed = []
+        XCTAssertEqual(discover(watched: ["coder": coder.primary]), ["coder": coder.primary, "writer": writer.global])
+        XCTAssertEqual(Set(probed), [writer.primary, writer.global], "only the name no client follows")
+
+        probed = []
+        let gone = discover(watched: ["coder": base.path + "/gone/agent.sock", "writer": writer.global])
+        XCTAssertEqual(gone, ["coder": coder.primary, "writer": writer.global], "a socket no longer found: the earlier directory's")
+        XCTAssertEqual(probed, [])
+    }
+
     private func readyDaemon(_ stateDir: String, _ agent: String, readyAt: Date) throws {
         let fm = FileManager.default
         let dir = stateDir + "/run/" + agent
