@@ -47,4 +47,22 @@ final class QoderWorkSupportTests: XCTestCase {
     func testQoderWorkFoldsOntoQoderBuddySlot() {
         XCTAssertEqual(MascotID(sourceName: "qoderwork"), .qoder)
     }
+
+    /// `QoderWork.app`, main binary `QoderWork`, bundle id `com.qoder.work`
+    /// (0.9.18 Info.plist): the bundle was unmapped, so its sessions had no
+    /// app name or native-app handling.
+    func testQoderWorkIsANativeAppSessionUnderItsBundle() {
+        var session = SessionSnapshot()
+        session.source = "qoderwork"
+        session.termBundleId = "com.qoder.work"
+        XCTAssertTrue(session.isNativeAppMode)
+        XCTAssertEqual(session.terminalName, "QoderWork")
+        XCTAssertEqual(SessionSnapshot.sourceForAppBundleId("com.qoder.work"), "qoderwork")
+        XCTAssertEqual(TerminalActivator.sourceToNativeAppBundleId["qoderwork"], "com.qoder.work")
+
+        let paths: [pid_t: String] = [1: "/Applications/QoderWork.app/Contents/MacOS/QoderWork"]
+        XCTAssertTrue(AgentProcessFinder.isNativeAppProcess(1, source: "qoderwork", executablePath: { paths[$0] }))
+        XCTAssertFalse(AgentProcessFinder.isNativeAppProcess(1, source: "qoder", executablePath: { paths[$0] }))
+    }
+
 }

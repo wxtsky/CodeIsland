@@ -81,6 +81,8 @@ struct TerminalActivator {
         // cask; TraeCode CN 3.3.104 Info.plist), not the international Trae.app.
         "traecn": "cn.trae.app",
         "qoder": "com.qoder.ide",
+        // QoderWork is an app only: no terminal session to steal a jump from.
+        "qoderwork": "com.qoder.work",
         "droid": "com.factory.app",
         "codebuddy": "com.tencent.codebuddy",
         "codybuddycn": "com.tencent.codebuddycn",
@@ -115,6 +117,7 @@ struct TerminalActivator {
         "com.qoder.app": "Qoder",
         "com.qodercn.app": "Qoder CN",
         "com.aliyun.lingma.ide": "Qoder CN IDE",
+        "com.qoder.work": "QoderWork",
         "com.factory.app": "Factory",
         "com.tencent.codebuddy": "CodeBuddy",
         "com.tencent.codebuddycn": "CodeBuddy CN",

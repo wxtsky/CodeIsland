@@ -65,9 +65,8 @@ enum AgentProcessFinder {
         // (their hooks share ~/.qoder-cn). Matched here only, never by the
         // bridge's ancestry rule: a CLI in the IDE's terminal is not Qoder's.
         case "qoder-cli":  return qoderCNAppBundlePrefixes.contains { path.contains($0) }
-        // QoderWork desktop app (#249) — bundle id undocumented; the standard
-        // /Applications/QoderWork.app layout is assumed, pending real-install
-        // verification.
+        // QoderWork desktop app (#249): `QoderWork.app`, main binary
+        // `QoderWork`, com.qoder.work (0.9.18 Info.plist).
         case "qoderwork":  return path.contains("/qoderwork.app/contents/")
         case "droid":      return path.contains("/factory.app/contents/")
         // A `codebuddy` session can sit in CodeBuddy CN's IDE when its hook
@@ -334,10 +333,9 @@ enum AgentProcessFinder {
         )
     }
 
-    /// QoderWork desktop app (#249). Bundle layout is assumed from the standard
-    /// /Applications/QoderWork.app install — no public bundle id / binary name
-    /// docs, pending real-install verification. "/qoderwork.app/" never collides
-    /// with the IDE's "/qoder.app/" substrings.
+    /// QoderWork desktop app (#249): `QoderWork.app`, main binary `QoderWork`
+    /// (0.9.18 Info.plist). "/qoderwork.app/" never collides with the IDE's
+    /// "/qoder.app/" substrings.
     private static func findQoderWorkPids(candidatePids: [pid_t]? = nil) -> [pid_t] {
         findPids(
             matchingPathSubstrings: [

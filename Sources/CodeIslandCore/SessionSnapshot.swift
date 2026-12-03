@@ -879,6 +879,8 @@ public struct SessionSnapshot: Equatable, Sendable {
         "com.qodercn.app": "Qoder CN",
         // Qoder CN IDE (`Qoder CN IDE.app`, main binary `Qoder CN`, 1.42.2).
         "com.aliyun.lingma.ide": "Qoder CN IDE",
+        // QoderWork (`QoderWork.app`, 0.9.18 Info.plist).
+        "com.qoder.work": "QoderWork",
         "com.factory.app": "Factory",
         "com.tencent.codebuddy": "CodeBuddy",
         // CodeBuddy CN (`CodeBuddy CN.app`, 4.12.4 Info.plist); the old id
@@ -925,6 +927,7 @@ public struct SessionSnapshot: Equatable, Sendable {
         // Qoder CN IDE: its hooks are the ~/.qoder-cn ones too (product.json
         // `dataFolderName` .qoder-cn).
         "com.aliyun.lingma.ide": "qoder-cli",
+        "com.qoder.work": "qoderwork",
         "com.factory.app": "droid",
         "com.tencent.codebuddy": "codebuddy",
         // CodeBuddy CN's agent fires the same ~/.codebuddy hooks as CodeBuddy;

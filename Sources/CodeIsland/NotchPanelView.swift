@@ -5998,6 +5998,7 @@ private struct TerminalBadge: View {
         "trae": "com.trae.app",
         "traecn": "cn.trae.app",
         "qoder": "com.qoder.ide",
+        "qoderwork": "com.qoder.work",
         "droid": "com.factory.app",
         "codebuddy": "com.tencent.codebuddy",
         "codybuddycn": "com.tencent.codebuddycn",
