@@ -36,6 +36,60 @@ final class PanelFitLayoutTests: XCTestCase {
         XCTAssertFalse(SessionListMetrics.needsScroll(isCompletionCard: true, sessionCount: 6, contentHeight: 900, maxVisibleSessions: 5))
     }
 
+    func testTheListDecidesTheSameOnTheHeightItIsHanded() {
+        // The list hears of its cards' height only up to the budget, so a
+        // card growing in a list that scrolls anyway redraws nothing else.
+        for maxVisible in [1, 3, 5, 99] {
+            for density in [SessionListDensity.comfortable, .compact] {
+                for room in [CGFloat.infinity, 800, 300, 120] {
+                    for count in [1, 4, 12] {
+                        for height in stride(from: CGFloat(0), through: 1_400, by: 7.5) {
+                            func decides(_ contentHeight: CGFloat) -> Bool {
+                                SessionListMetrics.needsScroll(
+                                    isCompletionCard: false, sessionCount: count, contentHeight: contentHeight,
+                                    maxVisibleSessions: maxVisible, density: density, room: room
+                                )
+                            }
+                            let counted = SessionListMetrics.countedContentHeight(height, maxVisibleSessions: maxVisible)
+                            XCTAssertEqual(decides(counted), decides(height), "\(height)pt, \(maxVisible) visible, room \(room)")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    func testTheListDecidesTheSameAfterItsBudgetChanges() {
+        // The list redraws over a height counted against the budget when it
+        // was measured; "Max visible sessions" changed since must not make a
+        // list that runs past the new budget stop scrolling (or the reverse).
+        let heights: [CGFloat] = [0, 120, 271, 300, 451, 520, 900]
+        for first in heights {
+            for second in heights {
+                for (before, after) in [(3, 5), (5, 3), (3, 99), (99, 3), (5, 5)] {
+                    // What the measurement handler keeps (SessionListView).
+                    var counted = SessionListMetrics.countedContentHeight(first, maxVisibleSessions: before)
+                    let measured = second
+                    let recounted = SessionListMetrics.countedContentHeight(second, maxVisibleSessions: before)
+                    if recounted != counted { counted = recounted }
+                    for room in [CGFloat.infinity, 440] {
+                        func decides(_ contentHeight: CGFloat) -> Bool {
+                            SessionListMetrics.needsScroll(
+                                isCompletionCard: false, sessionCount: 4, contentHeight: contentHeight,
+                                maxVisibleSessions: after, density: .compact, room: room
+                            )
+                        }
+                        let deciding = SessionListMetrics.decidingContentHeight(
+                            measured: measured, counted: counted, maxVisibleSessions: after
+                        )
+                        XCTAssertEqual(decides(deciding), decides(measured),
+                                       "\(first)→\(second)pt, \(before)→\(after) visible, room \(room)")
+                    }
+                }
+            }
+        }
+    }
+
     func testFewTallSessionsStayInsideTheWindow() throws {
         // Four sessions — under the five the window is sized for — but with
         // a task list, an approval row and a recap they ran ~150pt past the

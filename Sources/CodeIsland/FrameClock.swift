@@ -21,27 +21,43 @@ struct FrameClock<Content: View>: View {
     let interval: TimeInterval
     let content: (TimeInterval) -> Content
 
+    /// The slowest a clock ticks while the session list scrolls: every tick
+    /// lays the panel out again, in the frames the scroll needs. The mascots
+    /// in view keep moving, at half their usual rate.
+    static var scrollingInterval: TimeInterval { 0.10 }
+
     init(interval: TimeInterval, @ViewBuilder content: @escaping (TimeInterval) -> Content) {
         self.interval = FrameTicker.steps(for: interval) * FrameTicker.step
         self.content = content
     }
 
     var body: some View {
-        FrameClockFace(beat: FrameTicker.shared.beat(every: interval), enabled: visibility?.isVisible ?? true, content: content)
+        let scrolling = visibility?.isScrolling ?? false
+        FrameClockFace(
+            beat: FrameTicker.shared.beat(every: scrolling ? max(interval, Self.scrollingInterval) : interval),
+            enabled: visibility?.isVisible ?? true,
+            content: content
+        )
     }
 }
 
 private struct FrameClockFace<Content: View>: View {
+    private struct Attachment: Equatable {
+        let enabled: Bool
+        let steps: Int
+    }
+
     let beat: FrameBeat
     let enabled: Bool
     let content: (TimeInterval) -> Content
     @State private var heldTime = Date.timeIntervalSinceReferenceDate
 
     var body: some View {
-        content(enabled ? beat.now : heldTime)
+        content(enabled ? beat.time : heldTime)
             // The ticker runs while some clock is on screen, and stops with the
-            // last one: a still island schedules nothing.
-            .task(id: enabled) {
+            // last one: a still island schedules nothing. A clock moving to
+            // another rate leaves the old beat for the new one.
+            .task(id: Attachment(enabled: enabled, steps: beat.steps)) {
                 guard enabled else {
                     heldTime = Date.timeIntervalSinceReferenceDate
                     return
@@ -67,7 +83,18 @@ final class FrameBeat {
         self.steps = steps
     }
 
+    /// The latest tick's time — or the time now, for a beat no clock is
+    /// attached to yet: its last tick may be long gone (a clock moving to
+    /// another rate draws before it attaches).
+    fileprivate var time: TimeInterval {
+        let tick = now
+        return clocks == 0 ? Date.timeIntervalSinceReferenceDate : tick
+    }
+
     fileprivate func attach() {
+        // A beat nobody watched holds the time of its last tick: a clock
+        // moving to it would show that moment until the next tick.
+        if clocks == 0 { now = Date.timeIntervalSinceReferenceDate }
         clocks += 1
         FrameTicker.shared.start()
     }

@@ -5,6 +5,12 @@ import SwiftUI
 @Observable
 final class PanelContentVisibility {
     var isVisible: Bool
+    /// The session list is being scrolled (a trackpad or wheel, or its
+    /// scroller dragged). Labels change without their morph meanwhile: each
+    /// morph is an animation, and with many sessions updating there is
+    /// nearly always one running, every frame of which laid the panel out
+    /// again while the list was trying to keep up with the pointer.
+    var isScrolling = false
     init(isVisible: Bool) { self.isVisible = isVisible }
 }
 
@@ -106,6 +112,8 @@ struct CollapsiblePanelContent<Content: View>: View {
         .environment(\.panelContentVisibility, visibility)
         .onChange(of: expanded, initial: true) { _, visible in
             visibility.isVisible = visible
+            // Opened or closed, the list isn't scrolling yet.
+            if visibility.isScrolling { visibility.isScrolling = false }
             settleTask?.cancel()
             settleTask = nil
             if visible {

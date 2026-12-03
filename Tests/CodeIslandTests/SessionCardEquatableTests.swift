@@ -30,6 +30,175 @@ final class SessionCardEquatableTests: XCTestCase {
         XCTAssertNotEqual(try panel.pixels(), before, "the card kept its old tool")
     }
 
+    func testTheIdentityLineRedrawsOnlyForWhatItShows() {
+        // A card redraws on every update of its session; its identity line,
+        // laid out three ways over, only when its name, branch or id change.
+        func line(_ change: (inout SessionSnapshot) -> Void) -> SessionIdentityLine {
+            var session = SessionSnapshot(startTime: Date(timeIntervalSinceReferenceDate: 0))
+            session.source = "claude"
+            session.cwd = "/Users/dev/code/project"
+            session.gitBranch = "main"
+            session.status = .running
+            session.currentTool = "Read"
+            change(&session)
+            return SessionIdentityLine(
+                session: session, sessionId: "s1", projectFontSize: 13, projectColor: .white,
+                sessionFontSize: 11, sessionColor: .white, dividerColor: .white
+            )
+        }
+        let base = line { _ in }
+        XCTAssertEqual(line { $0.currentTool = "Bash"; $0.toolDescription = "swift test" }, base)
+        XCTAssertEqual(line { $0.status = .processing; $0.lastActivity = Date() }, base)
+        XCTAssertNotEqual(line { $0.gitBranch = "feature/x" }, base)
+        XCTAssertNotEqual(line { $0.gitIsWorktree = true }, base)
+        XCTAssertNotEqual(line { $0.cwd = "/Users/dev/code/other" }, base)
+        XCTAssertNotEqual(line { $0.sessionTitle = "Fix the login" }, base)
+        XCTAssertNotEqual(line { $0.providerSessionId = "abc123" }, base)
+    }
+
+    func testTheCollapsedBarShowsTheRunningToolAgainAfterOpening() throws {
+        // Open, the header follows the shown session's tool through its row;
+        // closed, the bar shows the tool running then, not the one from
+        // before the panel opened.
+        let panel = try IsolatedPanel(sessions: 1)
+        defer { panel.close() }
+        panel.state.surface = .collapsed
+        panel.settle()
+        panel.state.sessions["s0"]?.currentTool = "Bash"
+        panel.settle()
+        let bash = try panel.barPixels()
+
+        panel.state.surface = .sessionList
+        panel.settle()
+        panel.state.sessions["s0"]?.currentTool = "Edit"
+        panel.settle()
+        panel.state.sessions["s0"]?.currentTool = "Bash"
+        panel.settle()
+        panel.state.surface = .collapsed
+        panel.settle()
+        panel.settle()
+        XCTAssertEqual(try panel.barPixels(), bash, "the bar doesn't show the running tool after the panel opened")
+
+        panel.state.surface = .sessionList
+        panel.settle()
+        panel.state.sessions["s0"]?.currentTool = "Edit"
+        panel.settle()
+        panel.state.surface = .collapsed
+        panel.settle()
+        panel.settle()
+        XCTAssertNotEqual(try panel.barPixels(), bash, "the bar kept the tool from before the panel opened")
+    }
+
+    func testAToolThatEndedWhileOpenLingersOnTheClosedBar() throws {
+        // A tool that has just ended stays on the bar for a moment (as it
+        // does collapsed), whether it ended with the panel open or not, and
+        // however long the panel had been open by then.
+        let panel = try IsolatedPanel(sessions: 1)
+        defer { panel.close() }
+        panel.state.surface = .collapsed
+        panel.settle()
+        panel.state.sessions["s0"]?.currentTool = "Bash"
+        panel.settle()
+        let bash = try panel.barPixels()
+
+        panel.state.surface = .sessionList
+        // Open for longer than the linger: a bar that stopped following the
+        // tool as the panel opened has let it go by the time it ends.
+        for _ in 0..<5 { panel.settle() }
+        panel.state.sessions["s0"]?.currentTool = nil
+        panel.settle()
+        panel.state.surface = .collapsed
+        panel.settle()
+        panel.settle()
+        // Still within the tool's two-second linger.
+        XCTAssertEqual(try panel.barPixels(), bash, "the ended tool left the bar at once")
+    }
+
+    func testTheOpenListDrawsWhatAListBuiltAfreshDraws() throws {
+        // Cards follow their own rows, the list its order and entries, the
+        // identity line only what it shows, and a closed list its snapshot:
+        // after each kind of update the open list must look like a list
+        // built on the sessions and settings it ends up with.
+        // Every card's age tag turns over a minute from now, long after the
+        // last comparison.
+        let start = Date().addingTimeInterval(-1)
+        func session(_ index: Int, _ status: AgentStatus, source: String = "claude") -> SessionSnapshot {
+            var s = SessionSnapshot(startTime: start.addingTimeInterval(-Double(index) * 60))
+            s.source = source
+            s.cwd = "/Users/dev/code/project-\(index)"
+            s.gitBranch = "feature/branch-\(index)"
+            s.status = status
+            s.lastActivity = start
+            if status == .running {
+                s.currentTool = "Edit"
+                s.toolDescription = "src/components/Dashboard\(index).tsx"
+            }
+            s.addRecentMessage(ChatMessage(isUser: true, text: "Add filters to the dashboard page"))
+            if status == .idle { s.lastAssistantMessage = "Done." }
+            return s
+        }
+        var desktop = session(0, .running)
+        desktop.claudeDesktopSessionId = "local_0"
+        let state = AppState()
+        state.sessions = ["s0": desktop, "s1": session(1, .idle), "s2": session(2, .running, source: "codex"), "s3": session(3, .processing)]
+        state.activeSessionId = "s0"
+        state.refreshDerivedState()
+        let live = try IsolatedPanel(state: state)
+        defer { live.close() }
+        live.settle()
+
+        func assertDrawsAsAFreshList(_ step: String, line: UInt = #line) throws {
+            live.settle()
+            live.settle()
+            let fresh = try IsolatedPanel(state: {
+                let state = AppState()
+                state.sessions = live.state.sessions
+                state.activeSessionId = live.state.activeSessionId
+                state.refreshDerivedState()
+                return state
+            }())
+            defer { fresh.close() }
+            for key in [SettingsKey.sessionGroupingMode, SettingsKey.listOnlyClaudeDesktopSessions] {
+                fresh.store.set(live.store.object(forKey: key), forKey: key)
+            }
+            fresh.settle()
+            fresh.settle()
+            XCTAssertEqual(try live.pixels(), try fresh.pixels(), "\(step): the open list differs from one built afresh", line: line)
+        }
+
+        live.state.sessions["s2"]?.gitBranch = "feature/a-much-longer-branch-name"
+        try assertDrawsAsAFreshList("a branch renamed")
+
+        live.store.set("status", forKey: SettingsKey.sessionGroupingMode)
+        live.state.sessions["s3"]?.status = .idle
+        live.state.sessions["s3"]?.lastAssistantMessage = "Finished."
+        try assertDrawsAsAFreshList("a card gone idle, grouped by status")
+
+        live.store.set(true, forKey: SettingsKey.listOnlyClaudeDesktopSessions)
+        try assertDrawsAsAFreshList("only Claude Desktop sessions listed")
+        live.state.sessions["s1"]?.claudeDesktopSessionId = "local_1"
+        try assertDrawsAsAFreshList("a card found to run in the desktop app")
+
+        live.state.sessions.removeValue(forKey: "s0")
+        live.settle()
+        var reused = session(8, .running)
+        reused.claudeDesktopSessionId = "local_8"
+        live.state.sessions["s0"] = reused
+        try assertDrawsAsAFreshList("an id taken by another session")
+
+        live.state.surface = .collapsed
+        live.settle()
+        live.state.sessions["s3"]?.status = .running
+        live.state.sessions["s3"]?.currentTool = "Bash"
+        live.state.sessions.removeValue(forKey: "s1")
+        var added = session(9, .idle)
+        added.claudeDesktopSessionId = "local_9"
+        live.state.sessions["s9"] = added
+        live.settle()
+        live.state.surface = .sessionList
+        try assertDrawsAsAFreshList("reopened after updates while closed")
+    }
+
     func testUnchangedCardsTakeUpANewFontSize() throws {
         let panel = try IsolatedPanel(sessions: 3)
         defer { panel.close() }
@@ -118,6 +287,14 @@ final class SessionCardEquatableTests: XCTestCase {
                 host.layoutSubtreeIfNeeded()
                 RunLoop.main.run(until: Date().addingTimeInterval(0.08))
             }
+        }
+
+        /// The collapsed bar: the window's top rows.
+        func barPixels() throws -> Data {
+            let rect = NSRect(x: 0, y: host.isFlipped ? 0 : host.bounds.height - 40, width: host.bounds.width, height: 40)
+            let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: rect))
+            host.cacheDisplay(in: rect, to: rep)
+            return try XCTUnwrap(rep.representation(using: .png, properties: [:]))
         }
 
         func pixels() throws -> Data {

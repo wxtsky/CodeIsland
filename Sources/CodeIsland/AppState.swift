@@ -46,10 +46,99 @@ final class AppState {
         let promptPreview: String?
     }
 
-    var sessions: [String: SessionSnapshot] = [:]
+    var sessions: [String: SessionSnapshot] = [:] {
+        didSet { sessionsDidChange() }
+    }
+    /// One observable row per session (`SessionRow`).
+    @ObservationIgnored private var sessionRows: [String: SessionRow] = [:]
+    /// What the open list arranges its cards by: their order, and what
+    /// places each one in a section or a compact column.
+    private(set) var liveSessionOrder = LiveSessionOrder()
+    private(set) var sessionListEntries: [String: SessionListEntry] = [:]
+    /// `!sessions.isEmpty`, for the panel around the list: read from
+    /// `sessions`, it redrew on every update of every session.
+    /// (`totalSessionCount` follows `sessions` here too.)
+    private(set) var hasSessions = false
+    /// Whether the header's remove-idle button has cards to take.
+    private(set) var removableIdleSessions = RemovableIdleSessions()
+
+    /// The row that follows `sessionId`, nil once the session is gone.
+    /// Looking it up observes nothing.
+    func sessionRow(for sessionId: String) -> SessionRow? {
+        sessionRows[sessionId]
+    }
+
+    /// Brings the rows, the list's order and entries and the panel's
+    /// session counts up to date after `sessions` changed. Each is written
+    /// only when it differs, so a view reading one redraws only when what it
+    /// reads did; and worked out again only when what it turns on changed —
+    /// a working session's tool or reply moves no card.
+    private func sessionsDidChange() {
+        var changed: [String] = []
+        var reorder = false
+        for (id, snapshot) in sessions {
+            if let row = sessionRows[id] {
+                guard row.snapshot != snapshot else { continue }
+                if !reorder, SessionListOrdering.placement(row.snapshot) != SessionListOrdering.placement(snapshot) {
+                    reorder = true
+                }
+                row.snapshot = snapshot
+            } else {
+                sessionRows[id] = SessionRow(snapshot)
+                reorder = true
+            }
+            changed.append(id)
+        }
+        let removed = sessionRows.count > sessions.count
+        if removed {
+            sessionRows = sessionRows.filter { sessions[$0.key] != nil }
+        }
+
+        let any = !sessions.isEmpty
+        if hasSessions != any { hasSessions = any }
+        if totalSessionCount != sessions.count { totalSessionCount = sessions.count }
+
+        guard removed || !changed.isEmpty else { return }
+        var updated: [String: SessionListEntry] = [:]
+        for id in changed {
+            guard let session = sessions[id] else { continue }
+            let entry = SessionListEntry(session)
+            if sessionListEntries[id] != entry { updated[id] = entry }
+        }
+        let entriesChanged = removed || !updated.isEmpty
+        if entriesChanged {
+            var entries = removed ? sessionListEntries.filter { sessions[$0.key] != nil } : sessionListEntries
+            entries.merge(updated) { $1 }
+            sessionListEntries = entries
+        }
+        // A card's state or listing moves it as well as its placement does.
+        if reorder || entriesChanged || removed { sessionListOrderDidChange() }
+        if entriesChanged { removableIdleSessionsDidChange() }
+    }
+
+    /// Re-orders the list after a session or a request queue changed.
+    private func sessionListOrderDidChange() {
+        // The order compares two sessions at a time, so the desktop list's
+        // order is the whole list's with the others left out.
+        let all = sessionListOrder(desktopOnly: false)
+        let listed = listedSessionIds(desktopOnly: true)
+        let order = LiveSessionOrder(all: all, desktopOnly: all.filter(listed.contains))
+        if liveSessionOrder != order { liveSessionOrder = order }
+    }
+
+    private func removableIdleSessionsDidChange() {
+        let removable = RemovableIdleSessions(
+            inFullList: !idleSessionRemovalSelection(desktopOnly: false).isEmpty,
+            inDesktopList: !idleSessionRemovalSelection(desktopOnly: true).isEmpty
+        )
+        if removableIdleSessions != removable { removableIdleSessions = removable }
+    }
+
     var activeSessionId: String?
     var permissionQueue: [PermissionRequest] = [] {
         didSet {
+            sessionListOrderDidChange()
+            removableIdleSessionsDidChange()
             followUps.waitingChanged()
             PushNotifier.shared.requestsChanged()
         }
@@ -69,6 +158,8 @@ final class AppState {
                 let queued = Set(questionQueue.map(\.id))
                 questionDrafts = questionDrafts.filter { queued.contains($0.key) }
             }
+            sessionListOrderDidChange()
+            removableIdleSessionsDidChange()
             followUps.waitingChanged()
             PushNotifier.shared.requestsChanged()
         }
@@ -1027,10 +1118,16 @@ final class AppState {
     /// shows count: the banner marks the cards it takes (#385), and "Only
     /// list Claude Desktop sessions" leaves some out.
     var idleSessionRemovalSelection: IdleSessionRemovalSelection {
+        idleSessionRemovalSelection(desktopOnly: Self.listsOnlyClaudeDesktopSessions())
+    }
+
+    /// `idleSessionRemovalSelection` with "Only list Claude Desktop
+    /// sessions" set to `desktopOnly`.
+    func idleSessionRemovalSelection(desktopOnly: Bool) -> IdleSessionRemovalSelection {
         let blocked = Set(permissionQueue.map { $0.event.sessionId ?? "default" }
             + questionQueue.map { $0.event.sessionId ?? "default" })
         let selection = IdleSessionRemovalPolicy.selection(sessions: sessions, blockedSessionIDs: blocked)
-        guard Self.listsOnlyClaudeDesktopSessions() else { return selection }
+        guard desktopOnly else { return selection }
         let listed = listedSessionIds(desktopOnly: true)
         return IdleSessionRemovalSelection(groups: selection.groups.filter { $0.isSubset(of: listed) })
     }

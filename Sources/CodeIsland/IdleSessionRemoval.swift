@@ -15,6 +15,12 @@ struct IdleSessionRemovalSelection: Equatable {
 }
 
 enum IdleSessionRemovalPolicy {
+    /// The session and every subagent of it are idle — what a card itself
+    /// must be for its group to be removed, requests aside.
+    static func isIdleOnItsOwn(_ session: SessionSnapshot) -> Bool {
+        session.status == .idle && !session.subagents.values.contains { $0.status != .idle }
+    }
+
     static func selection(
         sessions: [String: SessionSnapshot],
         blockedSessionIDs: Set<String>
@@ -43,9 +49,7 @@ enum IdleSessionRemovalPolicy {
 
             let removable = group.allSatisfy { id in
                 guard let session = sessions[id] else { return false }
-                return session.status == .idle
-                    && !blockedSessionIDs.contains(id)
-                    && !session.subagents.values.contains(where: { $0.status != .idle })
+                return isIdleOnItsOwn(session) && !blockedSessionIDs.contains(id)
             }
             if removable { groups.append(group) }
         }
