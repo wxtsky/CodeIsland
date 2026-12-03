@@ -66,7 +66,7 @@ final class TraeCNIDEBundleTests: XCTestCase {
         agentSession.source = "traecn"
         agentSession.termBundleId = "cn.trae.app"
         XCTAssertTrue(agentSession.isNativeAppMode)
-        XCTAssertEqual(agentSession.terminalName, "Trae CN")
+        XCTAssertEqual(agentSession.terminalName, "TRAE CN")
 
         // Claude Code run in Trae CN's integrated terminal is an IDE terminal
         // session, not a Trae CN agent session.

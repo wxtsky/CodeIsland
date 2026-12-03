@@ -98,7 +98,7 @@ enum RemoteInstaller {
             return RemoteInstallResult(ok: false, message: "Install failed: \(configure.stderrSummary)")
         }
 
-        let summary = configure.stdoutSummary.isEmpty ? "Claude/Qoder/Codex/CodeBuddy/Traecli/OpenCode remote hooks installed" : configure.stdoutSummary
+        let summary = configure.stdoutSummary.isEmpty ? "Claude/Qoder/Codex/CodeBuddy/TRAE CLI/OpenCode remote hooks installed" : configure.stdoutSummary
         return RemoteInstallResult(ok: true, message: summary)
     }
 
@@ -1590,17 +1590,17 @@ def install_codebuddy():
 def install_traecli():
     traecli_root = home / ".trae"
     if not traecli_root.exists() and shutil.which("traecli") is None:
-        return "Traecli skipped"
+        return "TRAE CLI skipped"
 
     config_path = traecli_root / "traecli.yaml"
     try:
         original = config_path.read_text(encoding="utf-8") if config_path.exists() else ""
     except Exception:
-        return "Traecli read failed"
+        return "TRAE CLI read failed"
     cmd = command_for("traecli")
     merged = _merge_traecli_hooks(original, cmd)
     write_text_atomic(config_path, merged)
-    return "Traecli ok"
+    return "TRAE CLI ok"
 
 def install_opencode():
     opencode_root = home / ".config" / "opencode"

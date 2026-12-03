@@ -113,7 +113,7 @@ It works with **30+ AI coding tools**, installs its hooks for you, and keeps eve
 </tr>
 <tr>
 <td align="center"><img src="docs/images/mascots/qoder.gif" width="48" alt=""><br><sub><b>Qoder</b></sub></td>
-<td align="center"><img src="docs/images/mascots/trae.gif" width="48" alt=""><br><sub><b>Trae</b></sub></td>
+<td align="center"><img src="docs/images/mascots/trae.gif" width="48" alt=""><br><sub><b>TRAE</b></sub></td>
 <td align="center"><img src="docs/images/mascots/copilot.gif" width="48" alt=""><br><sub><b>Copilot CLI</b></sub></td>
 <td align="center"><img src="docs/images/mascots/factory.gif" width="48" alt=""><br><sub><b>Factory Droid</b></sub></td>
 <td align="center"><img src="docs/images/mascots/codebuddy.gif" width="48" alt=""><br><sub><b>CodeBuddy</b></sub></td>
@@ -141,7 +141,7 @@ It works with **30+ AI coding tools**, installs its hooks for you, and keeps eve
 </tr>
 </table>
 
-**Also covered:** Trae CN, Trae CLI / Trae CLI Next, Qoder CN, Qoder App, QoderWork and Qoder CLI, Cursor CLI, CodeBuddy CN, Claude Desktop (Code tab, and [Cowork](#cowork)), [Gemini Desktop](#gemini-desktop), ZCode — plus any tool with Claude-style hooks, added as a **custom CLI** in Settings → Hooks.
+**Also covered:** TRAE CN, TRAE CLI (1.0 and 2.0), Qoder CN, Qoder App, QoderWork and Qoder CLI, Cursor CLI, CodeBuddy CN, Claude Desktop (Code tab, and [Cowork](#cowork)), [Gemini Desktop](#gemini-desktop), ZCode — plus any tool with Claude-style hooks, added as a **custom CLI** in Settings → Hooks.
 
 **Using kitty?** Switching to the session's tab needs kitty's remote control socket: add `allow_remote_control socket-only` and `listen_on unix:$TMPDIR/kitty-{kitty_pid}` to `kitty.conf`, then restart kitty. Without them a click only brings kitty forward — a GUI app has no terminal of its own to control kitty through. CodeIsland only uses a `unix:` socket of your own, never a TCP address.
 
@@ -151,7 +151,7 @@ On Pi, the `ask_user_question` tool from `@juicesharp/rpiv-ask-user-question` is
 
 **Knows where it runs:** sessions inside **tmux**, **zellij**, **Herdr** or **T3 Code** get a chip next to the terminal badge, and click-to-jump goes to the right pane or thread.
 
-**Approvals & questions** can be answered from the island for tools whose hooks wait for a decision — Claude Code, Codex, Gemini CLI, Qoder, Qwen Code, Trae CLI Next, ZCode, OpenCode, MiMo Code / Xiaomi MiMo, Pi / Oh My Pi, DeepSeek Harness (when [configured for CodeIsland](#deepseek-harness)) and others; MiniMax Code CLI for the 10 seconds mcode lets a hook wait. Tools whose hooks can't carry a decision (Google Antigravity, AiWork) are shown read-only, and approvals stay in their own UI.
+**Approvals & questions** can be answered from the island for tools whose hooks wait for a decision — Claude Code, Codex, Gemini CLI, Qoder, Qwen Code, TRAE CLI 2.0, ZCode, OpenCode, MiMo Code / Xiaomi MiMo, Pi / Oh My Pi, DeepSeek Harness (when [configured for CodeIsland](#deepseek-harness)) and others; MiniMax Code CLI for the 10 seconds mcode lets a hook wait. Tools whose hooks can't carry a decision (Google Antigravity, AiWork) are shown read-only, and approvals stay in their own UI.
 
 <details>
 <summary><b>Where each integration is installed</b></summary>
@@ -169,8 +169,8 @@ CodeIsland writes these for you on launch (and repairs them if they drift); each
 | Cursor / Cursor CLI | `~/.cursor/hooks.json` |
 | Grok CLI | `~/.grok/hooks/codeisland.json` |
 | Qoder (IDE and Qoder App) / Qoder CN / QoderWork | `~/.qoder/`, `~/.qoder-cn/`, `~/.qoderwork/` `settings.json` |
-| Trae / Trae CN | `~/.trae/hooks.json`, `~/.trae-cn/hooks.json` (turn on global hooks in Trae) |
-| Trae CLI / Trae CLI Next | `~/.trae/traecli.yaml`, `~/.trae/cli/hooks.json` |
+| TRAE / TRAE CN | `~/.trae/hooks.json`, `~/.trae-cn/hooks.json` (turn on global hooks in TRAE; also importing Claude Code's hooks there makes each event arrive twice) |
+| TRAE CLI 1.0 / 2.0 | `~/.trae/traecli.yaml`, `~/.trae/cli/hooks.json` — 2.0 asks you to trust the hooks once |
 | Factory, CodeBuddy, StepFun, WorkBuddy, Qwen Code | `~/.<tool>/settings.json` |
 | Copilot CLI | `~/.copilot/hooks/codeisland.json` |
 | Kimi Code CLI | `~/.kimi-code/config.toml` (or legacy `~/.kimi/`) |

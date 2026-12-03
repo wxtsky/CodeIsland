@@ -407,30 +407,31 @@ struct ConfigInstaller {
                 ("stop", 5, false),
             ]
         ),
-        // Trae
+        // TRAE
         CLIConfig(
-            name: "Trae", source: "trae",
+            name: "TRAE", source: "trae",
             configPath: ".trae/hooks.json", configKey: "hooks",
             format: .traeIDE,
             events: defaultEvents(for: .traeIDE)
         ),
-        // Trae CN
+        // TRAE CN
         CLIConfig(
-            name: "Trae CN", source: "traecn",
+            name: "TRAE CN", source: "traecn",
             configPath: ".trae-cn/hooks.json", configKey: "hooks",
             format: .traeIDE,
             events: defaultEvents(for: .traeIDE)
         ),
-        // TraeCli
+        // TRAE CLI (1.0, `trae-cli`)
         CLIConfig(
-            name: "TraeCli", source: "traecli",
+            name: "TRAE CLI", source: "traecli",
             configPath: ".trae/traecli.yaml", configKey: "hooks",
             format: .traecli,
             events: defaultEvents(for: .traecli)
         ),
-        // Trae CLI Next — hooks.json moved under ~/.trae/cli and uses TraeX event names.
+        // TRAE CLI 2.0 (`traex`, first added as "Trae CLI Next") — hooks.json
+        // moved under ~/.trae/cli and uses TraeX event names.
         CLIConfig(
-            name: "Trae CLI Next", source: "traecli-next",
+            name: "TRAE CLI 2.0", source: "traecli-next",
             configPath: ".trae/cli/hooks.json", configKey: "hooks",
             format: .nested,
             events: traecliNextEvents(),

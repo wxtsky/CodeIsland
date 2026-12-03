@@ -783,9 +783,9 @@ public struct SessionSnapshot: Equatable, Sendable {
         case "gemini": return "Gemini"
         case "cursor": return "Cursor"
         case "cursor-cli": return "Cursor CLI"
-        case "trae": return "Trae"
-        case "traecn": return "Trae CN"
-        case "traecli": return "Traecli"
+        case "trae": return "TRAE"
+        case "traecn": return "TRAE CN"
+        case "traecli": return "TRAE CLI"
         case "qoder": return termBundleId == "com.qoder.ide" ? "Qoder IDE" : "Qoder"
         case "qoder-cli": return "Qoder CLI"
         case "qoderwork": return "QoderWork"
@@ -858,8 +858,8 @@ public struct SessionSnapshot: Equatable, Sendable {
     /// Bundle IDs of native apps (not terminals)
     private static let appBundleNames: [String: String] = [
         "com.todesktop.230313mzl4w4u92": "Cursor",
-        "com.trae.app": "Trae",
-        "cn.trae.app": "Trae CN",
+        "com.trae.app": "TRAE",
+        "cn.trae.app": "TRAE CN",
         "com.qoder.ide": "Qoder IDE",
         "com.qoder.app": "Qoder",
         // Qoder 国行 desktop is a separate install (`Qoder CN.app`) with its
@@ -1020,8 +1020,8 @@ public struct SessionSnapshot: Equatable, Sendable {
             if lower == "so.stencil.tern" { return "Tern" }
             // IDE integrated terminals
             if lower.contains("vscode") || lower.contains("vscodium") { return "VS Code" }
-            if lower == "com.trae.app" { return "Trae" }
-            if lower == "cn.trae.app" { return "Trae CN" }
+            if lower == "com.trae.app" { return "TRAE" }
+            if lower == "cn.trae.app" { return "TRAE CN" }
             if lower.contains("windsurf") { return "Windsurf" }
             if lower.contains("jetbrains") {
                 if lower.contains("intellij") { return "IDEA" }

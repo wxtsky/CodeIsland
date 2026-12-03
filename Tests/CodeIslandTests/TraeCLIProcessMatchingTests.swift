@@ -75,4 +75,32 @@ final class TraeCLIProcessMatchingTests: XCTestCase {
         )
         XCTAssertEqual(Set(found), expected)
     }
+
+    /// The product is spelled TRAE now (docs.trae.ai, trae.cn); the source
+    /// keys stay as they were.
+    func testTRAEIsSpelledTheWayTheProductIs() {
+        var ide = SessionSnapshot()
+        ide.source = "trae"
+        XCTAssertEqual(ide.sourceLabel, "TRAE")
+        ide.termBundleId = "com.trae.app"
+        XCTAssertEqual(ide.terminalName, "TRAE")
+
+        var cn = SessionSnapshot()
+        cn.source = "traecn"
+        XCTAssertEqual(cn.sourceLabel, "TRAE CN")
+
+        var cli = SessionSnapshot()
+        cli.source = "traecli"
+        XCTAssertEqual(cli.sourceLabel, "TRAE CLI")
+        // Claude Code in TRAE's integrated terminal names the IDE.
+        cli.source = "claude"
+        cli.termBundleId = "com.trae.app"
+        XCTAssertEqual(cli.terminalName, "TRAE")
+
+        let rows = Dictionary(uniqueKeysWithValues: ConfigInstaller.allCLIs.map { ($0.source, $0.name) })
+        XCTAssertEqual(rows["trae"], "TRAE")
+        XCTAssertEqual(rows["traecn"], "TRAE CN")
+        XCTAssertEqual(rows["traecli"], "TRAE CLI")
+        XCTAssertEqual(rows["traecli-next"], "TRAE CLI 2.0")
+    }
 }
