@@ -141,7 +141,7 @@ It works with **30+ AI coding tools**, installs its hooks for you, and keeps eve
 </tr>
 </table>
 
-**Also covered:** TRAE CN, TRAE CLI (1.0 and 2.0), Qoder CN, Qoder App, QoderWork and Qoder CLI, Cursor CLI, CodeBuddy CN, WorkBuddy AI, Claude Desktop (Code tab, and [Cowork](#cowork)), [Gemini Desktop](#gemini-desktop), ZCode — plus any tool with Claude-style hooks, added as a **custom CLI** in Settings → Hooks.
+**Also covered:** TRAE CN, TRAE CLI (1.0 and 2.0), Qoder CN and Qoder CN IDE, Qoder App, QoderWork and Qoder CLI, Cursor CLI, CodeBuddy CN, WorkBuddy AI, Claude Desktop (Code tab, and [Cowork](#cowork)), [Gemini Desktop](#gemini-desktop), ZCode — plus any tool with Claude-style hooks, added as a **custom CLI** in Settings → Hooks.
 
 **Using kitty?** Switching to the session's tab needs kitty's remote control socket: add `allow_remote_control socket-only` and `listen_on unix:$TMPDIR/kitty-{kitty_pid}` to `kitty.conf`, then restart kitty. Without them a click only brings kitty forward — a GUI app has no terminal of its own to control kitty through. CodeIsland only uses a `unix:` socket of your own, never a TCP address.
 
@@ -168,10 +168,10 @@ CodeIsland writes these for you on launch (and repairs them if they drift); each
 | Google Antigravity | `~/.gemini/config/hooks.json` |
 | Cursor / Cursor CLI | `~/.cursor/hooks.json` |
 | Grok CLI | `~/.grok/hooks/codeisland.json` |
-| Qoder (IDE and Qoder App) / Qoder CN / QoderWork | `~/.qoder/`, `~/.qoder-cn/`, `~/.qoderwork/` `settings.json` |
+| Qoder (IDE and Qoder App) / Qoder CN (app and IDE) / QoderWork | `~/.qoder/`, `~/.qoder-cn/`, `~/.qoderwork/` `settings.json` |
 | TRAE / TRAE CN | `~/.trae/hooks.json`, `~/.trae-cn/hooks.json` (turn on global hooks in TRAE; also importing Claude Code's hooks there makes each event arrive twice) |
 | TRAE CLI 1.0 / 2.0 | `~/.trae/traecli.yaml`, `~/.trae/cli/hooks.json` — 2.0 asks you to trust the hooks once |
-| Factory, CodeBuddy, WorkBuddy, WorkBuddy AI, Qwen Code | `~/.<tool>/settings.json` (WorkBuddy AI: `~/.workbuddy-ai/`) |
+| Factory, CodeBuddy, WorkBuddy, WorkBuddy AI, Qwen Code | `~/.<tool>/settings.json` (WorkBuddy AI: `~/.workbuddy-ai/`; CodeBuddy CN uses CodeBuddy's `~/.codebuddy/`) |
 | Copilot CLI | `~/.copilot/hooks/codeisland.json` |
 | Kimi Code CLI | `~/.kimi-code/config.toml` (or legacy `~/.kimi/`) |
 | Kiro CLI | `~/.kiro/agents/codeisland.json` — launch with `kiro --agent codeisland` |
