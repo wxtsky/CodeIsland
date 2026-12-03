@@ -1167,7 +1167,6 @@ struct ConfigInstaller {
             if !installOpenclawPlugin(fm: fm) { ok = false }
         }
 
-
         return ok
     }
 
