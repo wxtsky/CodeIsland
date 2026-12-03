@@ -230,6 +230,24 @@ final class AttentionWiringTests: XCTestCase {
         }
     }
 
+    /// Cline runs TaskStart and then UserPromptSubmit before every run: the
+    /// turn chimes once, for the prompt.
+    func testAClineTurnChimesOnce() throws {
+        let appState = AppState()
+        for turn in 1...2 {
+            played = []
+            for name in ["TaskStart", "UserPromptSubmit"] {
+                appState.handleEvent(try hook([
+                    "hook_event_name": name, "session_id": "cline-1", "_source": "cline", "cwd": "/tmp/proj",
+                    "prompt": "Fix the build",
+                ]))
+            }
+            XCTAssertEqual(played.filter { $0 == "8bit_submit" }.count, 1, "turn \(turn): \(played)")
+            XCTAssertEqual(appState.sessions["cline-1"]?.status, .processing)
+            appState.handleEvent(try hook(["hook_event_name": "TaskComplete", "session_id": "cline-1", "_source": "cline"]))
+        }
+    }
+
     func testOnlyGroksAndCopilotsPromptIsTheirOnlySignal() {
         XCTAssertTrue(AppState.permissionPromptIsTheOnlySignal(source: "grok"))
         XCTAssertTrue(AppState.permissionPromptIsTheOnlySignal(source: "grok-cli"))

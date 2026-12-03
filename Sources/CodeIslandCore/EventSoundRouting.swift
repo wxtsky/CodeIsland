@@ -29,6 +29,12 @@ public enum EventSoundRouting {
         if rawEventName == "StopFailure" || rawEventName == "stop_failure" || rawEventName == "TaskError" {
             return turnFailed
         }
+        // Cline runs TaskStart and then UserPromptSubmit before every run
+        // (its VS Code extension's beforeRun, apps/vscode/src/sdk/hooks-adapter.ts,
+        // and the SDK's agent_start / prompt_submit): one prompt, which
+        // UserPromptSubmit chimes for. TaskStart is a turn's start on the
+        // card all the same (EventNormalizer).
+        if rawEventName == "TaskStart" { return nil }
         return normalizedEventName
     }
 }

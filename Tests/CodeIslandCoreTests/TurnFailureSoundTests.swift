@@ -117,4 +117,19 @@ final class TurnFailureSoundTests: XCTestCase {
         // A full quiet minute later it is a new failure again.
         XCTAssertTrue(debouncer.shouldPlay(key: "a", now: t0.addingTimeInterval(161)))
     }
+
+    /// Cline's TaskStart comes with the UserPromptSubmit right behind it:
+    /// only the prompt chimes. A resume still does.
+    func testClinesTaskStartIsSilent() {
+        XCTAssertEqual(EventNormalizer.normalize("TaskStart"), "UserPromptSubmit")
+        XCTAssertNil(EventSoundRouting.soundEvent(rawEventName: "TaskStart", normalizedEventName: EventNormalizer.normalize("TaskStart")))
+        XCTAssertEqual(
+            EventSoundRouting.soundEvent(rawEventName: "UserPromptSubmit", normalizedEventName: "UserPromptSubmit"),
+            "UserPromptSubmit"
+        )
+        XCTAssertEqual(
+            EventSoundRouting.soundEvent(rawEventName: "TaskResume", normalizedEventName: EventNormalizer.normalize("TaskResume")),
+            "UserPromptSubmit"
+        )
+    }
 }
