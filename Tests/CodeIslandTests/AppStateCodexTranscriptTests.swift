@@ -972,4 +972,49 @@ final class AppStateCodexTranscriptTests: XCTestCase {
         )
         return rollout
     }
+
+    func testFirstMatchEvaluatesNonPureTransformOnceWithoutTrapping() {
+        var calls = 0
+        let match = SessionDiscovery.firstMatch(in: ["a", "b"]) { item -> String? in
+            calls += 1
+            // A concurrent disk write can make the second call return nil;
+            // unlike `lazy.compactMap(...).first`, `firstMatch` must never re-evaluate.
+            return (item == "a" && calls == 1) ? "/tmp/rollout.jsonl" : nil
+        }
+
+        XCTAssertEqual(match, "/tmp/rollout.jsonl")
+        XCTAssertEqual(calls, 1)
+    }
+
+    func testReadModelFromCodexStoreReadsModelAcrossMultipleRoots() throws {
+        let fm = FileManager.default
+        let tempRoot = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: tempRoot) }
+
+        let emptyRoot = tempRoot.appendingPathComponent("empty")
+        let activeRoot = tempRoot.appendingPathComponent("active")
+        let sessionsBase = activeRoot.appendingPathComponent("sessions")
+        let now = Date()
+        let rollout = try makeCodexRollout(
+            sessionsBase: sessionsBase,
+            sessionId: "11111111-1111-1111-1111-111111111111",
+            cwd: "/tmp/codex-model-project",
+            now: now,
+            originator: "codex_cli_rs",
+            source: "cli"
+        )
+        var data = try Data(contentsOf: rollout)
+        data.append(Data(#"{"type":"turn_context","payload":{"model":"gpt-6.2-sol"}}"#.utf8))
+        data.append(0x0A)
+        try data.write(to: rollout)
+        try fm.setAttributes([.modificationDate: now], ofItemAtPath: rollout.path)
+
+        let model = CodexDiscovery.readModelFromCodexStore(
+            cwd: "/tmp/codex-model-project",
+            processStart: now.addingTimeInterval(-60),
+            roots: [emptyRoot.path, activeRoot.path]
+        )
+
+        XCTAssertEqual(model, "gpt-6.2-sol")
+    }
 }

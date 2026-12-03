@@ -52,12 +52,16 @@ struct CodexDesktopThreadRecord: Sendable {
 /// (`state_5.sqlite`), the subagent relations rollouts and spawn edges
 /// record, and the rollout readers (recent messages, turn status, model).
 enum CodexDiscovery {
-    static func readModelFromCodexStore(cwd: String?, processStart: Date?) -> String? {
+    static func readModelFromCodexStore(
+        cwd: String?,
+        processStart: Date?,
+        roots: [String] = SessionDiscovery.codexStateRoots()
+    ) -> String? {
         guard let cwd else { return nil }
         let fm = FileManager.default
-        guard let path = SessionDiscovery.codexStateRoots().lazy.compactMap({
+        guard let path = SessionDiscovery.firstMatch(in: roots, {
             findRecentCodexSession(base: "\($0)/sessions", cwd: cwd, after: processStart, fm: fm)
-        }).first else {
+        }) else {
             return nil
         }
         return readRecentFromCodexTranscript(path: path).0
@@ -123,9 +127,9 @@ enum CodexDiscovery {
         }
 
         guard let cwd else { return nil }
-        return roots.lazy.compactMap {
+        return SessionDiscovery.firstMatch(in: roots) {
             findRecentCodexSession(base: "\($0)/sessions", cwd: cwd, after: processStart, fm: .default)
-        }.first
+        }
     }
 
     /// Codex Desktop's shared app-server is launched with `/` as its cwd. Its
