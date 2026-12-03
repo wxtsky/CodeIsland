@@ -151,7 +151,7 @@ On Pi, the `ask_user_question` tool from `@juicesharp/rpiv-ask-user-question` is
 
 **Knows where it runs:** sessions inside **tmux**, **zellij**, **Herdr** or **T3 Code** get a chip next to the terminal badge, and click-to-jump goes to the right pane or thread.
 
-**Approvals & questions** can be answered from the island for tools whose hooks wait for a decision — Claude Code, Codex, Gemini CLI, Qoder, Qwen Code, TRAE CLI 2.0, ZCode, OpenCode, MiMo Code / Xiaomi MiMo, Pi / Oh My Pi, DeepSeek Harness (when [configured for CodeIsland](#deepseek-harness)) and others; MiniMax Code for the 10 seconds mcode lets a hook wait. Tools whose hooks can't carry a decision (Google Antigravity, AiWork) are shown read-only, and approvals stay in their own UI.
+**Approvals & questions** can be answered from the island for tools whose hooks wait for a decision — Claude Code, Codex, Gemini CLI, Qoder, Qwen Code, TRAE CLI 2.0, ZCode, OpenCode, MiMo Code / Xiaomi MiMo, Pi / Oh My Pi, DeepSeek Harness (when [configured for CodeIsland](#deepseek-harness)), Kiro CLI (V3, Kiro CLI 3.4 and later) and others; MiniMax Code for the 10 seconds mcode lets a hook wait. Tools whose hooks can't carry a decision (Google Antigravity, AiWork) are shown read-only, and approvals stay in their own UI. Copilot CLI's permission prompts (Copilot CLI 1.0.111 and later) show on the island read-only too: answer them in the terminal.
 
 <details>
 <summary><b>Where each integration is installed</b></summary>

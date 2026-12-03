@@ -151,7 +151,7 @@ Pi 上安装 `@juicesharp/rpiv-ask-user-question` 后，它的 `ask_user_questio
 
 **知道它跑在哪：** 运行在 **tmux**、**zellij**、**Herdr** 或 **T3 Code** 里的会话，终端徽标旁会多一个标签，点击跳转会直达对应的面板或线程。
 
-**审批与提问：** hook 会等待决定的工具，都能直接在刘海上批准或回答——Claude Code、Codex、Gemini CLI、Qoder、Qwen Code、TRAE CLI 2.0、ZCode、OpenCode、MiMo Code / Xiaomi MiMo、Pi / Oh My Pi、DeepSeek Harness（需[按下面配置](#deepseek-harness)指向 CodeIsland）等；MiniMax Code 限 mcode 允许 hook 等待的 10 秒内。hook 无法回传决定的工具（Google Antigravity、AiWork）以只读方式显示，审批仍在它们自己的界面里完成。
+**审批与提问：** hook 会等待决定的工具，都能直接在刘海上批准或回答——Claude Code、Codex、Gemini CLI、Qoder、Qwen Code、TRAE CLI 2.0、ZCode、OpenCode、MiMo Code / Xiaomi MiMo、Pi / Oh My Pi、DeepSeek Harness（需[按下面配置](#deepseek-harness)指向 CodeIsland）、Kiro CLI（V3，Kiro CLI 3.4 及以后）等；MiniMax Code 限 mcode 允许 hook 等待的 10 秒内。hook 无法回传决定的工具（Google Antigravity、AiWork）以只读方式显示，审批仍在它们自己的界面里完成。Copilot CLI 的权限提示（Copilot CLI 1.0.111 及以后）也会以只读方式显示在刘海上，需在终端里回答。
 
 <details>
 <summary><b>各集成安装在哪里</b></summary>
