@@ -761,14 +761,32 @@ enum AgentProcessFinder {
         )
     }
 
-    static func findCopilotPids(candidatePids: [pid_t]? = nil) -> [pid_t] {
+    /// GitHub Copilot CLI: npm's loader (`node …/@github/copilot/npm-loader.js`)
+    /// and the native binary it starts (`…/@github/copilot-darwin-<arch>/copilot`);
+    /// Homebrew's cask (`…/Caskroom/copilot-cli/<version>/copilot`, linked as
+    /// `/opt/homebrew/bin/copilot`); the install script's `~/.local/bin/copilot`,
+    /// or `/usr/local/bin/copilot` when it ran as root (gh.io/copilot-install).
+    static func findCopilotPids(
+        candidatePids: [pid_t]? = nil,
+        executablePath: (pid_t) -> String? = { ProcessTable.executablePath(for: $0) },
+        arguments: (pid_t) -> [String]? = { ProcessTable.getProcessArgs($0) }
+    ) -> [pid_t] {
         findPids(
-            matchingPathSubstrings: [],
+            matchingPathSubstrings: [
+                "/caskroom/copilot-cli/",
+                "/node_modules/@github/copilot-darwin-",
+            ],
+            pathSuffixes: [
+                "/.local/bin/copilot",
+                "/usr/local/bin/copilot",
+            ],
             argSubstrings: [
                 "/@github/copilot/npm-loader.js",
                 "/opt/homebrew/bin/copilot",
             ],
-            candidatePids: candidatePids
+            candidatePids: candidatePids,
+            executablePath: executablePath,
+            arguments: arguments
         )
     }
 

@@ -2,7 +2,8 @@ import XCTest
 @testable import CodeIsland
 import CodeIslandCore
 
-/// GitHub Copilot CLI: the hooks CodeIsland installs. Temp dirs only.
+/// GitHub Copilot CLI: the hooks CodeIsland installs and the processes it
+/// knows as Copilot's. Temp dirs only.
 final class CopilotCLITests: XCTestCase {
     private let fm = FileManager.default
     private var root = ""
@@ -69,5 +70,26 @@ final class CopilotCLITests: XCTestCase {
         let upgraded = try installedHooks(cli)
         XCTAssertNotNil(upgraded["agentStop"])
         XCTAssertTrue(((upgraded["sessionEnd"] as? [[String: Any]]) ?? []).contains { $0["bash"] as? String == "say done" })
+    }
+
+    func testCopilotsInstallsAreItsProcessesButAWSCopilotIsNot() {
+        let processes: [pid_t: (path: String, args: [String])] = [
+            // npm: the loader and the native binary it starts.
+            1: ("/opt/homebrew/Cellar/node/25.2.0/bin/node", ["node", "/opt/homebrew/lib/node_modules/@github/copilot/npm-loader.js"]),
+            2: ("/opt/homebrew/lib/node_modules/@github/copilot-darwin-arm64/copilot", ["/opt/homebrew/lib/node_modules/@github/copilot-darwin-arm64/copilot"]),
+            // Homebrew's cask, the install script's two places.
+            3: ("/opt/homebrew/Caskroom/copilot-cli/1.0.119/copilot", ["copilot"]),
+            4: ("/Users/u/.local/bin/copilot", ["copilot", "--resume"]),
+            5: ("/usr/local/bin/copilot", ["copilot"]),
+            // AWS Copilot's Homebrew formula, and an editor.
+            6: ("/opt/homebrew/Cellar/copilot-cli/1.34.1/bin/copilot", ["copilot", "svc", "deploy"]),
+            7: ("/Applications/Visual Studio Code.app/Contents/MacOS/Electron", ["Electron"]),
+        ]
+        let pids = AgentProcessFinder.findCopilotPids(
+            candidatePids: processes.keys.sorted(),
+            executablePath: { processes[$0]?.path },
+            arguments: { processes[$0]?.args }
+        )
+        XCTAssertEqual(pids, [1, 2, 3, 4, 5])
     }
 }
