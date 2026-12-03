@@ -76,7 +76,7 @@ final class InstallerFootprintTests: XCTestCase {
         let cli = try builtIn("cline")
         XCTAssertTrue(ConfigInstaller.installExternalHooks(cli: cli, fm: fm))
         XCTAssertFalse(fm.fileExists(atPath: root + "/Documents"))
-        XCTAssertFalse(ConfigInstaller.clinePresenceDetected(home: root, fm: fm))
+        XCTAssertFalse(ConfigInstaller.clinePresenceDetected(home: root, fm: fm, desktopAppInstalled: { false }))
     }
 
     func testClineHooksInstallWhereClineIs() throws {

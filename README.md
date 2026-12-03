@@ -178,7 +178,7 @@ CodeIsland writes these for you on launch (and repairs them if they drift); each
 | Hermes | `~/.hermes/config.yaml` — [approve the hooks once](#hermes) |
 | ZCode | `~/.zcode/cli/config.json` |
 | MiniMax Code | plugin at `~/.minimax/plugins/codeisland/` (honours `$MINIMAX_DATA_DIR`) |
-| Cline | `~/Documents/Cline/Hooks` |
+| Cline (VS Code extension, CLI and desktop app) | `~/Documents/Cline/Hooks` |
 | OpenCode | plugin at `~/.config/opencode/plugins/codeisland.js` |
 | MiMo Code / Xiaomi MiMo | plugin at `~/.config/mimocode/plugins/codeisland.js` — [see below](#mimo) |
 | Pi / Oh My Pi | extension at `~/.pi/agent/extensions/codeisland.ts` / `~/.omp/agent/extensions/codeisland.ts` |

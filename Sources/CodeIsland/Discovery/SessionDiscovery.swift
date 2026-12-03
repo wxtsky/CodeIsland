@@ -219,6 +219,9 @@ enum SessionDiscovery {
             return path
         }
         if ConfigInstaller.isEnabled(source: "cline") {
+            // Cline's SDK: each session's manifest and messages.
+            let sdkSessions = "\(ClineDiscovery.clineDataRoot(home: home))/sessions"
+            if fm.fileExists(atPath: sdkSessions) { roots.append(sdkSessions) }
             let clineBase = ClineDiscovery.clineStorageRoot()
             for sub in ["state", "tasks"] {
                 let p = "\(clineBase)/\(sub)"

@@ -772,11 +772,46 @@ enum AgentProcessFinder {
         )
     }
 
-    private static func findClinePids(candidatePids: [pid_t]? = nil) -> [pid_t] {
-        // Cline is a VSCode extension — it has no standalone CLI process.
-        // Do NOT monitor VSCode main process as that causes crashes.
-        // Session discovery still works via file-based scanning (taskHistory.json).
-        return []
+    /// The Cline CLI and Cline's desktop app. The CLI is npm's `cline`: a
+    /// node resolver (`…/node_modules/cline/bin/cline`) that runs the
+    /// compiled binary — its cached copy `…/cline/bin/.cline`, or the
+    /// platform package's `…/@cline/cli-darwin-*/bin/cline`.
+    ///
+    /// Never the VS Code extension: it runs in VS Code's own processes, and
+    /// monitoring VS Code's main process crashed it. Never Cline's Hub daemon
+    /// (`--cline-hub-daemon`): the same binary, started detached in the
+    /// folder of the client that first needed it, it hosts every CLI and
+    /// desktop session at once and outlives them all. Matched by cwd it would
+    /// stand for one session, and once launchd adopted it the orphan sweep
+    /// would SIGTERM it with every session in it (as #332 did OpenCode's
+    /// shared service). A process whose arguments can't be read is left out
+    /// for the same reason.
+    static func findClinePids(
+        candidatePids: [pid_t]? = nil,
+        executablePath: (pid_t) -> String? = { ProcessTable.executablePath(for: $0) },
+        arguments: (pid_t) -> [String]? = { ProcessTable.getProcessArgs($0) }
+    ) -> [pid_t] {
+        findPids(
+            matchingPathSubstrings: [
+                "/node_modules/cline/bin/.cline",
+                "/node_modules/@cline/cli-",
+                "/cline.app/contents/macos/",
+            ],
+            argSubstrings: ["/node_modules/cline/bin/cline"],
+            candidatePids: candidatePids,
+            executablePath: executablePath,
+            arguments: arguments
+        ).filter { pid in
+            guard let args = arguments(pid) else { return false }
+            return !isClineHubDaemon(arguments: args)
+        }
+    }
+
+    /// `<cline> --cline-hub-daemon --cwd …`, or run from source its
+    /// `hub/daemon/entry` script: Cline's Hub daemon.
+    static func isClineHubDaemon(arguments: [String]) -> Bool {
+        arguments.contains("--cline-hub-daemon")
+            || arguments.contains { $0.contains("/hub/daemon/entry") }
     }
 
     /// The desktop app of each OpenCode channel (stable, Beta, Dev), as its

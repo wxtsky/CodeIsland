@@ -3385,18 +3385,38 @@ struct ConfigInstaller {
         printf '{"cancel":false}'
         """
 
-    /// Cline is on this machine: the VS Code extension's storage, or Cline's
-    /// own `~/Documents/Cline` folder (it keeps Rules / Workflows there).
-    static func clinePresenceDetected(home: String = NSHomeDirectory(), fm: FileManager = .default) -> Bool {
-        fm.fileExists(atPath: home + "/Library/Application Support/Code/User/globalStorage/saoudrizwan.claude-dev")
+    /// Cline is on this machine: its own home `~/.cline` (the CLI, the
+    /// desktop app and, from v4, the VS Code extension keep their data
+    /// there), the VS Code extension's storage, Cline's `~/Documents/Cline`
+    /// folder (it keeps Rules / Workflows there), or Cline's desktop app
+    /// before its first start.
+    static func clinePresenceDetected(
+        home: String = NSHomeDirectory(),
+        fm: FileManager = .default,
+        desktopAppInstalled: () -> Bool = { clineDesktopAppInstalled() }
+    ) -> Bool {
+        fm.fileExists(atPath: home + "/.cline")
+            || fm.fileExists(atPath: home + "/Library/Application Support/Code/User/globalStorage/saoudrizwan.claude-dev")
             || fm.fileExists(atPath: home + "/Documents/Cline")
+            || desktopAppInstalled()
+    }
+
+    /// Cline's desktop app.
+    static let clineDesktopBundleId = "bot.cline.app"
+
+    static func clineDesktopAppInstalled() -> Bool {
+        NSWorkspace.shared.urlForApplication(withBundleIdentifier: clineDesktopBundleId) != nil
     }
 
     @discardableResult
     private static func installClineHooks(cli: CLIConfig, fm: FileManager) -> Bool {
         // Never create ~/Documents/Cline/Hooks for someone without Cline (same
         // presence rule as cliExists): the folder made Cline look detected.
-        guard clinePresenceDetected(home: cli.rootOverride?() ?? NSHomeDirectory(), fm: fm) else { return true }
+        // A test root stands for the whole machine: no app outside it counts.
+        let presence = cli.rootOverride.map { root in
+            clinePresenceDetected(home: root(), fm: fm, desktopAppInstalled: { false })
+        } ?? clinePresenceDetected(fm: fm)
+        guard presence else { return true }
         let hooksDir = cli.fullPath
         if !fm.fileExists(atPath: hooksDir) {
             try? fm.createDirectory(atPath: hooksDir, withIntermediateDirectories: true)
