@@ -10,10 +10,11 @@ import Foundation
 /// hooks the oldest copy found has.
 enum KimiCodeVersionProbe {
     /// Whether a probe may read a binary afresh. A native build is ~130 MB,
-    /// too much to read on the main thread (the Hooks settings page asks
-    /// from there), so there it keeps to what an earlier probe read, even if
-    /// the file changed since; the launch install and the minute's repair
-    /// pass read off the main thread.
+    /// too much to read on the main thread (the Hooks settings page checks
+    /// and reinstalls from there), so there it keeps to what an earlier probe
+    /// read, even if the file changed since. The launch install and the hook
+    /// repair pass (every five minutes, and on an app switch at most once a
+    /// minute: `AppDelegate.checkAndRepairHooks`) read off the main thread.
     enum Reading {
         case whenChanged
         case cachedOnly
