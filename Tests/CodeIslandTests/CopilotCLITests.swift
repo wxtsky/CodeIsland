@@ -81,15 +81,57 @@ final class CopilotCLITests: XCTestCase {
             3: ("/opt/homebrew/Caskroom/copilot-cli/1.0.119/copilot", ["copilot"]),
             4: ("/Users/u/.local/bin/copilot", ["copilot", "--resume"]),
             5: ("/usr/local/bin/copilot", ["copilot"]),
-            // AWS Copilot's Homebrew formula, and an editor.
-            6: ("/opt/homebrew/Cellar/copilot-cli/1.34.1/bin/copilot", ["copilot", "svc", "deploy"]),
+            // AWS Copilot's Homebrew formula, run by the full path of its
+            // link, and an editor.
+            6: ("/opt/homebrew/Cellar/copilot-cli/1.34.1/bin/copilot", ["/opt/homebrew/bin/copilot", "svc", "deploy"]),
             7: ("/Applications/Visual Studio Code.app/Contents/MacOS/Electron", ["Electron"]),
+            // npm's loader run by the link npm put on PATH: Homebrew's node,
+            // a global prefix of /usr/local, nvm's.
+            10: ("/opt/homebrew/Cellar/node/25.2.0/bin/node", ["node", "/opt/homebrew/bin/copilot"]),
+            11: ("/usr/local/bin/node", ["node", "/usr/local/bin/copilot", "--resume"]),
+            12: ("/Users/u/.nvm/versions/node/v22.1.0/bin/node", ["node", "/Users/u/.nvm/versions/node/v22.1.0/bin/copilot"]),
+            // Another package's `copilot` command.
+            13: ("/usr/local/bin/node", ["node", "/usr/local/lib/node_modules/copilot-other/bin/copilot"]),
         ]
-        let pids = AgentProcessFinder.findCopilotPids(
-            candidatePids: processes.keys.sorted(),
-            executablePath: { processes[$0]?.path },
-            arguments: { processes[$0]?.args }
-        )
-        XCTAssertEqual(pids, [1, 2, 3, 4, 5])
+        let links = [
+            "/opt/homebrew/bin/copilot": "/opt/homebrew/lib/node_modules/@github/copilot/npm-loader.js",
+            "/usr/local/bin/copilot": "/usr/local/lib/node_modules/@github/copilot/npm-loader.js",
+            "/Users/u/.nvm/versions/node/v22.1.0/bin/copilot":
+                "/Users/u/.nvm/versions/node/v22.1.0/lib/node_modules/@github/copilot/npm-loader.js",
+        ]
+        func find(signedByGitHub: Bool) -> (pids: [pid_t], checked: Set<String>) {
+            var checked: Set<String> = []
+            let pids = AgentProcessFinder.findCopilotPids(
+                candidatePids: processes.keys.sorted(),
+                executablePath: { processes[$0]?.path },
+                arguments: { processes[$0]?.args },
+                resolvingSymlinks: { links[$0] ?? $0 },
+                isSignedByGitHub: { path in
+                    checked.insert(path)
+                    return signedByGitHub
+                }
+            )
+            return (pids, checked)
+        }
+
+        // GitHub's binary in the install script's folders.
+        let gitHubs = find(signedByGitHub: true)
+        XCTAssertEqual(gitHubs.pids, [1, 2, 3, 4, 5, 10, 11, 12])
+        XCTAssertEqual(gitHubs.checked, ["/Users/u/.local/bin/copilot", "/usr/local/bin/copilot"], "only those folders' binaries are checked")
+
+        // AWS Copilot's manual install there instead
+        // (aws.github.io/copilot-cli/docs/getting-started/install).
+        XCTAssertEqual(find(signedByGitHub: false).pids, [1, 2, 3, 10, 11, 12])
+    }
+
+    /// The real check: anything but a binary GitHub signed is not one.
+    func testOnlyABinaryGitHubSignedPassesTheCheck() throws {
+        XCTAssertFalse(CopilotBinary.isSignedByGitHub(path: root + "/missing"))
+        XCTAssertFalse(CopilotBinary.isSignedByGitHub(path: root), "a folder")
+        let unsigned = root + "/copilot"
+        try Data("#!/bin/sh\necho copilot\n".utf8).write(to: URL(fileURLWithPath: unsigned))
+        XCTAssertFalse(CopilotBinary.isSignedByGitHub(path: unsigned))
+        XCTAssertFalse(CopilotBinary.isSignedByGitHub(path: "/bin/ls"), "Apple's, not GitHub's")
+        XCTAssertFalse(CopilotBinary.isSignedByGitHub(path: "/bin/ls"), "the kept answer")
     }
 }

@@ -823,33 +823,44 @@ enum AgentProcessFinder {
         )
     }
 
-    /// GitHub Copilot CLI: npm's loader (`node …/@github/copilot/npm-loader.js`)
-    /// and the native binary it starts (`…/@github/copilot-darwin-<arch>/copilot`);
-    /// Homebrew's cask (`…/Caskroom/copilot-cli/<version>/copilot`, linked as
-    /// `/opt/homebrew/bin/copilot`); the install script's `~/.local/bin/copilot`,
-    /// or `/usr/local/bin/copilot` when it ran as root (gh.io/copilot-install).
+    /// GitHub Copilot CLI: npm's loader (`node …/@github/copilot/npm-loader.js`,
+    /// or the link npm puts on PATH, such as `/opt/homebrew/bin/copilot`) and
+    /// the native binary it starts (`…/@github/copilot-darwin-<arch>/copilot`);
+    /// Homebrew's cask (`…/Caskroom/copilot-cli/<version>/copilot`); the
+    /// install script's `~/.local/bin/copilot`, or `/usr/local/bin/copilot`
+    /// when it ran as root (gh.io/copilot-install).
+    ///
+    /// AWS's Copilot CLI is a `copilot` too, and its manual install puts it in
+    /// `/usr/local/bin` (aws.github.io/copilot-cli/docs/getting-started/install):
+    /// a binary in the install script's folders counts only signed by GitHub
+    /// (`CopilotBinary`), and a name on the command line only for node
+    /// running npm's package, which AWS's Go binary never is.
     static func findCopilotPids(
         candidatePids: [pid_t]? = nil,
         executablePath: (pid_t) -> String? = { ProcessTable.executablePath(for: $0) },
-        arguments: (pid_t) -> [String]? = { ProcessTable.getProcessArgs($0) }
+        arguments: (pid_t) -> [String]? = { ProcessTable.getProcessArgs($0) },
+        resolvingSymlinks: (String) -> String = { ($0 as NSString).resolvingSymlinksInPath },
+        isSignedByGitHub: (String) -> Bool = { CopilotBinary.isSignedByGitHub(path: $0) }
     ) -> [pid_t] {
-        findPids(
-            matchingPathSubstrings: [
-                "/caskroom/copilot-cli/",
-                "/node_modules/@github/copilot-darwin-",
-            ],
-            pathSuffixes: [
-                "/.local/bin/copilot",
-                "/usr/local/bin/copilot",
-            ],
-            argSubstrings: [
-                "/@github/copilot/npm-loader.js",
-                "/opt/homebrew/bin/copilot",
-            ],
-            candidatePids: candidatePids,
-            executablePath: executablePath,
-            arguments: arguments
-        )
+        (candidatePids ?? ProcessTable.allProcessIds()).filter { pid in
+            guard let path = executablePath(pid) else { return false }
+            let lowered = path.lowercased()
+            if lowered.contains("/caskroom/copilot-cli/") || lowered.contains("/node_modules/@github/copilot-darwin-") {
+                return true
+            }
+            if lowered.hasSuffix("/.local/bin/copilot") || lowered.hasSuffix("/usr/local/bin/copilot") {
+                return isSignedByGitHub(path)
+            }
+            guard (lowered as NSString).lastPathComponent == "node", let args = arguments(pid) else { return false }
+            return args.dropFirst().contains { argument in
+                let loweredArgument = argument.lowercased()
+                if loweredArgument.contains("/@github/copilot/npm-loader.js") { return true }
+                // The link on PATH, which is what node is handed when the
+                // loader runs by name.
+                return loweredArgument.hasSuffix("/bin/copilot")
+                    && resolvingSymlinks(argument).lowercased().contains("/node_modules/@github/copilot/")
+            }
+        }
     }
 
     /// The Cline CLI and Cline's desktop app. The CLI is npm's `cline`: a
