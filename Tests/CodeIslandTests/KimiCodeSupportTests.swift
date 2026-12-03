@@ -9,6 +9,7 @@ import CodeIslandCore
 final class KimiCodeSupportTests: XCTestCase {
     private var played: [String] = []
     private var savedDefaults: [String: Any?] = [:]
+    private var savedVersionProvider: (() -> String?)?
     private let watchedKeys = [
         SettingsKey.soundEnabled,
         SettingsKey.soundTaskComplete,
@@ -26,6 +27,7 @@ final class KimiCodeSupportTests: XCTestCase {
         for key in watchedKeys {
             savedDefaults[key] = UserDefaults.standard.object(forKey: key)
         }
+        savedVersionProvider = ConfigInstaller.kimiCodeVersionProvider
         SoundManager.shared.playSink = { [weak self] name in self?.played.append(name) }
         for key in [
             SettingsKey.soundEnabled, SettingsKey.soundTaskComplete, SettingsKey.soundTaskError,
@@ -40,6 +42,7 @@ final class KimiCodeSupportTests: XCTestCase {
 
     override func tearDown() {
         SoundManager.shared.playSink = nil
+        if let savedVersionProvider { ConfigInstaller.kimiCodeVersionProvider = savedVersionProvider }
         for key in watchedKeys {
             if let value = savedDefaults[key] ?? nil {
                 UserDefaults.standard.set(value, forKey: key)
@@ -190,6 +193,7 @@ final class KimiCodeSupportTests: XCTestCase {
     /// ~/.kimi-code gets Kimi Code's own hooks; ~/.kimi (kimi-cli) keeps the
     /// table it always had.
     func testKimiCodeHomeGetsItsOwnHooks() throws {
+        ConfigInstaller.kimiCodeVersionProvider = { "2.8.1" }
         let fm = FileManager.default
         let home = try makeHome()
         defer { try? fm.removeItem(at: home) }
@@ -214,6 +218,7 @@ final class KimiCodeSupportTests: XCTestCase {
     /// installed, so the next repair pass adds Kimi Code's own hooks; a
     /// second install leaves one block per event.
     func testAnEarlierKimiCodeInstallIsUpgraded() throws {
+        ConfigInstaller.kimiCodeVersionProvider = { "2.8.1" }
         let fm = FileManager.default
         let home = try makeHome()
         defer { try? fm.removeItem(at: home) }

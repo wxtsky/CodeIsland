@@ -829,9 +829,10 @@ struct ConfigInstaller {
                 ("errorOccurred", 5, true),
             ]
         case .kimi:
-            // The hooks Kimi Code (~/.kimi-code) and the older kimi-cli
-            // (~/.kimi) both have; Kimi's timeouts top out at 600 s. Kimi
-            // Code's own are added for its home only (`kimiEvents(for:)`).
+            // The hooks Kimi Code (~/.kimi-code), from its first release,
+            // and the older kimi-cli (~/.kimi) both have; Kimi's timeouts top
+            // out at 600 s. Kimi Code's own are added for its home only, as
+            // far as the installed release takes them (`kimiEvents(for:)`).
             return [
                 ("UserPromptSubmit", 5, true),
                 ("PreToolUse", 5, false),
@@ -3155,10 +3156,7 @@ struct ConfigInstaller {
     /// place of Stop), and the approval prompts it shows in its own terminal
     /// (PermissionRequest as one opens, PermissionResult once it is
     /// answered), all four fired without waiting for the hook. kimi-cli
-    /// (~/.kimi) keeps the table it always had. Kimi Code refuses to load a
-    /// config that names an event it does not know; it has had StopFailure
-    /// from the start, the approval hooks since 0.8.0 and Interrupt since
-    /// 0.14.0 (June 2026).
+    /// (~/.kimi) keeps the table it always had.
     static let kimiCodeOnlyEvents: [(String, Int, Bool)] = [
         ("StopFailure", 5, true),
         ("Interrupt", 5, true),
@@ -3166,13 +3164,44 @@ struct ConfigInstaller {
         ("PermissionResult", 5, true),
     ]
 
+    /// The Kimi Code release that first took each of its own hooks
+    /// (HOOK_EVENT_TYPES in packages/agent-core/src/session/hooks/types.ts at
+    /// each release tag: 0.7.0 lacks the approval hooks, 0.13.1 lacks
+    /// Interrupt). StopFailure has been there since the first, 0.2.0. A
+    /// release before these refuses the whole config ("Invalid configuration
+    /// in …") and Kimi Code doesn't start.
+    static let kimiCodeEventMinimumVersions: [String: String] = [
+        "PermissionRequest": "0.8.0",
+        "PermissionResult": "0.8.0",
+        "Interrupt": "0.14.0",
+    ]
+
+    /// How `kimiEvents(for:)` learns the lowest installed Kimi Code version:
+    /// read from its files by `KimiCodeVersionProbe`, never by running
+    /// `kimi`. A test process gets "unknown" — what a machine without Kimi
+    /// Code gets — unless a test installs a version of its own.
+    static var kimiCodeVersionProvider: () -> String? = {
+        RuntimeEnvironment.isRunningTests ? nil : KimiCodeVersionProbe.lowestInstalledVersion()
+    }
+
     /// The hooks to install in, and expect from, the Kimi config `cli`
-    /// points at: Kimi Code's own on top of the shared table in a Kimi Code
-    /// home.
+    /// points at: in a Kimi Code home, the shared table and those of Kimi
+    /// Code's own that every installed copy takes — StopFailure alone when
+    /// the version is unknown.
     static func kimiEvents(for cli: CLIConfig) -> [(String, Int, Bool)] {
         guard isKimiCodeConfig(cli.fullPath) else { return cli.events }
+        return kimiEvents(for: cli, version: kimiCodeVersionProvider())
+    }
+
+    static func kimiEvents(for cli: CLIConfig, version: String?) -> [(String, Int, Bool)] {
+        guard isKimiCodeConfig(cli.fullPath) else { return cli.events }
         let shared = Set(cli.events.map { $0.0 })
-        return cli.events + kimiCodeOnlyEvents.filter { !shared.contains($0.0) }
+        return cli.events + kimiCodeOnlyEvents.filter { event, _, _ in
+            guard !shared.contains(event) else { return false }
+            guard let minimum = kimiCodeEventMinimumVersions[event] else { return true }
+            guard let version else { return false }
+            return KimiCodeVersionProbe.version(version, isAtLeast: minimum)
+        }
     }
 
     /// Whether `configPath` is a Kimi Code home's config
@@ -3273,14 +3302,24 @@ struct ConfigInstaller {
     /// kimi-cli) will actually read. Matches install's `cli.fullPath` target —
     /// do not OR legacy when `~/.kimi-code` exists, or migrated users with hooks
     /// only under `~/.kimi` show a false "installed" while kimi-code ignores them.
+    ///
+    /// Our hook for one of Kimi Code's own events that the installed Kimi
+    /// Code doesn't take (an older copy turned up) also reads as not
+    /// installed, so the repair pass takes it out before Kimi refuses the
+    /// config. Both sides follow `kimiEvents(for:)`, so a config installed
+    /// for a version reads as installed for it, and the repair pass doesn't
+    /// rewrite it again a minute later.
     private static func isKimiHooksInstalled(cli: CLIConfig, fm: FileManager) -> Bool {
-        kimiHooksStatusConfigPaths(for: cli).contains { path in
+        let events = kimiEvents(for: cli)
+        let expected = Set(events.map { $0.0 })
+        let refused = kimiCodeOnlyEvents.map { $0.0 }.filter { !expected.contains($0) }
+        return kimiHooksStatusConfigPaths(for: cli).contains { path in
             guard fm.fileExists(atPath: path),
                   let data = fm.contents(atPath: path),
                   let contents = String(data: data, encoding: .utf8) else { return false }
-            return kimiEvents(for: cli).allSatisfy { (event, _, _) in
+            return events.allSatisfy { (event, _, _) in
                 contentsContainsKimiHook(contents, event: event)
-            }
+            } && !refused.contains { contentsContainsKimiHook(contents, event: $0) }
         }
     }
 

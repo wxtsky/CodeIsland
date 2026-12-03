@@ -74,6 +74,12 @@ final class TestIsolationTests: XCTestCase {
         XCTAssertNil(ConfigInstaller.claudeVersionProvider())
     }
 
+    func testHookInstallsNeverReadTheUsersKimiCode() {
+        // Installing Kimi Code hooks asks for the installed version, read
+        // from the user's real Kimi Code files.
+        XCTAssertNil(ConfigInstaller.kimiCodeVersionProvider())
+    }
+
     // MARK: - Isolated runs
 
     func testIsolatedRunsAreAskedForExplicitly() {

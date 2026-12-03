@@ -276,7 +276,7 @@ A conversation in a Hermes desktop app (Hermes, Hermes Light or Hermes Agent) is
 
 <br>
 
-CodeIsland installs its hooks in `~/.kimi-code/config.toml`, or in `~/.kimi/config.toml` for the older kimi-cli. Kimi Code also reports a turn that failed (its card reads ERROR, with the error sound), one you stopped with Esc (it ends without the completion sound), and the approval prompts it shows in the terminal: the card says the session is waiting for approval, and you answer in the terminal, because Kimi Code takes no answer from a hook. These hooks need Kimi Code 0.14.0 or later, as an earlier one refuses a config that names a hook it doesn't know (Kimi Code updates itself unless you turned that off). kimi-cli gets only the hooks it always had.
+CodeIsland installs its hooks in `~/.kimi-code/config.toml`, or in `~/.kimi/config.toml` for the older kimi-cli. Kimi Code also reports a turn that failed (its card reads ERROR, with the error sound), one you stopped with Esc (it ends without the completion sound), and the approval prompts it shows in the terminal: the card says the session is waiting for approval, and you answer in the terminal, because Kimi Code takes no answer from a hook. These hooks are added once CodeIsland finds Kimi Code 0.14.0 or later (the approval prompts from 0.8.0, failed turns with any version), as an earlier one refuses a config that names a hook it doesn't know. CodeIsland reads the version from Kimi Code's files and never runs it to ask. kimi-cli gets only the hooks it always had.
 
 </details>
 
