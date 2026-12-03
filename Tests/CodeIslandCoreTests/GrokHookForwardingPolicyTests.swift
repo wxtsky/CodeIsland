@@ -206,6 +206,25 @@ final class GrokHookForwardingPolicyTests: XCTestCase {
         XCTAssertTrue(filter.isRepeat(digest: "digest-1", now: now.addingTimeInterval(0.2)))
     }
 
+    /// An imported copy on this Mac carries the mark the island drops it by
+    /// while Grok is switched off; CodeIsland's own Grok hook, a remote
+    /// host's copy and a hook outside Grok don't.
+    func testImportedCopiesOnThisMacAreMarked() throws {
+        let stdin: [String: Any] = ["hookEventName": "Stop", "sessionId": "019ad6a4-0000-7000-8000-000000000001", "cwd": "/tmp/project"]
+        func mark(_ facts: HookIntake.Facts) throws -> Bool? {
+            try XCTUnwrap(HookIntake(stdin: stdin, facts: facts)).payload[GrokHookForwardingPolicy.importedHookKey] as? Bool
+        }
+        for source in [nil, "claude", "cursor"] as [String?] {
+            XCTAssertEqual(try mark(HookIntake.Facts(sourceTag: source, environment: grokEnvironment)), true, source ?? "nil")
+            XCTAssertNil(try mark(HookIntake.Facts(
+                sourceTag: source, environment: grokEnvironment,
+                remoteHost: HookIntake.EdgeHost(id: "host-1", name: "build box")
+            )), source ?? "nil")
+        }
+        XCTAssertNil(try mark(HookIntake.Facts(sourceTag: "grok", environment: grokEnvironment)))
+        XCTAssertNil(try mark(HookIntake.Facts(sourceTag: "cursor")))
+    }
+
     /// Grok stamps a `timestamp` on every event, and may on each hook run:
     /// the copies of one step still share a digest, written out in any key
     /// order, while another step's `toolUseId` or `promptId` tells it apart.

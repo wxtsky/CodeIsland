@@ -65,6 +65,11 @@ public enum GrokHookForwardingPolicy {
         isGrokRuntime(environment: environment) && source != "grok"
     }
 
+    /// Bridge field marking an event that came through a hook Grok imported
+    /// from Claude Code's or Cursor's config, on this Mac. Grok switched off
+    /// in CodeIsland means none of them is shown (`HookServer`).
+    public static let importedHookKey = "_grok_imported_hook"
+
     /// Fields of Grok's hook payload that Grok may stamp on each hook run
     /// rather than on the step, so the copies of one step it hands Claude
     /// Code's and Cursor's configs can differ in them: `timestamp`. Every

@@ -307,6 +307,13 @@ public struct HookIntake {
            let digest = GrokHookForwardingPolicy.importedCopyDigest(of: json) {
             json[CursorHookPayload.digestKey] = digest
         }
+        // Such a copy is Grok's event, which the island drops while Grok is
+        // switched off. Only on this Mac: the switch is this Mac's, and a
+        // remote host's hooks are what its own install put there.
+        if GrokHookForwardingPolicy.isImportedHook(source: facts.sourceTag, environment: env),
+           facts.remoteHost == nil {
+            json[GrokHookForwardingPolicy.importedHookKey] = true
+        }
         // Kiro CLI's V3 runs CodeIsland's hook from ~/.kiro/hooks and, for a
         // session started with `--agent codeisland`, from that agent too:
         // the same stdin twice, and its digest lets the island keep one.
