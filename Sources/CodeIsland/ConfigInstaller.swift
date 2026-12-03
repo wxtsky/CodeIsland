@@ -1167,7 +1167,6 @@ struct ConfigInstaller {
             if !installOpenclawPlugin(fm: fm) { ok = false }
         }
 
-        removeOurEntriesFromRetiredHookFiles(fm: fm)
 
         return ok
     }
@@ -1209,7 +1208,6 @@ struct ConfigInstaller {
 
         uninstallOpencodePlugin(fm: fm)
         uninstallMimoPlugin(fm: fm)
-        removeOurEntriesFromRetiredHookFiles(fm: fm)
     }
 
     /// Check if Claude Code hooks are installed
@@ -1324,6 +1322,25 @@ struct ConfigInstaller {
             CLIConfig(
                 name: "AntiGravity", source: "antigravity",
                 configPath: ".antigravity/settings.json", configKey: "hooks",
+                format: .claude,
+                events: [],
+                rootOverride: { home }
+            ),
+            // CodeBuddy CN keeps its data in ~/.codebuddycn (product.json
+            // dataFolderName, 4.12.4) and its agent runs the hooks in
+            // ~/.codebuddy/settings.json; nothing reads the misspelt folder.
+            CLIConfig(
+                name: "CodyBuddyCN", source: "codybuddycn",
+                configPath: ".codybuddycn/settings.json", configKey: "hooks",
+                format: .claude,
+                events: [],
+                rootOverride: { home }
+            ),
+            // The old "StepFun" entry's. Step Code, built on pi, runs
+            // extensions instead (its pi extension, `stepfun` source).
+            CLIConfig(
+                name: "StepFun", source: "stepfun",
+                configPath: ".stepfun/settings.json", configKey: "hooks",
                 format: .claude,
                 events: [],
                 rootOverride: { home }
@@ -3388,40 +3405,6 @@ struct ConfigInstaller {
         if let merged, let data = merged.data(using: .utf8) {
             // Through a symlinked config file, not over it.
             ConfigPathIdentity.write(data, to: cli.fullPath, fileManager: fm)
-        }
-    }
-
-    // MARK: - Retired hook files
-
-    /// Hook files CodeIsland once wrote that nothing reads, relative to the
-    /// home folder. Every install and uninstall pass takes CodeIsland's own
-    /// entries out of them and leaves everything else as it was, the file too.
-    ///
-    /// - `.codybuddycn/settings.json`: CodeBuddy CN keeps its data in
-    ///   `~/.codebuddycn` (product.json `dataFolderName`, 4.12.4) and its agent
-    ///   runs the hooks in `~/.codebuddy/settings.json`.
-    /// - `.stepfun/settings.json`: the old "StepFun" entry's. Step Code, built
-    ///   on pi, runs extensions instead (its pi extension, `stepfun` source).
-    static let retiredHookFiles: [String] = [
-        ".codybuddycn/settings.json",
-        ".stepfun/settings.json",
-    ]
-
-    /// `home` is for tests. A file with nothing of CodeIsland's in it is not
-    /// rewritten.
-    static func removeOurEntriesFromRetiredHookFiles(home: String = NSHomeDirectory(), fm: FileManager = .default) {
-        for relativePath in retiredHookFiles {
-            let path = home + "/" + relativePath
-            guard let root = parseJSONFile(at: path, fm: fm),
-                  let hooks = root["hooks"] as? [String: Any],
-                  !NSDictionary(dictionary: removeManagedHookEntries(from: hooks)).isEqual(to: hooks)
-            else { continue }
-            let retired = CLIConfig(
-                name: relativePath, source: relativePath,
-                configPath: path, configKey: "hooks",
-                format: .claude, events: []
-            )
-            uninstallHooks(cli: retired, fm: fm)
         }
     }
 

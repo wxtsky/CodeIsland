@@ -120,7 +120,7 @@ final class CodeBuddyCNSupportTests: XCTestCase {
 
     func testNoHooksAreWrittenToTheMisspeltFolder() {
         XCTAssertFalse(ConfigInstaller.allCLIs.contains { $0.configPath.contains("codybuddycn") })
-        XCTAssertTrue(ConfigInstaller.retiredHookFiles.contains(".codybuddycn/settings.json"))
+        XCTAssertTrue(ConfigInstaller.retiredHookFiles().contains { $0.configPath == ".codybuddycn/settings.json" })
     }
 
     func testOnlyCodeIslandsEntriesLeaveTheRetiredFile() throws {
@@ -137,7 +137,7 @@ final class CodeBuddyCNSupportTests: XCTestCase {
         ]
         try JSONSerialization.data(withJSONObject: original, options: [.prettyPrinted]).write(to: file)
 
-        ConfigInstaller.removeOurEntriesFromRetiredHookFiles(home: home.path, fm: fm)
+        ConfigInstaller.removeRetiredHookEntries(home: home.path, fm: fm)
 
         let root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
         XCTAssertEqual(root["model"] as? String, "kept")
@@ -149,12 +149,12 @@ final class CodeBuddyCNSupportTests: XCTestCase {
 
         // Nothing of ours left: the file is not rewritten, and never deleted.
         let settled = try Data(contentsOf: file)
-        ConfigInstaller.removeOurEntriesFromRetiredHookFiles(home: home.path, fm: fm)
+        ConfigInstaller.removeRetiredHookEntries(home: home.path, fm: fm)
         XCTAssertEqual(try Data(contentsOf: file), settled)
 
         // Only ours: the hooks key goes, the file stays.
         try JSONSerialization.data(withJSONObject: ["hooks": ["Stop": [ours]]]).write(to: file)
-        ConfigInstaller.removeOurEntriesFromRetiredHookFiles(home: home.path, fm: fm)
+        ConfigInstaller.removeRetiredHookEntries(home: home.path, fm: fm)
         let emptied = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
         XCTAssertNil(emptied["hooks"])
     }
@@ -164,7 +164,7 @@ final class CodeBuddyCNSupportTests: XCTestCase {
         let home = fm.temporaryDirectory.appendingPathComponent("codeisland-retired-\(UUID().uuidString)")
         try? fm.createDirectory(at: home, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: home) }
-        ConfigInstaller.removeOurEntriesFromRetiredHookFiles(home: home.path, fm: fm)
+        ConfigInstaller.removeRetiredHookEntries(home: home.path, fm: fm)
         XCTAssertFalse(fm.fileExists(atPath: home.appendingPathComponent(".codybuddycn").path))
     }
 }

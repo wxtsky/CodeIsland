@@ -44,7 +44,7 @@ final class StepCodeExtensionTests: XCTestCase {
         XCTAssertTrue(cli.format == .none)
         XCTAssertTrue(cli.events.isEmpty)
         XCTAssertFalse(ConfigInstaller.allCLIs.contains { $0.configPath.hasPrefix(".stepfun/") })
-        XCTAssertTrue(ConfigInstaller.retiredHookFiles.contains(".stepfun/settings.json"))
+        XCTAssertTrue(ConfigInstaller.retiredHookFiles().contains { $0.configPath == ".stepfun/settings.json" })
     }
 
     func testTheCopyIsPisExtensionReportingStepfun() throws {
@@ -111,7 +111,7 @@ final class StepCodeExtensionTests: XCTestCase {
     /// The old entry's hooks leave ~/.stepfun/settings.json; the user's stay,
     /// and the file is never deleted or created.
     func testTheOldStepFunHooksAreTakenOut() throws {
-        ConfigInstaller.removeOurEntriesFromRetiredHookFiles(home: home.path, fm: fm)
+        ConfigInstaller.removeRetiredHookEntries(home: home.path, fm: fm)
         XCTAssertFalse(fm.fileExists(atPath: home.appendingPathComponent(".stepfun").path))
 
         let file = home.appendingPathComponent(".stepfun/settings.json")
@@ -123,7 +123,7 @@ final class StepCodeExtensionTests: XCTestCase {
             "hooks": ["Stop": [theirs, ours], "SessionStart": [ours]],
         ] as [String: Any]).write(to: file)
 
-        ConfigInstaller.removeOurEntriesFromRetiredHookFiles(home: home.path, fm: fm)
+        ConfigInstaller.removeRetiredHookEntries(home: home.path, fm: fm)
 
         let root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
         XCTAssertEqual(root["model"] as? String, "kept")
