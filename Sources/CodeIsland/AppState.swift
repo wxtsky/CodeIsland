@@ -815,11 +815,18 @@ final class AppState {
             && !session.isRemote
             && !key.hasPrefix(Self.coworkSessionPrefix)
             && !key.hasPrefix(GeminiDesktop.sessionPrefix) {
+            if antigravityOpenToolCalls[key]?.isEmpty == false,
+               AntigravityToolCallStore.databasePath(
+                   transcriptPath: session.transcriptPath,
+                   conversationId: key
+               ) != nil {
+                continue
+            }
             let elapsed = -session.lastActivity.timeIntervalSinceNow
             let threshold: TimeInterval
             switch session.status {
             case .waitingApproval, .waitingQuestion: threshold = 300
-            default: threshold = session.currentTool != nil ? 180 : 300
+            default: threshold = session.currentTool != nil ? 600 : 300
             }
             if elapsed > threshold {
                 sessions[key]?.status = .idle
@@ -837,7 +844,8 @@ final class AppState {
         for (key, session) in sessions
             where session.status == .processing
             && session.currentTool == nil
-            && session.toolDescription == nil {
+            && session.toolDescription == nil
+            && antigravityOpenToolCalls[key]?.isEmpty != false {
             let elapsed = -session.lastActivity.timeIntervalSinceNow
             // Daemon-backed agents settle on their own timeout whether or not we
             // hold a process monitor: their backend never exits, so a live PID
@@ -2183,7 +2191,12 @@ final class AppState {
 
         let reduction = reduceHookEvent(sessions: &sessions, event: event, maxHistory: maxHistory,
                                         replyCompletePlaceholder: L10n.shared["reply_complete_placeholder"])
-        noteAntigravityToolCall(event, normalizedEventName: normalizedEventName, sessionId: sessionId)
+        noteAntigravityToolCall(
+            event,
+            normalizedEventName: normalizedEventName,
+            sessionId: sessionId,
+            endedTurn: reduction.facts.endedTurn
+        )
         // Whose turn this was is read off the session as the event left it,
         // before the Cursor fold below can rebrand, fold or drop the card.
         let attentionSubject = AttentionSubject(sessions[sessionId])
@@ -2267,11 +2280,19 @@ final class AppState {
                     // Only the session's own Stop ends its turn. A subagent's
                     // (the StopFailure Claude Code sends in place of its
                     // SubagentStop) ends the subagent's: the parent goes on.
-                    let endedOwnTurn = normalizedEventName == "Stop" && event.agentId == nil
-                    sessions[sessionId]?.status = endedOwnTurn ? .idle : .processing
-                    sessions[sessionId]?.currentTool = nil
-                    sessions[sessionId]?.toolDescription = nil
-                    sessions[sessionId]?.nextStepQuestion = nil
+                    let endedOwnTurn = reduction.facts.endedTurn && event.agentId == nil
+                    if !endedOwnTurn && reduction.facts.waitingOnBackgroundWork {
+                        sessions[sessionId]?.status = .running
+                        if sessions[sessionId]?.currentTool == nil {
+                            sessions[sessionId]?.currentTool = AntigravityHookContract.backgroundTaskLabel
+                        }
+                        sessions[sessionId]?.nextStepQuestion = nil
+                    } else {
+                        sessions[sessionId]?.status = endedOwnTurn ? .idle : .processing
+                        sessions[sessionId]?.currentTool = nil
+                        sessions[sessionId]?.toolDescription = nil
+                        sessions[sessionId]?.nextStepQuestion = nil
+                    }
                 }
                 showNextPending()
             }

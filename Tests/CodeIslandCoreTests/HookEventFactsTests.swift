@@ -105,6 +105,86 @@ final class HookEventFactsTests: XCTestCase {
         XCTAssertFalse(facts.endedTurn)
     }
 
+    func testAStopWaitingOnBackgroundCommandKeepsSessionRunningAndSilent() throws {
+        var sessions: [String: SessionSnapshot] = [:]
+        try reduce([
+            "hook_event_name": "PreToolUse",
+            "session_id": "agy",
+            "_source": "google-antigravity",
+            "stepIdx": 101,
+            "lastUserInput": "run build",
+            "toolCall": ["name": "run_command", "args": ["CommandLine": "swift build"]],
+        ], &sessions)
+        sessions["agy"]?.addRecentMessage(ChatMessage(isUser: true, text: "run build"))
+
+        let midEvent = try hookEvent([
+            "hook_event_name": "Stop",
+            "session_id": "agy",
+            "_source": "google-antigravity",
+            "fullyIdle": false,
+            "terminationReason": "NO_TOOL_CALL",
+            "error": "",
+        ])
+        let midReduction = reduceHookEvent(sessions: &sessions, event: midEvent, maxHistory: 20, replyCompletePlaceholder: "回复已完成")
+        XCTAssertTrue(midReduction.facts.appliedToSession)
+        XCTAssertFalse(midReduction.facts.endedTurn)
+        XCTAssertTrue(midReduction.facts.waitingOnBackgroundWork)
+        XCTAssertEqual(sessions["agy"]?.status, .running)
+        XCTAssertEqual(sessions["agy"]?.currentTool, "run_command")
+        XCTAssertEqual(sessions["agy"]?.toolDescription, "swift build")
+        XCTAssertEqual(sessions["agy"]?.recentMessages.count, 1)
+
+        // Side-effect policy emits neither sound nor completion during background wait.
+        let midEffects = reduceEvent(sessions: &sessions, event: midEvent, maxHistory: 20)
+        XCTAssertFalse(midEffects.contains(where: isAttention))
+
+        try reduce([
+            "hook_event_name": "PostToolUse",
+            "session_id": "agy",
+            "_source": "google-antigravity",
+            "stepIdx": 101,
+            "toolCall": ["name": "run_command", "args": ["CommandLine": "swift build"]],
+        ], &sessions)
+        XCTAssertEqual(sessions["agy"]?.status, .processing)
+
+        let finalEvent = try hookEvent([
+            "hook_event_name": "Stop",
+            "session_id": "agy",
+            "_source": "google-antigravity",
+            "fullyIdle": true,
+            "terminationReason": "NO_TOOL_CALL",
+            "error": "",
+        ])
+        let finalReduction = reduceHookEvent(sessions: &sessions, event: finalEvent, maxHistory: 20, replyCompletePlaceholder: "回复已完成")
+        XCTAssertTrue(finalReduction.facts.endedTurn)
+        XCTAssertFalse(finalReduction.facts.waitingOnBackgroundWork)
+        XCTAssertEqual(sessions["agy"]?.status, .idle)
+        XCTAssertNil(sessions["agy"]?.currentTool)
+    }
+
+    func testAUserCanceledAntigravityStopEndsTurnAsInterrupted() throws {
+        var sessions: [String: SessionSnapshot] = [:]
+        try reduce([
+            "hook_event_name": "PreToolUse",
+            "session_id": "agy-cancel",
+            "_source": "google-antigravity",
+            "stepIdx": 12,
+            "toolCall": ["name": "run_command", "args": ["CommandLine": "sleep 60"]],
+        ], &sessions)
+        let stopFacts = try reduce([
+            "hook_event_name": "Stop",
+            "session_id": "agy-cancel",
+            "_source": "google-antigravity",
+            "fullyIdle": false,
+            "terminationReason": "USER_CANCELED",
+            "error": "",
+        ], &sessions).facts
+        XCTAssertTrue(stopFacts.endedTurn)
+        XCTAssertFalse(stopFacts.waitingOnBackgroundWork)
+        XCTAssertEqual(sessions["agy-cancel"]?.status, .idle)
+        XCTAssertTrue(sessions["agy-cancel"]?.interrupted == true)
+    }
+
     func testEventsThatDoNotMoveTheSessionItself() throws {
         var sessions: [String: SessionSnapshot] = [:]
         // Filed under a subagent.
