@@ -147,6 +147,20 @@ extension AppState {
         DisplayOnlyWait.reportsPrompt(event) || permissionPromptIsTheOnlySignal(source: source)
     }
 
+    /// Whether Copilot CLI's `permission_prompt` is a prompt on the user's
+    /// screen (`CopilotPermissionPrompt`): its session is in a turn — not
+    /// stopped, which a notification Copilot delivers late would find — and
+    /// runs on a Copilot that no longer sends one for a request nobody was
+    /// asked about. Otherwise the island neither shows nor rings for it.
+    func admitsCopilotPermissionPrompt(sessionId: String) -> Bool {
+        switch sessions[sessionId]?.status {
+        case .processing?, .running?, .waitingApproval?: break
+        default: return false
+        }
+        guard let version = copilotSessionVersion(sessionId) else { return false }
+        return CopilotPermissionPrompt.isReliable(version: version)
+    }
+
     /// A hook event's own account of a terminal permission prompt: the tool
     /// call a PermissionRequest that only reports the prompt asks about (Kimi
     /// Code), or the `Notification(permission_prompt)` text ("Claude needs

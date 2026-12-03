@@ -285,6 +285,10 @@ final class AppState {
     /// codeisland agent alike, with one stdin. See ``KiroHookPayload``.
     @ObservationIgnored
     var kiroHookDeliveries = CursorHookDeliveryFilter(window: KiroHookPayload.repeatWindow)
+    /// The Copilot CLI version a session runs on, for whether its permission
+    /// prompts are real (`admitsCopilotPermissionPrompt`). Tests swap it.
+    @ObservationIgnored
+    var copilotSessionVersion: (String) -> String? = { CopilotPermissionPrompt.sessionVersion(sessionId: $0) }
     /// Claude Code compacting finished sessions in the background: the
     /// compaction's own hooks leave the card as it was. See
     /// ``BackgroundCompactionFilter``.
@@ -2000,6 +2004,15 @@ final class AppState {
         // never updated (#288).
         if normalizedEventName == "Notification",
            Self.isAccountNotification(event) {
+            return
+        }
+
+        // Copilot CLI's permission prompt only means one is up from 1.0.111,
+        // and can come after the turn it was in (`CopilotPermissionPrompt`).
+        if normalizedEventName == "Notification",
+           SessionSnapshot.normalizedSupportedSource(source ?? sessions[sessionId]?.source) == "copilot",
+           notificationKind(from: event) == "permission_prompt",
+           !admitsCopilotPermissionPrompt(sessionId: sessionId) {
             return
         }
 

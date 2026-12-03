@@ -154,9 +154,11 @@ final class AttentionWiringTests: XCTestCase {
     }
 
     /// Copilot CLI's hooks have no permissionRequest either: its terminal
-    /// prompt rings once, and the turn's end lets the card go.
+    /// prompt rings once, and the turn's end lets the card go. From 1.0.111
+    /// the prompt's notification is only sent for a prompt someone sees.
     func testACopilotPermissionPromptRingsTheApprovalSound() throws {
         let appState = AppState()
+        appState.copilotSessionVersion = { _ in "1.0.111" }
         appState.handleEvent(try hook([
             "hookEventName": "PreToolUse", "sessionId": "copilot-1", "toolName": "bash",
             "toolInput": ["command": "rm -rf build"], "_source": "copilot",
@@ -176,6 +178,56 @@ final class AttentionWiringTests: XCTestCase {
         appState.handleEvent(try permissionPrompt("copilot-1", source: "copilot"))
         appState.handleEvent(try hook(["hookEventName": "agentStop", "sessionId": "copilot-1", "_source": "copilot"]))
         XCTAssertEqual(appState.sessions["copilot-1"]?.status, .idle)
+    }
+
+    /// Copilot delivers the notification asynchronously (1.0.18): one that
+    /// lands after the turn ended is no prompt left to answer.
+    func testACopilotPromptAfterTheTurnEndedIsIgnored() throws {
+        let appState = AppState()
+        appState.copilotSessionVersion = { _ in "1.0.119" }
+        for name in ["userPromptSubmitted", "PreToolUse", "PostToolUse", "agentStop"] {
+            appState.handleEvent(try hook([
+                "hookEventName": name, "sessionId": "copilot-2", "toolName": "bash", "_source": "copilot",
+            ]))
+        }
+        XCTAssertEqual(appState.sessions["copilot-2"]?.status, .idle)
+        played = []
+
+        appState.handleEvent(try permissionPrompt("copilot-2", source: "copilot"))
+        XCTAssertEqual(appState.sessions["copilot-2"]?.status, .idle)
+        XCTAssertNil(appState.displayOnlyWaitKind(forSession: "copilot-2"))
+        XCTAssertEqual(played, [])
+
+        // Nor does one for a session the island never saw in a turn.
+        appState.handleEvent(try permissionPrompt("copilot-unseen", source: "copilot"))
+        XCTAssertNil(appState.sessions["copilot-unseen"])
+        XCTAssertEqual(played, [])
+    }
+
+    /// Before 1.0.111 Copilot also sent the notification for requests that
+    /// nobody was asked about (Assisted Permissions approving one; before
+    /// 1.0.26 any permission check). The island can't tell those from a
+    /// prompt, so it neither shows nor rings for one, and no reminder or
+    /// push follows; nor when the session's version can't be read.
+    func testAnOlderCopilotsPromptDoesNotRing() throws {
+        for version in ["1.0.110", "1.0.26", "1.0.18", "1.0.111-0", "0.0.400", nil] as [String?] {
+            let appState = AppState()
+            appState.copilotSessionVersion = { _ in version }
+            appState.handleEvent(try hook([
+                "hookEventName": "PreToolUse", "sessionId": "copilot-3", "toolName": "bash",
+                "toolInput": ["command": "ls"], "_source": "copilot",
+            ]))
+            let before = appState.sessions["copilot-3"]?.status
+            played = []
+
+            appState.handleEvent(try permissionPrompt("copilot-3", source: "copilot"))
+            let label = version ?? "unknown"
+            XCTAssertEqual(appState.sessions["copilot-3"]?.status, before, label)
+            XCTAssertNotEqual(appState.sessions["copilot-3"]?.status, .waitingApproval, label)
+            XCTAssertNil(appState.displayOnlyWaitKind(forSession: "copilot-3"), label)
+            XCTAssertNil(appState.displayOnlyWaitPushContent(forSession: "copilot-3"), label)
+            XCTAssertEqual(played, [], label)
+        }
     }
 
     func testOnlyGroksAndCopilotsPromptIsTheirOnlySignal() {
