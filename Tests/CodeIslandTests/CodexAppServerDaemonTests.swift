@@ -1,0 +1,218 @@
+import XCTest
+@testable import CodeIsland
+@testable import CodeIslandCore
+
+/// Codex CLI's TUI runs its threads in a shared background server by default
+/// since 0.157 (`daemon_auto_start`, a stable feature on unless turned off):
+/// the app-server daemon. The first TUI starts it as its own detached child
+/// (`setsid`, no second fork) from the package under
+/// ~/.codex/packages/app-server-daemon, as `codex app-server --listen unix://
+/// … --managed-daemon` (codex-rs/app-server-daemon, rust-v0.173.0), and every
+/// TUI connects to it. The daemon runs every terminal's threads, fires their
+/// hooks with its own environment, and outlives the TUI that started it.
+/// Tracked as their process, it went to launchd once that TUI quit, and the
+/// orphan sweep SIGTERMed it, with every other terminal's thread in it.
+final class CodexAppServerDaemonTests: XCTestCase {
+    private let daemon = "/Users/u/.codex/packages/app-server-daemon/current/bin/codex"
+    private let cli = "/Users/u/.codex/packages/standalone/current/codex"
+    private var daemonArgv: [String] {
+        [daemon, "app-server", "--listen", "unix://", "--analytics-default-enabled",
+         "-c", "features.fast_mode=true", "--managed-daemon"]
+    }
+    private let stdin: [String: Any] = [
+        "hook_event_name": "PreToolUse", "session_id": "codex-thread", "cwd": "/work/project",
+    ]
+
+    /// The daemon's own launch, as the app-server daemon crate spawns it, and
+    /// any app-server a user puts on a socket serve whoever connects. An
+    /// app-server on stdio has the one client that started it.
+    func testOnlyAnAppServerOnASocketIsTheDaemon() {
+        let daemons: [[String]] = [
+            daemonArgv,
+            // A pinned managed binary older than `--managed-daemon`.
+            [daemon, "app-server", "--listen", "unix://", "--analytics-default-enabled"],
+            [daemon, "app-server", "--remote-control", "--listen", "unix://", "--analytics-default-enabled"],
+            ["codex", "app-server", "--listen=unix:///tmp/codex.sock"],
+            ["codex", "-c", "model=\"o3\"", "app-server", "--listen", "ws://127.0.0.1:4500"],
+        ]
+        for argv in daemons {
+            XCTAssertTrue(CLIProcessResolver.isCodexAppServerDaemon(arguments: argv), argv.joined(separator: " "))
+        }
+        let notDaemons: [[String]] = [
+            // Codex Desktop's (ChatGPT 26.1120), an IDE's, Claude Code's Codex plugin's.
+            ["codex", "-c", "features.code_mode_host=true", "app-server", "--analytics-default-enabled"],
+            ["codex", "app-server"],
+            ["codex", "app-server", "--listen", "stdio://"],
+            ["codex", "app-server", "--stdio"],
+            // The daemon's updater, and tooling that only talks to the daemon.
+            [daemon, "app-server", "daemon", "pid-update-loop"],
+            ["codex", "app-server", "proxy", "--sock", "/tmp/codex.sock"],
+            // TUIs, whatever their prompt says.
+            [cli],
+            [cli, "restart the app-server --listen unix:// daemon"],
+            [cli, "exec", "app-server", "--listen", "unix://"],
+        ]
+        for argv in notDaemons {
+            XCTAssertFalse(CLIProcessResolver.isCodexAppServerDaemon(arguments: argv), argv.joined(separator: " "))
+        }
+    }
+
+    /// A thread the daemon runs fires its hooks from the daemon, whose parent
+    /// is the TUI that started it while that TUI lives. The card tracks no
+    /// process: not the daemon, and not that TUI, which is another terminal's.
+    func testTheBridgeNeverTracksTheDaemon() throws {
+        let argv = daemonArgv
+        let cli = cli
+        let shell = HookIntake.Ancestor(pid: 100, executablePath: "/bin/sh",
+                                        arguments: { ["/bin/sh", "-c", "codeisland-bridge --source codex"] })
+        let fromDaemon = try XCTUnwrap(HookIntake(stdin: stdin, facts: HookIntake.Facts(
+            sourceTag: "codex",
+            parentPID: 100,
+            ancestry: [
+                shell,
+                HookIntake.Ancestor(pid: 200, executablePath: daemon, arguments: { argv }),
+                HookIntake.Ancestor(pid: 300, executablePath: cli, arguments: { [cli] }),
+            ]
+        )))
+        XCTAssertNil(SubsessionRouter.positivePpid(in: fromDaemon.payload))
+        XCTAssertNil(fromDaemon.payload["_hook_ppid"])
+        XCTAssertEqual(fromDaemon.payload[SessionSnapshot.appServerDaemonKey] as? Bool, true)
+
+        // A TUI that runs its own threads (`--no-daemon`, or Codex before
+        // 0.157) is still tracked, and so is an app-server on stdio, which
+        // runs its one client's.
+        let own: [(pid: Int32, argv: [String])] = [(300, [cli]), (400, [cli, "app-server"])]
+        for process in own {
+            let payload = try XCTUnwrap(HookIntake(stdin: stdin, facts: HookIntake.Facts(
+                sourceTag: "codex",
+                parentPID: 100,
+                ancestry: [shell, HookIntake.Ancestor(pid: process.pid, executablePath: cli, arguments: { process.argv })]
+            ))).payload
+            XCTAssertEqual(SubsessionRouter.positivePpid(in: payload), Int(process.pid))
+            XCTAssertNil(payload[SessionSnapshot.appServerDaemonKey])
+        }
+    }
+
+    /// The card records that its hooks come from the daemon, and forgets it
+    /// once they come from a process of its own again (a `--no-daemon` resume).
+    func testTheCardKnowsItsHooksComeFromTheDaemon() throws {
+        func hook(_ fields: [String: Any]) throws -> HookEvent {
+            var payload: [String: Any] = [
+                "hook_event_name": "PreToolUse", "session_id": "codex-thread", "cwd": "/work/project",
+                "_source": "codex", "tool_name": "Bash",
+            ]
+            payload.merge(fields) { _, new in new }
+            return try XCTUnwrap(HookEvent(from: JSONSerialization.data(withJSONObject: payload)))
+        }
+        var sessions: [String: SessionSnapshot] = [:]
+        _ = reduceEvent(sessions: &sessions, event: try hook(["_ppid": 0, SessionSnapshot.appServerDaemonKey: true]), maxHistory: 10)
+        XCTAssertEqual(sessions["codex-thread"]?.hooksFromAppServerDaemon, true)
+        XCTAssertNil(sessions["codex-thread"]?.cliPid)
+
+        _ = reduceEvent(sessions: &sessions, event: try hook(["_ppid": 4242]), maxHistory: 10)
+        XCTAssertEqual(sessions["codex-thread"]?.hooksFromAppServerDaemon, false)
+        XCTAssertEqual(sessions["codex-thread"]?.cliPid, 4242)
+    }
+
+    /// The hook's tmux pane is the daemon's, inherited from the terminal that
+    /// started it, so it places no card the daemon's hooks feed. With no
+    /// process of its own to look under, such a card is placed by its title
+    /// in its directory, or not at all: never by that pane.
+    func testADaemonCardIsPlacedByItsTitleNotTheInheritedPane() {
+        var session = SessionSnapshot()
+        session.source = "codex"
+        session.hooksFromAppServerDaemon = true
+        session.tmuxPane = "%7"
+        session.sessionTitle = "Investigate routing"
+        session.cwd = "/work/project"
+        let starter = CodexTmuxRouting.Pane(id: "%7", pid: 70, title: "Other thread | project",
+                                            cwd: "/work/project", command: "codex")
+        let own = CodexTmuxRouting.Pane(id: "%14", pid: 140, title: "⠼ Investigate routing | project",
+                                        cwd: "/work/project", command: "codex")
+        let noParent: (pid_t) -> pid_t? = { _ in nil }
+        let noProcess: (pid_t) -> Date? = { _ in nil }
+        XCTAssertEqual(CodexTmuxRouting.resolve(session: session, panes: [starter, own],
+            parentOf: noParent, startTime: noProcess).pane?.id, "%14")
+        XCTAssertEqual(CodexTmuxRouting.resolve(session: session, panes: [starter],
+            parentOf: noParent, startTime: noProcess), .ambiguous)
+        var untitled = session
+        untitled.sessionTitle = nil
+        XCTAssertEqual(CodexTmuxRouting.resolve(session: untitled, panes: [starter, own],
+            parentOf: noParent, startTime: noProcess), .ambiguous)
+
+        // The TUI the island found by its working directory is looked under.
+        let started = Date(timeIntervalSince1970: 1000)
+        var found = untitled
+        found.cliPid = 1400
+        found.cliStartTime = started
+        XCTAssertEqual(CodexTmuxRouting.resolve(session: found, panes: [starter, own],
+            parentOf: { [1400: 140][$0] }, startTime: { _ in started }).pane?.id, "%14")
+        // A card whose hooks name its own process keeps the hook's pane when
+        // there is nothing to check it against, as before.
+        var ownProcess = untitled
+        ownProcess.hooksFromAppServerDaemon = false
+        XCTAssertEqual(CodexTmuxRouting.resolve(session: ownProcess, panes: [starter, own],
+            parentOf: noParent, startTime: noProcess), .unverified)
+    }
+
+    /// However a card came to watch it (restored from an older build, fed by
+    /// a bridge not yet updated), the daemon is never SIGTERMed as an orphan
+    /// once the TUI that started it quits.
+    func testTheOrphanSweepNeverSignalsTheDaemon() {
+        var session = SessionSnapshot()
+        session.source = "codex"
+        let paths: [pid_t: String] = [1: daemon, 2: cli, 3: daemon]
+        // 3: its arguments can't be read, so it could be the daemon.
+        let argv: [pid_t: [String]] = [1: daemonArgv, 2: [cli]]
+        for pid: pid_t in [1, 3] {
+            for card in [session, nil] {
+                XCTAssertFalse(AppState.shouldTerminateOrphanedProcess(
+                    session: card, pid: pid, executablePath: { paths[$0] }, arguments: { argv[$0] }
+                ), "pid \(pid)")
+            }
+        }
+        // A TUI its terminal left behind is still cleaned up.
+        XCTAssertTrue(AppState.shouldTerminateOrphanedProcess(
+            session: session, pid: 2, executablePath: { paths[$0] }, arguments: { argv[$0] }
+        ))
+    }
+
+    /// ChatGPT's bundled binary run as a daemon is not one session's process
+    /// to discovery either; that binary's TUI, and another app's app-server
+    /// on stdio, still are.
+    func testDiscoveryNeverTakesTheDaemonForASession() {
+        let bundled = "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"
+        let zsh = ProcessAncestor(pid: 850, executablePath: "/bin/zsh", arguments: ["-zsh"])
+        func role(_ argv: [String]) -> CodexProcessRole? {
+            CLIProcessResolver.codexBundledProcessRole(ancestry: [
+                ProcessAncestor(pid: 900, executablePath: bundled, arguments: argv, bundleIdentifier: "com.openai.codex"),
+                zsh,
+            ])
+        }
+        XCTAssertNil(role(["codex", "app-server", "--listen", "ws://127.0.0.1:4500"]))
+        XCTAssertEqual(role(["codex"]), .session)
+        XCTAssertEqual(role(["codex", "app-server"]), .session)
+    }
+
+    /// Relaunching CodeIsland keeps it known, so the jump does not fall back
+    /// to the daemon's pane before the card's next hook.
+    @MainActor
+    func testARestoredCardStillKnowsItsHooksComeFromTheDaemon() {
+        defer { SessionPersistence.clear() }
+        var fromDaemon = SessionSnapshot()
+        fromDaemon.source = "codex"
+        fromDaemon.cwd = "/work/project"
+        fromDaemon.lastUserPrompt = "fix the routing tests"
+        fromDaemon.tmuxPane = "%7"
+        fromDaemon.hooksFromAppServerDaemon = true
+        var ownProcess = fromDaemon
+        ownProcess.hooksFromAppServerDaemon = false
+        SessionPersistence.save(["codex-daemon-thread": fromDaemon, "codex-own-thread": ownProcess])
+
+        let appState = AppState()
+        appState.restoreSessions()
+
+        XCTAssertEqual(appState.sessions["codex-daemon-thread"]?.hooksFromAppServerDaemon, true)
+        XCTAssertEqual(appState.sessions["codex-own-thread"]?.hooksFromAppServerDaemon, false)
+    }
+}

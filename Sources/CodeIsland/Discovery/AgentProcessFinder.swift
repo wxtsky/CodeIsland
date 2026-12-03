@@ -1009,6 +1009,20 @@ enum AgentProcessFinder {
         return processes
     }
 
+    /// Codex's app-server daemon (`CLIProcessResolver.isCodexAppServerDaemon`).
+    /// A Codex process whose arguments can't be read counts as one: it could
+    /// be, and the daemon must never be signalled.
+    static func isCodexAppServerDaemon(
+        _ pid: pid_t,
+        executablePath: (pid_t) -> String? = { ProcessTable.executablePath(for: $0) },
+        arguments: (pid_t) -> [String]? = { ProcessTable.getProcessArgs($0) }
+    ) -> Bool {
+        guard let path = executablePath(pid),
+              CLIProcessResolver.sourceMatchesExecutablePath(path, source: "codex") else { return false }
+        guard let args = arguments(pid) else { return true }
+        return CLIProcessResolver.isCodexAppServerDaemon(arguments: args)
+    }
+
     static func bundledCodexProcessRole(
         pid: pid_t,
         executablePath path: String,

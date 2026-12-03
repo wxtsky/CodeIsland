@@ -25,9 +25,10 @@ enum CodexTmuxRouting {
         /// The pane holding the session's process, or the one live Codex pane
         /// showing the session's title in its directory.
         case located(Pane)
-        /// The process is alive but outside every pane of this server, so the
-        /// hook's pane is not where the session runs, and no single pane shows
-        /// its title. Switching to the hook's pane would land on another session.
+        /// The process is alive but outside every pane of this server, or the
+        /// session's hooks come from the app-server daemon, so the hook's pane
+        /// is not where the session runs, and no single pane shows its title.
+        /// Switching to the hook's pane would land on another session.
         case ambiguous
         /// Nothing to check against (no server answer, no live process): the
         /// hook's pane is the best evidence left, as for every other source.
@@ -100,8 +101,15 @@ enum CodexTmuxRouting {
         parentOf: (pid_t) -> pid_t?,
         startTime: (pid_t) -> Date?
     ) -> Resolution {
+        guard !panes.isEmpty else { return .unverified }
+        // A card the app-server daemon's hooks feed tracks no process of its
+        // own, and the hook's pane is the one the daemon inherited from the
+        // terminal that started it: only the title can place the session.
+        if session.cliPid == nil, session.hooksFromAppServerDaemon {
+            return titledPane(for: session, in: panes)
+        }
         // A gone or reused PID says nothing about where the session was.
-        guard !panes.isEmpty, let pid = session.cliPid, pid > 1,
+        guard let pid = session.cliPid, pid > 1,
               let actualStart = startTime(pid) else { return .unverified }
         if let expectedStart = session.cliStartTime,
            abs(actualStart.timeIntervalSince(expectedStart)) >= 1 { return .unverified }
@@ -114,10 +122,13 @@ enum CodexTmuxRouting {
             guard matches.isEmpty, let parent = parentOf(current) else { break }
             current = parent
         }
+        return titledPane(for: session, in: panes)
+    }
 
-        // Shared app-server hooks carry the daemon's environment, not the TUI's.
-        // Codex TUI publishes its current thread title in the pane title. This is
-        // a constrained fallback, not a session-ID mapping: reject all ambiguity.
+    /// Shared app-server hooks carry the daemon's environment, not the TUI's.
+    /// Codex TUI publishes its current thread title in the pane title. This is
+    /// a constrained fallback, not a session-ID mapping: reject all ambiguity.
+    private static func titledPane(for session: SessionSnapshot, in panes: [Pane]) -> Resolution {
         guard let title = session.sessionTitle?.trimmingCharacters(in: .whitespacesAndNewlines),
               !title.isEmpty, let cwd = session.cwd, !cwd.isEmpty else { return .ambiguous }
         let path = (cwd as NSString).standardizingPath

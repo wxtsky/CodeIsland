@@ -211,6 +211,14 @@ public struct SessionSnapshot: Equatable, Sendable {
     /// `_ppid`). It names no process on this Mac, so it is never `cliPid`:
     /// only compared with other hooks from that host (`processId(onHost:)`).
     public var remotePid: pid_t?
+    /// The session's hooks come from Codex's app-server daemon
+    /// (`CLIProcessResolver.isCodexAppServerDaemon`), which the bridge
+    /// leaves untracked and marks with `appServerDaemonKey`. The terminal
+    /// fields those hooks carry are the daemon's environment, inherited from
+    /// the terminal that started it: their tmux pane is no place of this
+    /// session's (`CodexTmuxRouting`).
+    public var hooksFromAppServerDaemon = false
+    public static let appServerDaemonKey = "_app_server_daemon"
     /// UI harness (T3 Code, …) that spawned the CLI, found by walking the
     /// ancestry of `cliPid`. Resolved off the main actor and re-read rather
     /// than persisted: the harness may have restarted between runs. (#321)
@@ -2256,12 +2264,22 @@ private func applyHerdrRoute(
 /// host's is kept apart (`remotePid`), for telling that host's sessions
 /// apart only: as `cliPid` it would have the island watch, probe and, on
 /// orphan cleanup, SIGTERM whatever process has that number here.
+///
+/// A hook Codex's app-server daemon fired names none (`_ppid` 0), and the
+/// card records that its hooks come from the daemon
+/// (`hooksFromAppServerDaemon`). Each later hook from this Mac says again
+/// whether they still do.
 private func applyHookProcessId(
     into sessions: inout [String: SessionSnapshot],
     sessionId: String,
     event: HookEvent,
     fillingOnly: Bool = false
 ) {
+    if !fillingOnly, event.rawJSON["_ppid"] != nil,
+       SubsessionRouter.remoteHostId(in: event.rawJSON) == nil {
+        sessions[sessionId]?.hooksFromAppServerDaemon =
+            event.rawJSON[SessionSnapshot.appServerDaemonKey] as? Bool == true
+    }
     guard let pid = hookProcessId(event) else { return }
     if SubsessionRouter.remoteHostId(in: event.rawJSON) != nil {
         if !fillingOnly || sessions[sessionId]?.remotePid == nil {

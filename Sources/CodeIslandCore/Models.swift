@@ -482,6 +482,35 @@ public enum CLIProcessResolver {
         return arguments[index]
     }
 
+    /// Codex's app-server daemon, the shared background server Codex CLI's
+    /// TUI runs its threads in by default since 0.157 (`daemon_auto_start`):
+    /// the first TUI starts it, detached, from the package under
+    /// `~/.codex/packages/app-server-daemon` as `codex app-server --listen
+    /// unix:// [--remote-control] --analytics-default-enabled [-c …]
+    /// [--managed-daemon]`, and every TUI connects to it. Any app-server a
+    /// user puts on a socket (`unix://PATH`, `ws://IP:PORT`) serves whoever
+    /// connects as well. It runs every client's threads and fires their
+    /// hooks, and it outlives the TUI that started it: it is never one
+    /// session's process. An app-server on stdio, the default, has the one
+    /// client that started it: Codex Desktop, an IDE, Claude Code's Codex
+    /// plugin.
+    public static func isCodexAppServerDaemon(arguments: [String]) -> Bool {
+        guard isCodexAppServerInvocation(arguments) else { return false }
+        for (index, argument) in arguments.enumerated() {
+            if argument == "--managed-daemon" || argument == "--remote-control" { return true }
+            let listen: String?
+            if argument == "--listen" {
+                listen = arguments.indices.contains(index + 1) ? arguments[index + 1] : nil
+            } else if argument.hasPrefix("--listen=") {
+                listen = String(argument.dropFirst("--listen=".count))
+            } else {
+                listen = nil
+            }
+            if let listen, !listen.lowercased().hasPrefix("stdio") { return true }
+        }
+        return false
+    }
+
     /// Subcommands that never write a rollout. ChatGPT keeps `exec-server`
     /// (cloud environments) running next to Desktop's app-server, from its
     /// Resources directory.
@@ -493,9 +522,11 @@ public enum CLIProcessResolver {
     /// What a process running ChatGPT's bundled Codex binary is to session
     /// discovery, from its argv and its parent (`ancestry[0]` is the Codex
     /// process). The same file runs Desktop's app-server, which hosts every
-    /// Desktop thread; ChatGPT's helpers, which host none and must not claim
-    /// rollouts by cwd; and everything else (a terminal TUI, `exec`, the
-    /// app-server Claude Code's Codex plugin starts), which owns its own.
+    /// Desktop thread; ChatGPT's helpers and an app-server daemon
+    /// (``isCodexAppServerDaemon(arguments:)``), which host no thread of
+    /// their own and must not claim rollouts by cwd; and everything else (a
+    /// terminal TUI, `exec`, the app-server Claude Code's Codex plugin
+    /// starts), which owns its own.
     public static func codexBundledProcessRole(ancestry: [ProcessAncestor]) -> CodexProcessRole? {
         guard let process = ancestry.first else { return nil }
         if codexDesktopTermBundle(ancestry: ancestry) != nil {
@@ -503,6 +534,9 @@ public enum CLIProcessResolver {
         }
         if let subcommand = codexSubcommand(process.arguments),
            codexNonSessionSubcommands.contains(subcommand) {
+            return nil
+        }
+        if isCodexAppServerDaemon(arguments: process.arguments) {
             return nil
         }
         return .session

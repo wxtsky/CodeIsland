@@ -564,6 +564,22 @@ public struct HookIntake {
                 json["_ppid"] = 0
                 json.removeValue(forKey: "_hook_ppid")
             }
+            // Codex CLI's TUI runs its threads in the app-server daemon by
+            // default (0.157+), and the daemon fires every connected
+            // terminal's hooks. It is a `codex` binary too, so it matches as
+            // the CLI, but it outlives the TUI that started it: tracked, every
+            // card would live as long as the daemon, and once that TUI quit
+            // the orphan sweep would SIGTERM the daemon, with every terminal's
+            // thread in it. Untracked, the island finds the session's TUI by
+            // its working directory instead. The mark tells the jump that the
+            // hook's terminal fields are the daemon's, not the session's.
+            if effectiveSource == "codex",
+               let tracked = facts.ancestry.first(where: { $0.pid == resolvedTrackedPID }),
+               CLIProcessResolver.isCodexAppServerDaemon(arguments: tracked.arguments()) {
+                json["_ppid"] = 0
+                json.removeValue(forKey: "_hook_ppid")
+                json[SessionSnapshot.appServerDaemonKey] = true
+            }
         } else if facts.remoteHost != nil {
             // Nor is a pid an edge there forwards (the remote OpenCode plugin's
             // before v6) one of this Mac's processes.
