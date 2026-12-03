@@ -1800,7 +1800,7 @@ private struct MascotsPage: View {
         ("OpBot", "opencode", "OpenCode", Color(red: 0.55, green: 0.55, blue: 0.57)),
         ("MiMoBot", "mimo", "MiMo Code / Xiaomi MiMo", Color(red: 1.0, green: 0.41, blue: 0.0)),
         ("ClineBot", "cline", "Cline", Color(red: 0.00, green: 0.70, blue: 0.49)),
-        ("Gemini", "google-antigravity", "Google Antigravity", Color(red: 0.278, green: 0.588, blue: 0.894)),
+        ("AntiGravity", "google-antigravity", "Google Antigravity", Color(red: 0.424, green: 0.302, blue: 1.0)),
         ("AiWorkBot", "aiwork", "AiWork", Color(red: 0.12, green: 0.72, blue: 0.28)),
         ("AiWorkBot", "aiwork-cli", "AiWork CLI", Color(red: 0.12, green: 0.55, blue: 0.90)),
         ("DeepSeek", "dsh", "DeepSeek Harness", Color(red: 0.302, green: 0.42, blue: 0.996)),

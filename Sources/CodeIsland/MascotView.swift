@@ -39,8 +39,7 @@ struct MascotView: View {
                 }
             case "grok":
                 GrokView(status: status, size: size)
-            case "gemini", "google-antigravity":
-                // Google Antigravity is Gemini-based — reuse the Gemini mascot.
+            case "gemini":
                 GeminiView(status: status, size: size)
             case "cursor", "cursor-cli":
                 CursorView(status: status, size: size)
@@ -64,7 +63,7 @@ struct MascotView: View {
                 MiMoView(status: status, size: size)
             case "qwen":
                 QwenView(status: status, size: size)
-            case "antigravity":
+            case "antigravity", "google-antigravity":
                 AntiGravityView(status: status, size: size)
             case "workbuddy":
                 WorkBuddyView(status: status, size: size)

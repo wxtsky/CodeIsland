@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 @testable import CodeIsland
 import CodeIslandCore
@@ -363,6 +364,25 @@ final class GoogleAntigravitySupportTests: XCTestCase {
         process.waitUntilExit()
         return (process.terminationStatus, String(decoding: output, as: UTF8.self))
     }
+
+    // MARK: - Logo and mascot
+
+    /// Google Antigravity borrowed Gemini's logo and mascot; it now has its
+    /// own: the Antigravity mark from Google's press kit
+    /// (https://antigravity.google/press) and the AntiGravity mascot, which
+    /// the Buddy draws as well.
+    func testGoogleAntigravityHasItsOwnLogoAndMascot() throws {
+        XCTAssertEqual(cliIconFiles["google-antigravity"], "antigravity")
+        let url = try XCTUnwrap(Bundle.appModule.url(
+            forResource: "antigravity", withExtension: "png", subdirectory: "Resources/cli-icons"
+        ))
+        let image = try XCTUnwrap(NSBitmapImageRep(data: try Data(contentsOf: url)))
+        XCTAssertEqual(image.pixelsWide, 256)
+        XCTAssertEqual(image.pixelsHigh, 256)
+        XCTAssertTrue(image.hasAlpha)
+        XCTAssertEqual(MascotID(sourceName: "google-antigravity"), .antigravity)
+        XCTAssertEqual(MascotID(sourceName: "gemini"), .gemini)
+    }
 }
 
 /// Minimal Unix-socket stand-in for HookServer: accepts one bridge connection,
@@ -434,4 +454,3 @@ final class OneShotUnixServer {
         unlink(path)
     }
 }
-

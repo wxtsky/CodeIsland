@@ -14,7 +14,7 @@ final class ESP32ProtocolTests: XCTestCase {
             ("codebuddy", .codebuddy), ("codybuddycn", .codebuddy),
             ("stepfun", .stepfun), ("opencode", .opencode),
             ("qwen", .qwen), ("qwen-code", .qwen),
-            ("antigravity", .antigravity), ("ag", .antigravity),
+            ("google-antigravity", .antigravity), ("antigravity", .antigravity), ("ag", .antigravity),
             ("workbuddy", .workbuddy), ("hermes", .hermes),
             ("kimi", .kimi),
         ]

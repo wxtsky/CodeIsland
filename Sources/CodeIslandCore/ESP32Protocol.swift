@@ -258,9 +258,7 @@ public enum MascotID: UInt8, CaseIterable, Sendable {
         switch canonical {
         case "claude":                               self = .claude
         case "codex":                                self = .codex
-        // Google Antigravity is Gemini-based; fold it onto the Gemini Buddy slot.
-        // Mirrors how cursor-cli folds onto .cursor (#215).
-        case "gemini", "google-antigravity":         self = .gemini
+        case "gemini":                               self = .gemini
         case "cursor", "cursor-cli":                 self = .cursor
         case "copilot":                              self = .copilot
         case "trae", "traecn", "traecli":            self = .trae
@@ -270,7 +268,8 @@ public enum MascotID: UInt8, CaseIterable, Sendable {
         case "stepfun":                              self = .stepfun
         case "opencode":                             self = .opencode
         case "qwen":                                 self = .qwen
-        case "antigravity":                          self = .antigravity
+        // Google Antigravity shows the AntiGravity character, as on the island.
+        case "antigravity", "google-antigravity":    self = .antigravity
         case "workbuddy":                            self = .workbuddy
         case "hermes":                               self = .hermes
         case "kimi":                                 self = .kimi

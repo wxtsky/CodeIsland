@@ -84,7 +84,7 @@ struct SharedMascotView: View {
                 OpenCodeView(status: status, size: size)
             case "qwen":
                 QwenView(status: status, size: size)
-            case "antigravity":
+            case "antigravity", "google-antigravity":
                 AntiGravityView(status: status, size: size)
             case "workbuddy":
                 WorkBuddyView(status: status, size: size)
