@@ -163,10 +163,32 @@ enum ClineDiscovery {
         }
     }
 
+    /// The recent messages read from each session's messages file, kept
+    /// until the file changes. The file holds the whole conversation as one
+    /// JSON document, and discovery passes every few seconds.
+    private static let sdkMessagesCache = SDKMessagesCache()
+
+    /// A messages file past this size isn't read: a card's last few lines
+    /// aren't worth parsing a conversation that long each time it changes.
+    static let maxSDKMessagesFileSize: Int64 = 32 * 1024 * 1024
+
     /// `{"version": 1, "messages": [{"role": …, "content": …, "metadata": …}]}`.
     /// Hook context the SDK adds as user messages for the model
     /// (`displayRole: system`) and display-only notices aren't the chat.
-    static func readRecentSDKMessages(path: String, fm: FileManager = .default) -> [ChatMessage] {
+    /// Read again only once the file changed (`sdkMessagesCache`).
+    static func readRecentSDKMessages(
+        path: String,
+        fm: FileManager = .default,
+        maxFileSize: Int64 = maxSDKMessagesFileSize
+    ) -> [ChatMessage] {
+        guard let stamp = SDKMessagesCache.Stamp(path: path) else { return [] }
+        if let kept = sdkMessagesCache.messages(path: path, stamp: stamp) { return kept }
+        let messages = stamp.size > maxFileSize ? [] : parseRecentSDKMessages(path: path, fm: fm)
+        sdkMessagesCache.keep(messages, path: path, stamp: stamp)
+        return messages
+    }
+
+    private static func parseRecentSDKMessages(path: String, fm: FileManager) -> [ChatMessage] {
         guard let data = fm.contents(atPath: path),
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let entries = root["messages"] as? [[String: Any]] else { return [] }

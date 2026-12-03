@@ -190,6 +190,35 @@ final class ClineV4Tests: XCTestCase {
         XCTAssertEqual(found.first?.model, "gpt-5")
     }
 
+    /// The messages file holds the whole conversation: it is read again only
+    /// once it changed, and not at all past the size limit.
+    func testAMessagesFileIsReadAgainOnlyOnceItChanged() throws {
+        func text(_ value: String) -> [[String: Any]] { [["type": "text", "text": value]] }
+        try writeMessages("s", [["role": "user", "content": text("first")]])
+        let path = "\(dataRoot)/sessions/s/s.messages.json"
+        let written = Date(timeIntervalSince1970: 1_800_000_000)
+        try fm.setAttributes([.modificationDate: written], ofItemAtPath: path)
+        XCTAssertEqual(ClineDiscovery.readRecentSDKMessages(path: path, fm: fm).map(\.text), ["first"])
+
+        // The same file, size and time: what was read stands.
+        let edited = try String(contentsOfFile: path, encoding: .utf8).replacingOccurrences(of: "first", with: "FIRST")
+        let handle = try XCTUnwrap(FileHandle(forWritingAtPath: path))
+        try handle.truncate(atOffset: 0)
+        try handle.write(contentsOf: Data(edited.utf8))
+        try handle.close()
+        try fm.setAttributes([.modificationDate: written], ofItemAtPath: path)
+        XCTAssertEqual(ClineDiscovery.readRecentSDKMessages(path: path, fm: fm).map(\.text), ["first"])
+
+        // Written again: read again.
+        try writeMessages("s", [["role": "user", "content": text("first")], ["role": "assistant", "content": text("second")]])
+        XCTAssertEqual(ClineDiscovery.readRecentSDKMessages(path: path, fm: fm).map(\.text), ["first", "second"])
+
+        // Too big to read.
+        try writeMessages("big", [["role": "user", "content": text(String(repeating: "x", count: 4096))]])
+        XCTAssertTrue(ClineDiscovery.readRecentSDKMessages(path: "\(dataRoot)/sessions/big/big.messages.json", fm: fm, maxFileSize: 1024).isEmpty)
+        XCTAssertTrue(ClineDiscovery.readRecentSDKMessages(path: "\(dataRoot)/sessions/missing.messages.json", fm: fm).isEmpty)
+    }
+
     func testNoStoreFindsNothing() {
         XCTAssertTrue(ClineDiscovery.findActiveSDKSessions(dataRoot: dataRoot, now: now, fm: fm).isEmpty)
         XCTAssertEqual(ClineDiscovery.clineDataRoot(home: "/Users/u"), "/Users/u/.cline/data")
