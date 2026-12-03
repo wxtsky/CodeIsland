@@ -150,7 +150,8 @@ final class KimiCodeSupportTests: XCTestCase {
         XCTAssertEqual(played, [])
     }
 
-    /// A turn that died on an error rings the error sound, not the chime.
+    /// A turn that died on an error reads ERROR on its card and rings the
+    /// error sound, not the chime.
     func testKimiStopFailureRingsTheErrorSound() throws {
         let appState = AppState()
         let sessionId = "kimi-failed"
@@ -158,6 +159,7 @@ final class KimiCodeSupportTests: XCTestCase {
         played = []
         appState.handleEvent(try kimi("StopFailure", sessionId, ["error_type": "APIStatusError", "error_message": "429 Too Many Requests"]))
         XCTAssertEqual(appState.sessions[sessionId]?.status, .idle)
+        XCTAssertEqual(appState.sessions[sessionId]?.lastTurnFailed, true)
         XCTAssertEqual(played, ["8bit_error"])
     }
 
