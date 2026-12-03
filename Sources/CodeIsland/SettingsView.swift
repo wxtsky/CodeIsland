@@ -357,6 +357,10 @@ private struct SidebarRow: View {
 private struct GeneralPage: View {
     @ObservedObject private var l10n = L10n.shared
     @AppStorage(SettingsKey.displayChoice) private var displayChoice = SettingsDefaults.displayChoice
+    @AppStorage(SettingsKey.dockEdge) private var dockEdge = SettingsDefaults.dockEdge
+    @AppStorage(SettingsKey.sideVerticalPosition) private var sideVerticalPosition = SettingsDefaults.sideVerticalPosition
+    @AppStorage(SettingsKey.sidePanelWidth) private var sidePanelWidth = SettingsDefaults.sidePanelWidth
+    @AppStorage(SettingsKey.sidePanelHeight) private var sidePanelHeight = SettingsDefaults.sidePanelHeight
     @AppStorage(SettingsKey.allowHorizontalDrag) private var allowHorizontalDrag = SettingsDefaults.allowHorizontalDrag
     @AppStorage(SettingsKey.avoidMenuBarIcons) private var avoidMenuBarIcons = SettingsDefaults.avoidMenuBarIcons
     @State private var launchAtLogin: Bool
@@ -395,19 +399,67 @@ private struct GeneralPage: View {
                     .onChange(of: launchAtLogin) { _, v in
                         SettingsManager.shared.launchAtLogin = v
                     }
-                Toggle(l10n["allow_horizontal_drag"], isOn: $allowHorizontalDrag)
-                    .onChange(of: allowHorizontalDrag) { _, enabled in
-                        if !enabled {
-                            SettingsManager.shared.panelHorizontalOffset = 0
+                Picker(l10n["dock_edge"], selection: $dockEdge) {
+                    Text(l10n["dock_edge_top"]).tag(DockEdge.top.rawValue)
+                    Text(l10n["dock_edge_right"]).tag(DockEdge.right.rawValue)
+                    Text(l10n["dock_edge_left"]).tag(DockEdge.left.rawValue)
+                }
+                if dockEdge == DockEdge.top.rawValue {
+                    Toggle(l10n["allow_horizontal_drag"], isOn: $allowHorizontalDrag)
+                        .onChange(of: allowHorizontalDrag) { _, enabled in
+                            if !enabled {
+                                SettingsManager.shared.panelHorizontalOffset = 0
+                            }
+                        }
+                    Text(l10n["allow_horizontal_drag_desc"])
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Toggle(l10n["avoid_menu_bar_icons"], isOn: $avoidMenuBarIcons)
+                    Text(l10n["avoid_menu_bar_icons_desc"])
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text(l10n["side_panel_width"])
+                            Spacer()
+                            Text("\(Int(sidePanelWidth)) pt")
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                        }
+                        Slider(
+                            value: $sidePanelWidth,
+                            in: Double(SideDockLayout.sideExpandedMinWidth)...Double(SideDockLayout.sideExpandedMaxWidth),
+                            step: 10
+                        )
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text(l10n["side_panel_height"])
+                            Spacer()
+                            Text("\(Int(sidePanelHeight)) pt")
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                        }
+                        Slider(
+                            value: $sidePanelHeight,
+                            in: Double(SideDockLayout.sideExpandedMinHeight)...Double(SideDockLayout.sideExpandedMaxHeight),
+                            step: 10
+                        )
+                    }
+                    HStack {
+                        Text(l10n["side_vertical_position"])
+                        Slider(value: $sideVerticalPosition, in: 0...1)
+                        Button(l10n["reset_position"]) {
+                            sideVerticalPosition = SettingsDefaults.sideVerticalPosition
+                            sidePanelWidth = SettingsDefaults.sidePanelWidth
+                            sidePanelHeight = SettingsDefaults.sidePanelHeight
                         }
                     }
-                Text(l10n["allow_horizontal_drag_desc"])
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Toggle(l10n["avoid_menu_bar_icons"], isOn: $avoidMenuBarIcons)
-                Text(l10n["avoid_menu_bar_icons_desc"])
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    Text(l10n["side_dock_drag_desc"])
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
                 Picker(l10n["display"], selection: displayChoiceSelection) {
                     let uuids = NSScreen.screens.map(ScreenDetector.displayUUID(for:))
                     Text(l10n["auto"]).tag(DisplayChoice.auto)
