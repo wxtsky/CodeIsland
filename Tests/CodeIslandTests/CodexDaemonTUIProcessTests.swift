@@ -108,6 +108,36 @@ final class CodexDaemonTUIProcessTests: XCTestCase {
         XCTAssertTrue(discovered.isDisjoint(with: [tui, daemon, ide]))
     }
 
+    /// 1.0.42 bound the card of every thread the daemon runs to the daemon,
+    /// and saved it so. Restored, such a card lets the daemon go, knows its
+    /// hooks come from it, and finds its TUI.
+    @MainActor
+    func testACardRestoredBoundToTheDaemonLooksForItsTUI() async throws {
+        defer { SessionPersistence.clear() }
+        let project = try folder("project")
+        let daemon = try await startCodex(
+            at: "home/.codex/packages/app-server-daemon/current/bin/codex",
+            arguments: ["app-server", "--listen", "unix://", "--analytics-default-enabled", "--managed-daemon"],
+            in: project
+        )
+        let tui = try await startCodex(at: "Caskroom/codex/0.173.0/bin/codex", in: project)
+        var saved = SessionSnapshot()
+        saved.source = "codex"
+        saved.cwd = project
+        saved.lastUserPrompt = "<prompt>"
+        saved.cliPid = daemon
+        saved.cliStartTime = ProcessTable.getProcessStartTime(daemon)
+        SessionPersistence.save(["codex-daemon-thread": saved])
+
+        let appState = AppState()
+        appState.restoreSessions()
+        XCTAssertNil(appState.sessions["codex-daemon-thread"]?.cliPid)
+        XCTAssertEqual(appState.sessions["codex-daemon-thread"]?.hooksFromAppServerDaemon, true)
+        await waitUntil("the restored card never watched its TUI") {
+            appState.sessions["codex-daemon-thread"]?.cliPid == tui
+        }
+    }
+
     /// The card watches the TUI, so it lives and ends with it.
     @MainActor
     func testACardTheDaemonFeedsWatchesItsTUI() async throws {

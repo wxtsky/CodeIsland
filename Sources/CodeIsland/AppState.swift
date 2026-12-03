@@ -1359,6 +1359,14 @@ final class AppState {
             exitingSessions.removeValue(forKey: sessionId)
             return
         }
+        // 1.0.42 took Codex's app-server daemon for the process of every
+        // thread it runs, and a card restored from its sessions file still
+        // names it: the card would watch a process that outlives every TUI,
+        // and tmux routing would look under it for the pane of the TUI that
+        // started it. Its hooks come from the daemon; it looks for its TUI.
+        if sessions[sessionId]?.source == "codex" {
+            unbindCodexAppServerDaemon(sessionId)
+        }
         let currentMonitor = processMonitor.watchedProcess(for: sessionId)
 
         // Primary: use PID from bridge (works for any CLI)
@@ -1421,6 +1429,18 @@ final class AppState {
                 self.monitorProcess(sessionId: sessionId, process: preferredProcess)
             }
         }
+    }
+
+    /// Clears a card's process when it is Codex's app-server daemon, and
+    /// marks the card's hooks as the daemon's. A process the card already
+    /// watches was checked before the watch began.
+    private func unbindCodexAppServerDaemon(_ sessionId: String) {
+        guard let pid = sessions[sessionId]?.cliPid,
+              processMonitor.watchedProcess(for: sessionId)?.pid != pid,
+              AgentProcessFinder.isCodexAppServerDaemon(pid) else { return }
+        sessions[sessionId]?.cliPid = nil
+        sessions[sessionId]?.cliStartTime = nil
+        sessions[sessionId]?.hooksFromAppServerDaemon = true
     }
 
     typealias CompletionStyle = CodeIslandCore.CompletionStyle
