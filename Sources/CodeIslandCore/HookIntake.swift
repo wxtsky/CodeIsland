@@ -543,6 +543,25 @@ public struct HookIntake {
             if effectiveSource == "cline" {
                 json["_ppid"] = 0
             }
+            // Grok Build 2.0 runs every session's agent and hooks in its
+            // background service: node under Grok's runtime folder, and the
+            // hook service it starts (`grok host-server`). The service is no
+            // session's process — it serves them all and outlives the TUI
+            // that started it — so tracked as one card's it would end that
+            // card when no session ended, and once launchd adopted it the
+            // orphan sweep would SIGTERM it with every Grok session in it
+            // (#332's pattern). Only a TUI that runs its hooks itself (Grok
+            // before 2.0) is named; otherwise none is, and Grok's discovery
+            // binds the session's TUI.
+            if effectiveSource == "grok" {
+                let sessionPID = CLIProcessResolver.grokSessionPID(ancestry: facts.ancestry) ?? 0
+                json["_ppid"] = sessionPID
+                if sessionPID > 0, sessionPID != immediateParentPID {
+                    json["_hook_ppid"] = immediateParentPID
+                } else {
+                    json.removeValue(forKey: "_hook_ppid")
+                }
+            }
             // Callers that know their process is not the agent's lifetime opt out. OpenCode 2
             // runs plugins in a shared background service that outlives the client that
             // spawned it: tracked as the CLI, it would be SIGTERMed as a "reparented orphan"

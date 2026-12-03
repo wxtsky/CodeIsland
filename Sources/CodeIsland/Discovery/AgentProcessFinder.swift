@@ -750,13 +750,34 @@ enum AgentProcessFinder {
         (candidatePids ?? ProcessTable.allProcessIds()).filter { pid in
             guard let path = executablePath(pid),
                   CLIProcessResolver.sourceMatchesExecutablePath(path, source: "grok") else { return false }
-            // Grok Build 2.0's `agent-host warm` shares the session binary
-            // but runs no session; matched by cwd it would claim one.
+            // Grok Build 2.0's background roles (`agent-host run`, the hook
+            // service `host-server`, the leader, `agent-host warm`) share the
+            // session binary but run no session; the service inherits the
+            // cwd of the TUI that started it, so matched by cwd one would
+            // claim a card.
             if let args = arguments(pid), CLIProcessResolver.isGrokBackgroundInvocation(args) {
                 return false
             }
             return true
         }
+    }
+
+    /// Grok Build 2.0's background service, which runs every Grok session's
+    /// agent and hooks: node under the Grok home's runtime folder or running
+    /// the service's script, or a Grok binary in a background role
+    /// (`CLIProcessResolver.isGrokBackgroundInvocation`). No session's
+    /// process, and never one to signal.
+    static func isGrokBackgroundProcess(
+        _ pid: pid_t,
+        executablePath: (pid_t) -> String? = { ProcessTable.executablePath(for: $0) },
+        arguments: (pid_t) -> [String]? = { ProcessTable.getProcessArgs($0) }
+    ) -> Bool {
+        guard let path = executablePath(pid) else { return false }
+        if CLIProcessResolver.isGrokRuntimePath(path) { return true }
+        let args = arguments(pid) ?? []
+        if CLIProcessResolver.isGrokServiceArguments(args) { return true }
+        return CLIProcessResolver.sourceMatchesExecutablePath(path, source: "grok")
+            && CLIProcessResolver.isGrokBackgroundInvocation(args)
     }
 
     private static func findMinimaxPids(candidatePids: [pid_t]? = nil) -> [pid_t] {

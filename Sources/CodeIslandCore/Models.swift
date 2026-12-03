@@ -206,19 +206,71 @@ public enum CLIProcessResolver {
         return home.hasPrefix(".grok") || home.hasPrefix("grok")
     }
 
-    /// `agent-host warm`: Grok Build 2.0's installer starts the unified binary
-    /// as `<binary> agent-host warm` to write the compile cache its daemon
-    /// reads at first start. It runs no session, so it is never one's process.
+    /// A Grok binary started for Grok's background service rather than for a
+    /// session (Grok Build 2.0.9's help): `agent-host run`, the service
+    /// itself from its bundle, and `agent-host warm`, the compile cache the
+    /// installer writes; the hook service the service starts over stdio,
+    /// `host-server` (`host stdio`); the shared leader that manages the
+    /// service (`leader …`, `agent leader`); the shared workspace and
+    /// Cursor's private worker (`workspace`, `worker`, `cursor-worker`).
+    /// The unified binary under its own name takes `warm` and `run`
+    /// directly. None of them runs a session: matched by cwd one would claim
+    /// a session's card, and the long-lived ones outlive the TUI that started
+    /// them, so once launchd adopted one the orphan sweep would SIGTERM it.
     public static func isGrokBackgroundInvocation(_ arguments: [String]) -> Bool {
         guard let program = arguments.first else { return false }
-        var rest = arguments.dropFirst()
-        let viaAgentHost = (program as NSString).lastPathComponent.lowercased().hasPrefix("agent-host")
-        if rest.first?.lowercased() == "agent-host" {
-            rest = rest.dropFirst()
-        } else if !viaAgentHost {
-            return false
+        let rest = arguments.dropFirst().map { $0.lowercased() }
+        guard let first = rest.first else { return false }
+        if (program as NSString).lastPathComponent.lowercased().hasPrefix("agent-host"),
+           first == "warm" || first == "run" {
+            return true
         }
-        return rest.first?.lowercased() == "warm"
+        if grokBackgroundSubcommands.contains(first) { return true }
+        return first == "agent" && rest.dropFirst().first == "leader"
+    }
+
+    static let grokBackgroundSubcommands: Set<String> = [
+        "agent-host", "host-server", "host", "leader", "workspace", "worker", "cursor-worker",
+    ]
+
+    /// Grok Build 2.0's background service runs on node, unpacked with its
+    /// scripts under the Grok home's `runtime/` folder
+    /// (`~/.grok/runtime/…/node/bin/node`).
+    public static func isGrokRuntimePath(_ path: String) -> Bool {
+        let components = path.lowercased().split(separator: "/")
+        return components.indices.dropFirst().contains { index in
+            components[index] == "runtime"
+                && (components[index - 1].hasPrefix(".grok") || components[index - 1].hasPrefix("grok"))
+        }
+    }
+
+    /// The service's own script, wherever its runtime was unpacked
+    /// (`…/host-dist/bin/xai-grok-agent-host.cjs`).
+    public static func isGrokServiceArguments(_ arguments: [String]) -> Bool {
+        arguments.contains { $0.lowercased().contains("xai-grok-agent-host") }
+    }
+
+    /// The Grok session's process for a hook, from its ancestry (nearest
+    /// first): a Grok TUI that runs its hooks itself, as Grok did before 2.0.
+    /// Nil when the hook ran in Grok Build 2.0's background service, which
+    /// runs every session's agent and hooks — its node process, or a Grok
+    /// binary in a background role (`isGrokBackgroundInvocation`) — or when
+    /// no Grok process is above it. The service is no session's process: it
+    /// serves them all and outlives the TUI that started it, and above it is
+    /// only that first TUI.
+    public static func grokSessionPID(ancestry: [HookIntake.Ancestor]) -> Int32? {
+        for ancestor in ancestry {
+            let path = ancestor.executablePath ?? ""
+            if isGrokRuntimePath(path) { return nil }
+            if sourceMatchesExecutablePath(path, source: "grok") {
+                return isGrokBackgroundInvocation(ancestor.arguments()) ? nil : ancestor.pid
+            }
+            if (path as NSString).lastPathComponent.lowercased() == "node",
+               isGrokServiceArguments(ancestor.arguments()) {
+                return nil
+            }
+        }
+        return nil
     }
 
     /// When the caller passed `--source cursor` or `--source qoder` but the

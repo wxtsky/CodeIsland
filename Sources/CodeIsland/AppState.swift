@@ -1003,10 +1003,10 @@ final class AppState {
     /// parent left (`SessionProcessMonitor.isReparentedOrphan`) is SIGTERMed.
     /// Never one running Claude Code's binary as anything but its CLI — a
     /// grep its shell ran, its terminal host or a spare worker its own
-    /// supervisor reaps — nor TRAE CLI 2.0's shared app-server or Codex's
-    /// app-server daemon, which run conversations from several terminals and
-    /// outlive the TUI that started them, however the process came to be
-    /// watched.
+    /// supervisor reaps — nor TRAE CLI 2.0's shared app-server, Codex's
+    /// app-server daemon or Grok Build 2.0's background service, which run
+    /// conversations from several terminals and outlive the TUI that started
+    /// them, however the process came to be watched.
     nonisolated static func shouldTerminateOrphanedProcess(
         session: SessionSnapshot?,
         pid: pid_t,
@@ -1020,6 +1020,9 @@ final class AppState {
             return false
         }
         if AgentProcessFinder.isCodexAppServerDaemon(pid, executablePath: executablePath, arguments: arguments) {
+            return false
+        }
+        if AgentProcessFinder.isGrokBackgroundProcess(pid, executablePath: executablePath, arguments: arguments) {
             return false
         }
         guard let session else { return true }

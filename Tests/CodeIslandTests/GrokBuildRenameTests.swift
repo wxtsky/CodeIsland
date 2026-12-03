@@ -113,7 +113,8 @@ final class GrokBuildRenameTests: XCTestCase {
                        "a prompt that happens to be \"warm\" starts a session")
         XCTAssertFalse(CLIProcessResolver.isGrokBackgroundInvocation(["grok"]))
         XCTAssertFalse(CLIProcessResolver.isGrokBackgroundInvocation([binary]))
-        XCTAssertFalse(CLIProcessResolver.isGrokBackgroundInvocation([binary, "agent-host"]))
+        XCTAssertTrue(CLIProcessResolver.isGrokBackgroundInvocation([binary, "agent-host"]),
+                      "the agent-host commands are the background service's")
         XCTAssertFalse(CLIProcessResolver.isGrokBackgroundInvocation([]))
 
         let paths: [pid_t: String] = [
@@ -134,5 +135,67 @@ final class GrokBuildRenameTests: XCTestCase {
             ),
             [10]
         )
+    }
+
+    // MARK: - Grok Build 2.0's background service
+
+    private let runtimeNode = "/Users/test/.grok/runtime/2.0.9-macos-aarch64/node/bin/node"
+    private let serviceScript = "/Users/test/.grok/runtime/2.0.9-macos-aarch64/host-dist/bin/xai-grok-agent-host.cjs"
+    private let unifiedBinary = "/Users/test/.grok/downloads/agent-host-2.0.9-macos-aarch64"
+
+    /// The service inherits the cwd of the TUI that started it, so a cwd
+    /// match must not land on its Grok-binary roles.
+    func testTheServicesProcessesAreNoSessionsProcess() {
+        let paths: [pid_t: String] = [
+            20: unifiedBinary, 21: unifiedBinary, 22: unifiedBinary, 23: unifiedBinary, 24: runtimeNode,
+        ]
+        let args: [pid_t: [String]] = [
+            20: ["grok"],
+            21: [unifiedBinary, "host-server"],
+            22: ["grok", "agent-host", "run", "--bundle", "/Users/test/.grok/runtime/2.0.9-macos-aarch64"],
+            23: ["grok", "leader", "worker", "start"],
+            24: [runtimeNode, serviceScript],
+        ]
+        XCTAssertEqual(
+            AgentProcessFinder.findGrokPids(
+                candidatePids: [20, 21, 22, 23, 24],
+                executablePath: { paths[$0] },
+                arguments: { args[$0] }
+            ),
+            [20]
+        )
+        for pid: pid_t in [21, 22, 23, 24] {
+            XCTAssertTrue(AgentProcessFinder.isGrokBackgroundProcess(pid, executablePath: { paths[$0] }, arguments: { args[$0] }), "\(pid)")
+        }
+        XCTAssertFalse(AgentProcessFinder.isGrokBackgroundProcess(20, executablePath: { paths[$0] }, arguments: { args[$0] }))
+    }
+
+    /// Once the TUI that started it quits, launchd adopts the service: the
+    /// orphan sweep never signals it, whatever card watched it, while a TUI
+    /// whose terminal closed still goes.
+    func testTheOrphanSweepNeverSignalsTheService() {
+        var grok = SessionSnapshot()
+        grok.source = "grok"
+        let service: [(path: String, argv: [String])] = [
+            (runtimeNode, [runtimeNode, serviceScript]),
+            ("/opt/grok-runtime/node/bin/node", ["node", "/opt/grok-runtime/host-dist/bin/xai-grok-agent-host.cjs"]),
+            (unifiedBinary, [unifiedBinary, "host-server"]),
+            (unifiedBinary, ["grok", "agent-host", "run"]),
+        ]
+        for process in service {
+            for session in [grok, nil] as [SessionSnapshot?] {
+                XCTAssertFalse(
+                    AppState.shouldTerminateOrphanedProcess(
+                        session: session, pid: 4242,
+                        executablePath: { _ in process.path }, arguments: { _ in process.argv }
+                    ),
+                    "\(process.argv) watched for \(session?.source ?? "a card that is gone")"
+                )
+            }
+        }
+        XCTAssertTrue(AppState.shouldTerminateOrphanedProcess(
+            session: grok, pid: 4242,
+            executablePath: { _ in self.unifiedBinary }, arguments: { _ in ["grok"] }
+        ))
     }
 }
