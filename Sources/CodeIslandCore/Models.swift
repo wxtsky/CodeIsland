@@ -390,11 +390,12 @@ public enum CLIProcessResolver {
     /// so their hooks can fire from it, and it outlives the TUI that started
     /// it: a `traex` with an `app-server` argument is never one session's
     /// process. Any position counts; a TUI misread as one only goes untracked.
+    ///
+    /// The subcommand has that one spelling: Codex's CLI, which traex derives
+    /// from, gives it no alias, and Codex's daemon starts its server as
+    /// `app-server --listen unix://`. Any other word is a prompt to the TUI.
     public static func isTraeCliAppServer(arguments: [String]) -> Bool {
-        arguments.dropFirst().contains { argument in
-            let word = argument.lowercased()
-            return word == "app-server" || word == "app_server" || word == "appserver"
-        }
+        arguments.dropFirst().contains("app-server")
     }
 
     /// The bundle id of ChatGPT's helper apps: in ChatGPT 26.1120

@@ -129,6 +129,24 @@ final class TraeCLIProcessMatchingTests: XCTestCase {
         XCTAssertEqual(found, [2])
     }
 
+    /// `app-server` is the subcommand's one spelling: Codex's CLI, which traex
+    /// derives from, gives it no alias, and its daemon starts the server as
+    /// `app-server --listen unix://`. Any other word is a prompt, so
+    /// `traex app_server` is a TUI, and its session's process.
+    func testOnlyTheAppServerSubcommandMarksTheServer() {
+        let servers = [
+            daemonArgv,
+            [v2DaemonLayout, "app-server", "--listen", "unix://"],
+            [v2, "app-server", "--listen", "stdio://"],
+        ]
+        for server in servers {
+            XCTAssertTrue(CLIProcessResolver.isTraeCliAppServer(arguments: server), server.joined(separator: " "))
+        }
+        for prompt in ["app_server", "appserver", "App-Server", "fix the app-server tests"] {
+            XCTAssertFalse(CLIProcessResolver.isTraeCliAppServer(arguments: [v2, prompt]), prompt)
+        }
+    }
+
     /// A conversation the shared server runs fires its hooks from the server.
     /// Its card then tracks no process (the island looks for the TUI by
     /// working directory), not the server, and never the TUI that started
