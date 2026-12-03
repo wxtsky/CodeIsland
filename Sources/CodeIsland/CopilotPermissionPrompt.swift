@@ -50,14 +50,21 @@ enum CopilotPermissionPrompt {
     /// again (`session.resume` has none, session-events.d.ts of 1.0.119), so
     /// one resumed on a newer CLI keeps the version it started on. Nil when
     /// the id can't be a directory of that folder, or there is no such event.
+    ///
+    /// This runs on the main actor, for a hook: the file is opened without
+    /// following a symlink or waiting on a FIFO, and read only when it is a
+    /// regular file, so nothing left at the path can hold the island.
     static func sessionVersion(
         sessionId: String,
         home: String = FileManager.default.homeDirectoryForCurrentUser.path
     ) -> String? {
         guard !sessionId.isEmpty, !sessionId.contains("/"), !sessionId.hasPrefix(".") else { return nil }
         let path = "\(home)/.copilot/session-state/\(sessionId)/events.jsonl"
-        guard let handle = FileHandle(forReadingAtPath: path) else { return nil }
-        defer { try? handle.close() }
+        let fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else { return nil }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return nil }
         // The first event is a few hundred bytes; a line past this is no
         // session.start of Copilot's.
         guard let head = try? handle.read(upToCount: 65_536) else { return nil }

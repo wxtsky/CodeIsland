@@ -4,6 +4,16 @@ import XCTest
 /// Which Copilot CLI's `permission_prompt` the island believes, and where
 /// it reads a session's version.
 final class CopilotPermissionPromptTests: XCTestCase {
+    /// What a read on another thread found.
+    private final class VersionRead: @unchecked Sendable {
+        private let lock = NSLock()
+        private var found: String?
+        var version: String? {
+            get { lock.lock(); defer { lock.unlock() }; return found }
+            set { lock.lock(); found = newValue; lock.unlock() }
+        }
+    }
+
     private var home: URL!
 
     override func setUpWithError() throws {
@@ -54,6 +64,46 @@ final class CopilotPermissionPromptTests: XCTestCase {
         XCTAssertNil(CopilotPermissionPrompt.sessionVersion(sessionId: "no-version", home: home.path))
         try writeEvents("not-json", ["copilot"])
         XCTAssertNil(CopilotPermissionPrompt.sessionVersion(sessionId: "not-json", home: home.path))
+    }
+
+    /// Read on the main actor, for a hook: a FIFO left at the path, a
+    /// folder, or a symlink reads as no version, at once, instead of holding
+    /// the island until someone writes to it.
+    func testWhatIsNoRegularFileReadsNothingAndNeverWaits() throws {
+        let sessions = home.appendingPathComponent(".copilot/session-state")
+        let fifoFolder = sessions.appendingPathComponent("fifo")
+        try FileManager.default.createDirectory(at: fifoFolder, withIntermediateDirectories: true)
+        let fifo = fifoFolder.appendingPathComponent("events.jsonl").path
+        XCTAssertEqual(mkfifo(fifo, 0o600), 0)
+        let homePath = home.path
+        let read = VersionRead()
+        let returned = expectation(description: "the read returned")
+        DispatchQueue.global().async {
+            read.version = CopilotPermissionPrompt.sessionVersion(sessionId: "fifo", home: homePath)
+            returned.fulfill()
+        }
+        if XCTWaiter().wait(for: [returned], timeout: 2) != .completed {
+            // Let the read that waits go before failing: a writer comes and goes.
+            let writer = open(fifo, O_WRONLY | O_NONBLOCK)
+            if writer >= 0 { close(writer) }
+            XCTFail("reading the FIFO waited for a writer")
+        }
+        XCTAssertNil(read.version)
+
+        try FileManager.default.createDirectory(
+            at: sessions.appendingPathComponent("folder/events.jsonl"), withIntermediateDirectories: true
+        )
+        XCTAssertNil(CopilotPermissionPrompt.sessionVersion(sessionId: "folder", home: homePath))
+
+        try writeEvents("real", [#"{"type":"session.start","data":{"copilotVersion":"1.0.119"}}"#])
+        let linkFolder = sessions.appendingPathComponent("link")
+        try FileManager.default.createDirectory(at: linkFolder, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(
+            atPath: linkFolder.appendingPathComponent("events.jsonl").path,
+            withDestinationPath: sessions.appendingPathComponent("real/events.jsonl").path
+        )
+        XCTAssertEqual(CopilotPermissionPrompt.sessionVersion(sessionId: "real", home: homePath), "1.0.119")
+        XCTAssertNil(CopilotPermissionPrompt.sessionVersion(sessionId: "link", home: homePath))
     }
 
     /// The id comes from the hook's payload: never a path out of the folder.
