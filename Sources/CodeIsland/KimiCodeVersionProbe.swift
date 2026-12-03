@@ -11,10 +11,12 @@ import Foundation
 enum KimiCodeVersionProbe {
     /// Whether a probe may read a binary afresh. A native build is ~130 MB,
     /// too much to read on the main thread (the Hooks settings page checks
-    /// and reinstalls from there), so there it keeps to what an earlier probe
-    /// read, even if the file changed since. The launch install and the hook
-    /// repair pass (every five minutes, and on an app switch at most once a
-    /// minute: `AppDelegate.checkAndRepairHooks`) read off the main thread.
+    /// and reinstalls from there), so there a build counts as an earlier
+    /// probe read it, and only while it is still that file: one changed
+    /// since, or never read, makes the version unknown until a probe off the
+    /// main thread reads it. The launch install and the hook repair pass
+    /// (every five minutes, and on an app switch at most once a minute:
+    /// `AppDelegate.checkAndRepairHooks`) read off the main thread.
     enum Reading {
         case whenChanged
         case cachedOnly
@@ -31,9 +33,10 @@ enum KimiCodeVersionProbe {
     /// build (`~/.kimi-code/bin/kimi` and other `kimi` commands), the npm
     /// package `@moonshot-ai/kimi-code` (npm, pnpm, bun, yarn, Homebrew's
     /// formula, node version managers) and Kimi Code Desktop. Nil when none
-    /// is found, or when a copy that is surely Kimi Code (the native build in
-    /// its own folder, a package by that name) can't be read: then nobody
-    /// knows which hooks it takes.
+    /// is found, when a copy that is surely Kimi Code (the native build in
+    /// its own folder, a package by that name) can't be read, or when a
+    /// `kimi` isn't read as it is now (on the main thread, changed since):
+    /// then nobody knows which hooks it takes.
     static func lowestInstalledVersion(
         home: String = NSHomeDirectory(),
         searchPath: String? = ProcessInfo.processInfo.environment["PATH"],
@@ -61,14 +64,20 @@ enum KimiCodeVersionProbe {
                 guard addPackage(root) else { return nil }
                 continue
             }
-            let version = cachedVersion(of: command, readAfresh: reading == .whenChanged, read: { versionInBinary(atPath: $0) })
-            if let version {
+            switch fileReading(of: command, readAfresh: reading == .whenChanged, read: { versionInBinary(atPath: $0) }) {
+            case .version(let version):
                 versions.append(version)
-            } else if command == ownBuild {
+            case .unknown:
+                // Replaced since it was read, by an older Kimi Code maybe:
+                // its last reading could name a hook the new copy refuses.
                 return nil
+            case .noVersion where command == ownBuild:
+                return nil
+            case .noVersion:
+                // Another `kimi` without Kimi Code's build info is not Kimi
+                // Code (kimi-cli's Python launcher, say).
+                break
             }
-            // Another `kimi` without Kimi Code's build info is not Kimi Code
-            // (kimi-cli's Python launcher, say).
         }
 
         for folder in moduleFolders(home: home, prefixes: prefixes, fileManager: fm) {
@@ -291,20 +300,43 @@ enum KimiCodeVersionProbe {
     private static var cache: [String: Entry] = [:]
     private static let cacheLock = NSLock()
 
-    /// The version read from `path`, read again only when its size or
-    /// modification time changed. Without `readAfresh` the last reading
-    /// stands, current or not, and a file never read gives nil.
-    static func cachedVersion(of path: String, readAfresh: Bool = true, read: (String) -> String?) -> String? {
-        guard let stamp = stamp(of: path) else { return nil }
+    /// What a probe knows of the version one file carries.
+    enum FileReading: Equatable {
+        /// Read as the file is now: this version.
+        case version(String)
+        /// Read as the file is now: none.
+        case noVersion
+        /// Not read as the file is now (changed since, or never read, where
+        /// it may not be read), or gone.
+        case unknown
+
+        init(_ version: String?) {
+            self = version.map { .version($0) } ?? .noVersion
+        }
+    }
+
+    /// The version in `path`, read again only when its size or modification
+    /// time changed. Without `readAfresh` a reading counts only while the
+    /// file is the one it was read from: a file changed since, or never
+    /// read, is `.unknown`, since the copy that replaced it may be older.
+    static func fileReading(of path: String, readAfresh: Bool = true, read: (String) -> String?) -> FileReading {
+        guard let stamp = stamp(of: path) else { return .unknown }
         cacheLock.lock()
         let entry = cache[path]
         cacheLock.unlock()
-        if let entry, entry.stamp == stamp { return entry.version }
-        guard readAfresh else { return entry?.version }
+        if let entry, entry.stamp == stamp { return FileReading(entry.version) }
+        guard readAfresh else { return .unknown }
         let version = read(path)
         cacheLock.lock()
         cache[path] = Entry(stamp: stamp, version: version)
         cacheLock.unlock()
+        return FileReading(version)
+    }
+
+    /// The version `fileReading(of:readAfresh:read:)` gives; nil for none or
+    /// unknown.
+    static func cachedVersion(of path: String, readAfresh: Bool = true, read: (String) -> String?) -> String? {
+        guard case .version(let version) = fileReading(of: path, readAfresh: readAfresh, read: read) else { return nil }
         return version
     }
 

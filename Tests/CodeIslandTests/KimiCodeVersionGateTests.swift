@@ -305,19 +305,56 @@ final class KimiCodeVersionGateTests: XCTestCase {
         XCTAssertEqual(KimiCodeVersionProbe.cachedVersion(of: path, read: read), "0.14.0")
     }
 
-    /// On the main thread a native build is not read: the last reading
-    /// stands until a probe off the main thread reads it again.
-    func testTheMainThreadKeepsToWhatWasRead() throws {
+    /// On the main thread a native build is not read: a reading counts only
+    /// while the build is the file it was read from. A Reinstall clicked
+    /// after an older Kimi Code went in over a newer one would otherwise
+    /// write a hook the older one refuses.
+    func testTheMainThreadCountsABuildOnlyAsItWasRead() throws {
+        let fm = FileManager.default
         let root = try makeRoot()
         let home = root + "/home"
         let build = home + "/.kimi-code/bin/kimi"
+        let when = Date(timeIntervalSince1970: 1_780_000_000)
         try writeBuild(build, version: "0.14.0")
+        try fm.setAttributes([.modificationDate: when], ofItemAtPath: build)
         XCTAssertNil(probe(home: home, reading: .cachedOnly), "never read: unknown")
         XCTAssertEqual(probe(home: home, reading: .whenChanged), "0.14.0")
+        XCTAssertEqual(probe(home: home, reading: .cachedOnly), "0.14.0", "the build it read")
 
-        try writeBuild(build, version: "2.8.1")
-        XCTAssertEqual(probe(home: home, reading: .cachedOnly), "0.14.0")
-        XCTAssertEqual(probe(home: home, reading: .whenChanged), "2.8.1")
-        XCTAssertEqual(probe(home: home, reading: .cachedOnly), "2.8.1")
+        // 0.13.1 installed over it: the same size, a later time.
+        try writeBuild(build, version: "0.13.1")
+        try fm.setAttributes([.modificationDate: when.addingTimeInterval(60)], ofItemAtPath: build)
+        let unread = KimiCodeVersionProbe.fileReading(of: build, readAfresh: false) { _ in
+            XCTFail("a build read on the main thread")
+            return nil
+        }
+        XCTAssertEqual(unread, .unknown)
+        XCTAssertNil(probe(home: home, reading: .cachedOnly), "changed since: unknown, not the 0.14.0 it was")
+        XCTAssertEqual(ownEvents(probe(home: home, reading: .cachedOnly)), ["StopFailure"], "what every Kimi Code takes")
+
+        XCTAssertEqual(probe(home: home, reading: .whenChanged), "0.13.1")
+        XCTAssertEqual(probe(home: home, reading: .cachedOnly), "0.13.1")
+    }
+
+    /// A native build elsewhere (KIMI_INSTALL_DIR set to a folder on the
+    /// PATH) changed since it was read is not taken for kimi-cli's launcher
+    /// on the main thread, which would leave the newer copies to decide.
+    func testAKimiChangedElsewhereIsUnknownOnTheMainThread() throws {
+        let fm = FileManager.default
+        let root = try makeRoot()
+        let home = root + "/home"
+        let bin = root + "/tools/bin"
+        let prefix = root + "/opt/homebrew"
+        let when = Date(timeIntervalSince1970: 1_780_000_000)
+        try writePackage(in: prefix + "/lib/node_modules", version: "2.8.1")
+        try writeBuild(bin + "/kimi", version: "0.14.0")
+        try fm.setAttributes([.modificationDate: when], ofItemAtPath: bin + "/kimi")
+        XCTAssertEqual(probe(home: home, searchPath: bin, prefixes: [prefix]), "0.14.0")
+        XCTAssertEqual(probe(home: home, searchPath: bin, prefixes: [prefix], reading: .cachedOnly), "0.14.0")
+
+        try writeBuild(bin + "/kimi", version: "0.13.1")
+        try fm.setAttributes([.modificationDate: when.addingTimeInterval(60)], ofItemAtPath: bin + "/kimi")
+        XCTAssertNil(probe(home: home, searchPath: bin, prefixes: [prefix], reading: .cachedOnly))
+        XCTAssertEqual(probe(home: home, searchPath: bin, prefixes: [prefix]), "0.13.1")
     }
 }
