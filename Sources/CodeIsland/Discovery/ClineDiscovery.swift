@@ -79,18 +79,19 @@ enum ClineDiscovery {
                   !row.isSubagent,
                   unfinishedStatuses.contains(row.status) else { return nil }
             if let pid = row.pid, pid > 0, !isLive(pid) { return nil }
-            let isDesktopApps = row.source == "desktop"
-            if isDesktopApps {
-                // Asked once a scan, and only when the app has a session.
-                let runs = desktopAppRuns ?? desktopAppIsRunning()
-                desktopAppRuns = runs
-                if !runs { return nil }
-            }
             let messagesPath = row.messagesPath
                 ?? "\(dataRoot)/sessions/\(row.sessionId)/\(row.sessionId).messages.json"
             let messagesModified = (try? fm.attributesOfItem(atPath: messagesPath))?[.modificationDate] as? Date
             guard let modifiedAt = [row.updatedAt, messagesModified].compactMap({ $0 }).max(),
                   now.timeIntervalSince(modifiedAt) < freshness else { return nil }
+            let isDesktopApps = row.source == "desktop"
+            if isDesktopApps {
+                // Asked once a scan, and only when the app has a session
+                // that would be shown: one that is current.
+                let runs = desktopAppRuns ?? desktopAppIsRunning()
+                desktopAppRuns = runs
+                if !runs { return nil }
+            }
             return DiscoveredSession(
                 sessionId: row.sessionId,
                 cwd: row.cwd,

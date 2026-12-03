@@ -194,6 +194,19 @@ final class ClineV4Tests: XCTestCase {
         XCTAssertEqual(asked, 0)
     }
 
+    /// Whether the app runs is asked only for a session that would be shown:
+    /// a desktop session too old to count asks nothing.
+    func testAStaleDesktopSessionDoesNotAskWhetherTheAppRuns() throws {
+        try makeStore([("desktop", "desktop", 102, "running", false, now.addingTimeInterval(-3600))])
+        var asked = 0
+        let found = ClineDiscovery.findActiveSDKSessions(
+            dataRoot: dataRoot, now: now, isLive: { _ in true },
+            desktopAppIsRunning: { asked += 1; return true }, fm: fm
+        )
+        XCTAssertTrue(found.isEmpty)
+        XCTAssertEqual(asked, 0)
+    }
+
     /// A session whose row hasn't moved still counts while its messages do.
     func testAMessagesFileWrittenLatelyKeepsASessionCurrent() throws {
         try makeStore([("long-turn", "cli", 101, "running", false, now.addingTimeInterval(-3600))])
