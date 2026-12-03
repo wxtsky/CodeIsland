@@ -1058,9 +1058,11 @@ enum AgentProcessFinder {
         return CLIProcessResolver.isCodexAppServerDaemon(arguments: args)
     }
 
-    /// The processes in `cwd` that can be the terminal side of a thread
-    /// Codex's app-server daemon runs (`CLIProcessResolver.isCodexThreadClient`):
-    /// what a card whose hooks come from the daemon (`_ppid` 0) watches.
+    /// The processes that can be the terminal side of a thread Codex's
+    /// app-server daemon runs (`CLIProcessResolver.isCodexThreadClient`) in
+    /// `cwd`: launched there, or pointed there by `-C`, and never one with
+    /// `--worktree` (`CLIProcessResolver.codexThreadFolder`). What a card
+    /// whose hooks come from the daemon (`_ppid` 0) watches.
     /// Homebrew's cask, the standalone package, cargo, and npm on a Node with
     /// `process.execve` all run the native binary, which `findCodexProcesses`
     /// doesn't match; an older Node's launcher runs it as a child, found here
@@ -1080,9 +1082,10 @@ enum AgentProcessFinder {
             guard let path = executablePath(pid),
                   CLIProcessResolver.sourceMatchesExecutablePath(path, source: "codex"),
                   !isCodexExecutablePath(path),
-                  workingDirectory(pid) == cwd,
                   let args = arguments(pid),
-                  CLIProcessResolver.isCodexThreadClient(executablePath: path, arguments: args) else {
+                  CLIProcessResolver.isCodexThreadClient(executablePath: path, arguments: args),
+                  let launchFolder = workingDirectory(pid),
+                  CLIProcessResolver.codexThreadFolder(arguments: args, launchFolder: launchFolder) == cwd else {
                 return false
             }
             if isBundledCodexCLIPath(path),

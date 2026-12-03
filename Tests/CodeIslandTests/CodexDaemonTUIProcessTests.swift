@@ -108,6 +108,40 @@ final class CodexDaemonTUIProcessTests: XCTestCase {
         XCTAssertTrue(discovered.isDisjoint(with: [tui, daemon, ide]))
     }
 
+    /// Codex never changes its own folder: a TUI started with `-C` is found
+    /// where its thread runs, not where it was started, and one started with
+    /// `--worktree` in neither.
+    func testATUIIsFoundWhereItsThreadRunsNotWhereItWasStarted() async throws {
+        let launch = try folder("launch")
+        let project = try folder("project")
+        let other = try folder("other")
+        let pointed = try await startCodex(at: "Caskroom/codex/0.173.0/bin/codex",
+                                           arguments: ["-C", project], in: launch)
+        let relative = try await startCodex(at: "Caskroom/codex/0.173.0/bin/codex",
+                                            arguments: ["--cd=../other"], in: launch)
+        _ = try await startCodex(at: "Caskroom/codex/0.173.0/bin/codex", arguments: ["--worktree"], in: launch)
+        _ = try await startCodex(at: "Caskroom/codex/0.173.0/bin/codex",
+                                 arguments: ["-C", project, "--worktree"], in: launch)
+        XCTAssertEqual(AgentProcessFinder.findCodexThreadClientPids(inCwd: project), [pointed])
+        XCTAssertEqual(AgentProcessFinder.findCodexThreadClientPids(inCwd: other), [relative])
+        XCTAssertEqual(AgentProcessFinder.findCodexThreadClientPids(inCwd: launch), [])
+    }
+
+    /// Two `codex --worktree` and a plain `codex` started in one repo: the
+    /// worktree TUIs don't make the plain card's folder ambiguous.
+    @MainActor
+    func testWorktreeTUIsLeaveTheFolderTheyStartedInToItsOwnTUI() async throws {
+        let repo = try folder("repo")
+        _ = try await startCodex(at: "Caskroom/codex/0.173.0/bin/codex", arguments: ["--worktree"], in: repo)
+        _ = try await startCodex(at: "Caskroom/codex/0.173.0/bin/codex", arguments: ["--worktree"], in: repo)
+        let plain = try await startCodex(at: "Caskroom/codex/0.173.0/bin/codex", in: repo)
+        let appState = AppState()
+        appState.handleEvent(try daemonHook(session: "codex-repo-thread", cwd: repo))
+        await waitUntil("the card never watched its TUI") {
+            appState.sessions["codex-repo-thread"]?.cliPid == plain
+        }
+    }
+
     /// 1.0.42 bound the card of every thread the daemon runs to the daemon,
     /// and saved it so. Restored, such a card lets the daemon go, knows its
     /// hooks come from it, and finds its TUI.

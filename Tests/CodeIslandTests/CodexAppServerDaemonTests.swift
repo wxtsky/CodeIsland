@@ -240,6 +240,31 @@ final class CodexAppServerDaemonTests: XCTestCase {
         }
     }
 
+    /// Codex never changes its own folder: a TUI's thread runs where it was
+    /// launched, or where `-C` points, resolved as Codex resolves it. One
+    /// started with `--worktree` runs in a worktree no argument names.
+    func testATUIsThreadRunsInItsLaunchFolderOrWhereItsCdPoints() {
+        let launch = "/Users/u/repo"
+        func folder(_ argv: [String]) -> String? {
+            CLIProcessResolver.codexThreadFolder(arguments: argv, launchFolder: launch)
+        }
+        XCTAssertEqual(folder(["codex"]), launch)
+        XCTAssertEqual(folder(["codex", "fix the failing tests"]), launch)
+        XCTAssertEqual(folder(["codex", "-C", "/Users/u/other"]), "/Users/u/other")
+        XCTAssertEqual(folder(["codex", "--cd", "sub/dir/"]), "/Users/u/repo/sub/dir")
+        XCTAssertEqual(folder(["codex", "--cd=../other/./x"]), "/Users/u/other/x")
+        XCTAssertEqual(folder(["codex", "-C../other"]), "/Users/u/other")
+        XCTAssertEqual(folder(["codex", "-C=/tmp//work/.."]), "/tmp")
+        XCTAssertEqual(folder(["codex", "-c", "model=\"o3\"", "-C", "../../.."]), "/")
+        XCTAssertEqual(folder(["codex", "resume", "--last", "-C", "/Users/u/other"]), "/Users/u/other")
+        XCTAssertEqual(folder(["codex", "exec", "run the tests", "--cd", "/Users/u/other"]), "/Users/u/other")
+        // After `--`, it is the prompt.
+        XCTAssertEqual(folder(["codex", "--", "-C", "/Users/u/other"]), launch)
+        XCTAssertNil(folder(["codex", "--worktree"]))
+        XCTAssertNil(folder(["codex", "-C", "/Users/u/other", "--worktree", "start on the bug"]))
+        XCTAssertNil(folder(["codex", "fork", "--worktree", "019a-thread"]))
+    }
+
     /// In a card's folder, the finder sees a native TUI, and an older Node's
     /// launcher's `codex` child in place of the launcher. It passes over the
     /// daemon, an IDE's app-server, `login`, and every `codex` the daemon
@@ -264,6 +289,11 @@ final class CodexAppServerDaemonTests: XCTestCase {
             41: Running(path: npm, argv: [npm], cwd: project, parent: 40),
             50: Running(path: brew, argv: ["codex", "resume", "--last"], cwd: "/work/other", parent: 9),
             60: Running(path: brew, argv: ["codex", "login"], cwd: project, parent: 9),
+            // Started elsewhere and pointed here; started here, but pointed
+            // elsewhere or at a new worktree.
+            70: Running(path: brew, argv: ["codex", "-C", project], cwd: "/Users/u", parent: 9),
+            71: Running(path: brew, argv: ["codex", "--cd", "/work/other"], cwd: project, parent: 9),
+            72: Running(path: brew, argv: ["codex", "--worktree"], cwd: project, parent: 9),
         ]
         let found = AgentProcessFinder.findCodexThreadClientPids(
             inCwd: project,
@@ -273,7 +303,7 @@ final class CodexAppServerDaemonTests: XCTestCase {
             workingDirectory: { table[$0]?.cwd },
             parentPid: { table[$0]?.parent }
         )
-        XCTAssertEqual(found, [10, 41])
+        XCTAssertEqual(found, [10, 41, 70])
     }
 
     /// A card the daemon feeds takes a TUI in its folder only when the folder

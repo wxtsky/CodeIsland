@@ -624,6 +624,45 @@ public enum CLIProcessResolver {
         return !codexNonClientSubcommands.contains(subcommand)
     }
 
+    /// The folder a `codex` launched in `launchFolder` runs its thread in,
+    /// as Codex 0.173 resolves it (core/src/config/mod.rs): `-C`/`--cd DIR`,
+    /// against the launch folder when relative, made lexically normal
+    /// (utils/absolute-path/src/absolutize.rs); otherwise the launch folder,
+    /// as Codex never changes its own. Nil for `--worktree`: the thread runs
+    /// in a new managed worktree that no argument names. Not seen here: a
+    /// thread moved by `/cd` or `/worktree`, or a resume that goes back to
+    /// the session's own folder.
+    public static func codexThreadFolder(arguments: [String], launchFolder: String) -> String? {
+        var folder: String?
+        var index = 1
+        while index < arguments.count, arguments[index] != "--" {
+            let argument = arguments[index]
+            index += 1
+            if argument == "--worktree" { return nil }
+            if argument == "-C" || argument == "--cd" {
+                if index < arguments.count { folder = arguments[index] }
+                index += 1
+            } else if argument.hasPrefix("--cd=") {
+                folder = String(argument.dropFirst("--cd=".count))
+            } else if argument.hasPrefix("-C=") {
+                folder = String(argument.dropFirst("-C=".count))
+            } else if argument.hasPrefix("-C") {
+                folder = String(argument.dropFirst("-C".count))
+            }
+        }
+        guard let folder else { return launchFolder }
+        var components: [Substring] = []
+        for component in (folder.hasPrefix("/") ? folder : launchFolder + "/" + folder).split(separator: "/") {
+            if component == "." { continue }
+            if component == ".." {
+                if !components.isEmpty { components.removeLast() }
+                continue
+            }
+            components.append(component)
+        }
+        return "/" + components.joined(separator: "/")
+    }
+
     /// Walk the process ancestry and return the first known CLI source whose binary
     /// appears along the chain. Used when a hook event reaches the bridge without a
     /// `--source` tag (e.g. omo plugin firing Claude hooks from inside OpenCode), so
