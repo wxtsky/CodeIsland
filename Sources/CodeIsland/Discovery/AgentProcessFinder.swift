@@ -365,14 +365,25 @@ enum AgentProcessFinder {
         )
     }
 
-    static func findFactoryPids(candidatePids: [pid_t]? = nil) -> [pid_t] {
+    /// The Factory App (whatever its main executable is called; it was
+    /// Electron) and its helpers, and the Droid CLI: the install script's
+    /// ~/.local/bin/droid, or Homebrew's droid cask
+    /// (…/Caskroom/droid/<version>/droid).
+    static func findFactoryPids(
+        candidatePids: [pid_t]? = nil,
+        executablePath: (pid_t) -> String? = { ProcessTable.executablePath(for: $0) },
+        arguments: (pid_t) -> [String]? = { ProcessTable.getProcessArgs($0) }
+    ) -> [pid_t] {
         findPids(
             matchingPathSubstrings: [
-                "/factory.app/contents/macos/electron",
+                "/factory.app/contents/macos/",
                 "/factory.app/contents/frameworks/factory helper",
                 "/.local/bin/droid",
+                "/caskroom/droid/",
             ],
-            candidatePids: candidatePids
+            candidatePids: candidatePids,
+            executablePath: executablePath,
+            arguments: arguments
         )
     }
 

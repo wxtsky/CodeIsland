@@ -916,6 +916,11 @@ public struct SessionSnapshot: Equatable, Sendable {
         "com.aliyun.lingma.ide": "Qoder CN IDE",
         // QoderWork (`QoderWork.app`, 0.9.18 Info.plist).
         "com.qoder.work": "QoderWork",
+        // Factory App: ai.factory.desktop, earlier builds com.electron.factory
+        // (the Homebrew factory cask's zap list, 1.25.0). com.factory.app,
+        // which nothing has used, stays for any session saved with it.
+        "ai.factory.desktop": "Factory",
+        "com.electron.factory": "Factory",
         "com.factory.app": "Factory",
         "com.tencent.codebuddy": "CodeBuddy",
         // CodeBuddy CN (`CodeBuddy CN.app`, 4.12.4 Info.plist); the old id
@@ -991,6 +996,8 @@ public struct SessionSnapshot: Equatable, Sendable {
         // `dataFolderName` .qoder-cn).
         "com.aliyun.lingma.ide": "qoder-cli",
         "com.qoder.work": "qoderwork",
+        "ai.factory.desktop": "droid",
+        "com.electron.factory": "droid",
         "com.factory.app": "droid",
         "com.tencent.codebuddy": "codebuddy",
         // CodeBuddy CN's agent fires the same ~/.codebuddy hooks as CodeBuddy;

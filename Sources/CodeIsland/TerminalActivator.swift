@@ -10,6 +10,10 @@ struct TerminalActivator {
     /// terminal of its own. Sessions from it carry source `dsh`.
     static let deepSeekHarnessBundleId = "com.deepseek.dsh"
 
+    /// The Factory App, whose sessions carry source `droid` like the Droid
+    /// CLI's (the Homebrew factory cask's zap list, 1.25.0).
+    static let factoryAppBundleId = "ai.factory.desktop"
+
     /// True for a DeepSeek Harness desktop session: a `dsh` session that names
     /// the app's bundle, or that names no terminal at all. The dsh-island plugin
     /// writes DSH's events to the socket itself, with no `_term_bundle`,
@@ -83,7 +87,10 @@ struct TerminalActivator {
         "qoder": "com.qoder.ide",
         // QoderWork is an app only: no terminal session to steal a jump from.
         "qoderwork": "com.qoder.work",
-        "droid": "com.factory.app",
+        // Factory is deliberately absent, as Codex is: `droid` is the Droid
+        // CLI's source too, and a running Factory app must not take a terminal
+        // session's jump. The app's own sessions carry its bundle id
+        // (nativeAppBundles); desktopAppBundleId(forSource:) names it.
         "codebuddy": "com.tencent.codebuddy",
         "codybuddycn": "com.tencent.codebuddycn",
         // Step Code is left out, as Codex is: its `step` CLI runs in
@@ -105,6 +112,7 @@ struct TerminalActivator {
     static func desktopAppBundleId(forSource source: String) -> String? {
         if source == "dsh" { return deepSeekHarnessBundleId }
         if source == "stepfun" { return "com.stepfun.stepcode" }
+        if source == "droid" { return factoryAppBundleId }
         return sourceToNativeAppBundleId[source] ?? (source == "codex" ? AppState.codexAppBundleId : nil)
     }
 
@@ -125,6 +133,10 @@ struct TerminalActivator {
         "com.qodercn.app": "Qoder CN",
         "com.aliyun.lingma.ide": "Qoder CN IDE",
         "com.qoder.work": "QoderWork",
+        // Factory App; com.electron.factory before it, com.factory.app kept
+        // for sessions saved with it.
+        factoryAppBundleId: "Factory",
+        "com.electron.factory": "Factory",
         "com.factory.app": "Factory",
         "com.tencent.codebuddy": "CodeBuddy",
         "com.tencent.codebuddycn": "CodeBuddy CN",
