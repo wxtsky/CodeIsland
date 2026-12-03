@@ -371,11 +371,13 @@ public struct SessionSnapshot: Equatable, Sendable {
             "grok-build": "grok",
             "grok build": "grok",
             // OpenClaw (openclaw.ai) — personal-assistant Gateway daemon,
-            // formerly branded Clawdbot. Keep the old name as an alias so
-            // events from a not-yet-renamed install land on the same source.
+            // branded Clawdbot and then Moltbot before. Keep the old names as
+            // aliases so events from a not-yet-renamed install land on the
+            // same source.
             "open-claw": "openclaw",
             "open claw": "openclaw",
             "clawdbot": "openclaw",
+            "moltbot": "openclaw",
             "qwen-code": "qwen",
             "qwencode": "qwen",
             "cursor-agent": "cursor-cli",
@@ -920,6 +922,9 @@ public struct SessionSnapshot: Equatable, Sendable {
         // separate installs with their own bundle ids.
         "com.xiaomi.mimo.desktop": "Xiaomi MiMo",
         "com.xiaomi.mimo.desktop-ai": "Xiaomi MiMo AI",
+        // OpenClaw's macOS app, which can run the Gateway that loads the
+        // CodeIsland plugin; the plugin passes its __CFBundleIdentifier on.
+        "ai.openclaw.mac": "OpenClaw",
     ]
 
     /// Maps native app bundle IDs to their expected source identifier.
@@ -972,6 +977,7 @@ public struct SessionSnapshot: Equatable, Sendable {
         // TerminalActivator also takes a `dsh` session that names no terminal
         // for the app (isDeepSeekHarnessDesktopSession).
         "com.deepseek.dsh": "dsh",
+        "ai.openclaw.mac": "openclaw",
     ]
 
     /// Source id for the native app that owns `bundleId`, if any.

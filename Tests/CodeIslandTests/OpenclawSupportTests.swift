@@ -38,6 +38,31 @@ final class OpenclawSupportTests: XCTestCase {
         XCTAssertEqual(SessionSnapshot.normalizedSupportedSource("openclaw"), "openclaw")
         XCTAssertEqual(SessionSnapshot.normalizedSupportedSource("clawdbot"), "openclaw")
         XCTAssertEqual(SessionSnapshot.normalizedSupportedSource("open-claw"), "openclaw")
+        XCTAssertEqual(SessionSnapshot.normalizedSupportedSource("moltbot"), "openclaw", "OpenClaw's name before the last rename")
+        XCTAssertEqual(SessionSnapshot.normalizedSupportedSource("Moltbot"), "openclaw")
+    }
+
+    /// The Gateway the macOS app runs hands the app's bundle id to the
+    /// plugin's events, so the card names OpenClaw and a click raises it.
+    func testMacAppSessionIsTheAppsOwn() throws {
+        let payload: [String: Any] = [
+            "hook_event_name": "SessionStart",
+            "session_id": "openclaw-main",
+            "_source": "openclaw",
+            "_env": ["__CFBundleIdentifier": "ai.openclaw.mac"],
+            "cwd": "/Users/u/.openclaw/workspace",
+        ]
+        let event = try XCTUnwrap(HookEvent(from: JSONSerialization.data(withJSONObject: payload)))
+        var sessions: [String: SessionSnapshot] = [:]
+        _ = reduceEvent(sessions: &sessions, event: event, maxHistory: 20)
+
+        let session = try XCTUnwrap(sessions["openclaw-main"])
+        XCTAssertEqual(session.termBundleId, "ai.openclaw.mac")
+        XCTAssertTrue(session.isNativeAppMode)
+        XCTAssertFalse(session.isIDETerminal)
+        XCTAssertEqual(session.terminalName, "OpenClaw")
+        XCTAssertEqual(SessionSnapshot.sourceForAppBundleId("ai.openclaw.mac"), "openclaw")
+        XCTAssertEqual(TerminalActivator.nativeAppBundles["ai.openclaw.mac"], "OpenClaw")
     }
 
     // MARK: Installer

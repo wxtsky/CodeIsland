@@ -152,6 +152,7 @@ struct TerminalActivator {
         // keeps its terminal jump; the early `dsh` branch in `activate`
         // (isDeepSeekHarnessDesktopSession) handles the desktop app.
         deepSeekHarnessBundleId: "DeepSeek Harness",
+        "ai.openclaw.mac": "OpenClaw",
     ]
 
     static func activate(
