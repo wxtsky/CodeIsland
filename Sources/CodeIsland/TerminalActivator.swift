@@ -160,6 +160,8 @@ struct TerminalActivator {
         "com.kimi.code.desktop": "Kimi Code",
         "com.kimi.code.desktop.preview": "Kimi Code Preview",
         "com.kimi.code.desktop.canary": "Kimi Code Canary",
+        "dev.zcode.app": "ZCode",
+        "dev.zcode.app.preview": "ZCode Preview",
     ]
 
     static func activate(

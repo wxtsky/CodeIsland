@@ -944,6 +944,10 @@ public struct SessionSnapshot: Equatable, Sendable {
         "com.kimi.code.desktop": "Kimi Code",
         "com.kimi.code.desktop.preview": "Kimi Code Preview",
         "com.kimi.code.desktop.canary": "Kimi Code Canary",
+        // ZCode and the Preview build that installs beside it (zai-org/ZCode
+        // packages/desktop/scripts/desktop-product-identity.mjs).
+        "dev.zcode.app": "ZCode",
+        "dev.zcode.app.preview": "ZCode Preview",
     ]
 
     /// Maps native app bundle IDs to their expected source identifier.
@@ -1010,6 +1014,10 @@ public struct SessionSnapshot: Equatable, Sendable {
         "com.kimi.code.desktop": "kimi",
         "com.kimi.code.desktop.preview": "kimi",
         "com.kimi.code.desktop.canary": "kimi",
+        // ZCode runs its agent inside the app, so its hooks carry the app's
+        // __CFBundleIdentifier.
+        "dev.zcode.app": "zcode",
+        "dev.zcode.app.preview": "zcode",
     ]
 
     /// Source id for the native app that owns `bundleId`, if any.

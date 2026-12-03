@@ -49,6 +49,12 @@ final class CliIconAssetTests: XCTestCase {
         XCTAssertEqual(icon.size, NSSize(width: 16, height: 16))
     }
 
+    /// ZCode had no icon and showed a letter tile; it now has its app icon.
+    func testZCodeShowsItsAppIcon() throws {
+        try assertCrispTransparentAsset("zcode")
+        XCTAssertEqual(cliIconFiles["zcode"], "zcode")
+    }
+
     /// The Kimi Code mark (its face over a terminal prompt) instead of the
     /// Kimi app's "K".
     func testKimiShowsTheKimiCodeLogo() throws {

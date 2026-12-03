@@ -92,7 +92,7 @@ enum AgentProcessFinder {
         case "hermes":      return hermesDesktopApps.contains { path.contains("/\($0)/contents/") }
         // Claude Code Desktop (#211): local Code-tab sessions live inside Claude.app.
         case "claude":      return path.contains("/claude.app/contents/")
-        case "zcode":       return path.contains("/zcode.app/contents/")
+        case "zcode":       return zcodeDesktopApps.contains { path.contains("/\($0)/contents/") }
         // Qwen Code Desktop runs its bundled Qwen Code (Resources/runtime).
         case "qwen":        return path.contains("/qwen code desktop.app/contents/")
         case "kimi":        return kimiDesktopApps.contains { path.contains("/\($0)/contents/") }
@@ -607,14 +607,23 @@ enum AgentProcessFinder {
         )
     }
 
-    // Electron app (.dmg distribution) — packaged executable path unverified
-    // on a real machine; best-effort guess pending field report (#245).
-    private static func findZcodePids(candidatePids: [pid_t]? = nil) -> [pid_t] {
+    /// ZCode and the Preview build that installs beside it (zai-org/ZCode
+    /// packages/desktop/scripts/desktop-product-identity.mjs).
+    static let zcodeDesktopApps = ["zcode.app", "zcode preview.app"]
+
+    /// ZCode's Electron app runs its agent in-process. ZCode.app's executable
+    /// is Contents/MacOS/ZCode (3.1.0); its helpers live in the same bundle,
+    /// and the Preview build's in its own.
+    static func findZcodePids(
+        candidatePids: [pid_t]? = nil,
+        executablePath: (pid_t) -> String? = { ProcessTable.executablePath(for: $0) },
+        arguments: (pid_t) -> [String]? = { ProcessTable.getProcessArgs($0) }
+    ) -> [pid_t] {
         findPids(
-            matchingPathSubstrings: [
-                "/zcode.app/contents/",
-            ],
-            candidatePids: candidatePids
+            matchingPathSubstrings: zcodeDesktopApps.map { "/\($0)/contents/" },
+            candidatePids: candidatePids,
+            executablePath: executablePath,
+            arguments: arguments
         )
     }
 

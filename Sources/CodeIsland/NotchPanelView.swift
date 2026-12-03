@@ -6242,6 +6242,8 @@ let cliIconFiles: [String: String] = [
     "cline": "cline",
     // A stand-in for DeepSeek Harness Desktop's own icon (`cliIconAppBundleIds`).
     "dsh": "dsh",
+    // ZCode's app icon (zai-org/ZCode packages/desktop/build/icon.png).
+    "zcode": "zcode",
     // AiWork (formerly DTCoder). GUI and CLI share one asset, as qoder/qoder-cli
     // and cursor/cursor-cli do; the NSWorkspace branch in cliIcon() prefers the
     // installed app's own icon and falls back to this when AiWork is absent.

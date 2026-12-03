@@ -394,4 +394,42 @@ final class ZCodeSupportTests: XCTestCase {
         XCTAssertFalse(AppState.agentKeepsAlwaysRule(for: zcodeEvent))
         XCTAssertTrue(AppState.agentKeepsAlwaysRule(for: claudeEvent))
     }
+
+    // MARK: - The desktop app and its Preview build
+
+    /// ZCode Preview installs beside ZCode (zai-org/ZCode
+    /// packages/desktop/scripts/desktop-product-identity.mjs) and runs the
+    /// agent the same way.
+    func testZcodeAndZcodePreviewProcessesAreFound() {
+        let paths: [pid_t: String] = [
+            10: "/Applications/ZCode.app/Contents/MacOS/ZCode",
+            11: "/Applications/ZCode Preview.app/Contents/MacOS/ZCode Preview",
+            12: "/Applications/ZCode.app/Contents/Frameworks/ZCode Helper.app/Contents/MacOS/ZCode Helper",
+            20: "/Applications/ZCodeX.app/Contents/MacOS/ZCodeX",
+            21: "/opt/homebrew/bin/node",
+        ]
+        let found = AgentProcessFinder.findZcodePids(
+            candidatePids: paths.keys.sorted(),
+            executablePath: { paths[$0] },
+            arguments: { paths[$0].map { [$0] } }
+        )
+        XCTAssertEqual(Set(found), [10, 11, 12])
+        for pid: pid_t in [10, 11] {
+            XCTAssertTrue(AgentProcessFinder.isNativeAppProcess(pid, source: "zcode", executablePath: { paths[$0] }), paths[pid] ?? "")
+        }
+        XCTAssertFalse(AgentProcessFinder.isNativeAppProcess(20, source: "zcode", executablePath: { paths[$0] }))
+        XCTAssertFalse(AgentProcessFinder.isNativeAppProcess(21, source: "zcode", executablePath: { paths[$0] }))
+    }
+
+    func testZcodeDesktopSessionIsTheAppsOwn() {
+        for (bundleId, name) in [("dev.zcode.app", "ZCode"), ("dev.zcode.app.preview", "ZCode Preview")] {
+            var session = SessionSnapshot()
+            session.source = "zcode"
+            session.termBundleId = bundleId
+            XCTAssertTrue(session.isNativeAppMode, bundleId)
+            XCTAssertEqual(session.terminalName, name)
+            XCTAssertEqual(SessionSnapshot.sourceForAppBundleId(bundleId), "zcode")
+            XCTAssertEqual(TerminalActivator.nativeAppBundles[bundleId], name)
+        }
+    }
 }
