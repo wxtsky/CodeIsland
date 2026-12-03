@@ -975,10 +975,15 @@ public struct SessionSnapshot: Equatable, Sendable {
         // Qwen Code Desktop (packages/desktop/src-tauri/tauri.conf.json).
         "com.alibaba.qwen-code": "Qwen Code Desktop",
         // Hermes's desktop apps: the full app, the remote-only Hermes Light
-        // and Hermes Agent, which ships the agent inside it.
+        // and Hermes Agent, which ships the agent inside it, and the Canary
+        // build of each, which installs beside it (product-identity.cjs: the
+        // id takes "-canary", the name " Canary").
         "com.nousresearch.hermes": "Hermes",
         "com.nousresearch.hermes-light": "Hermes Light",
         "com.nousresearch.hermes-bundled": "Hermes Agent",
+        "com.nousresearch.hermes-canary": "Hermes Canary",
+        "com.nousresearch.hermes-light-canary": "Hermes Light Canary",
+        "com.nousresearch.hermes-bundled-canary": "Hermes Agent Canary",
         // OpenClaw's macOS app, which can run the Gateway that loads the
         // CodeIsland plugin; the plugin passes its __CFBundleIdentifier on.
         "ai.openclaw.mac": "OpenClaw",
@@ -1054,6 +1059,9 @@ public struct SessionSnapshot: Equatable, Sendable {
         "com.nousresearch.hermes": "hermes",
         "com.nousresearch.hermes-light": "hermes",
         "com.nousresearch.hermes-bundled": "hermes",
+        "com.nousresearch.hermes-canary": "hermes",
+        "com.nousresearch.hermes-light-canary": "hermes",
+        "com.nousresearch.hermes-bundled-canary": "hermes",
         // Qwen Code Desktop runs Qwen Code as its child, whose hooks carry
         // the app's __CFBundleIdentifier.
         "com.alibaba.qwen-code": "qwen",

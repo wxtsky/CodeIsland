@@ -623,10 +623,14 @@ enum AgentProcessFinder {
     }
 
     /// Hermes's desktop apps, as lowercased bundle names: the full app, the
-    /// remote-only Hermes Light, and Hermes Agent, which ships the agent
-    /// inside the app (NousResearch/hermes-agent apps/desktop
-    /// product-identity.cjs). Each one's executable is its display name.
-    static let hermesDesktopApps = ["hermes.app", "hermes light.app", "hermes agent.app"]
+    /// remote-only Hermes Light, Hermes Agent, which ships the agent inside
+    /// the app, and the Canary build of each, which installs beside it
+    /// (NousResearch/hermes-agent apps/desktop product-identity.cjs). Each
+    /// one's executable is its display name.
+    static let hermesDesktopApps = [
+        "hermes.app", "hermes light.app", "hermes agent.app",
+        "hermes canary.app", "hermes light canary.app", "hermes agent canary.app",
+    ]
 
     static func findHermesPids(
         candidatePids: [pid_t]? = nil,
@@ -639,9 +643,13 @@ enum AgentProcessFinder {
                 "/hermes.app/contents/macos/hermes",
                 "/hermes light.app/contents/macos/hermes light",
                 "/hermes agent.app/contents/macos/hermes agent",
+                "/hermes canary.app/contents/macos/hermes canary",
+                "/hermes light canary.app/contents/macos/hermes light canary",
+                "/hermes agent canary.app/contents/macos/hermes agent canary",
                 // Hermes Agent's own copy of the agent (its `agent-payload`
                 // resource), when it runs from inside the app.
                 "/hermes agent.app/contents/resources/agent-payload/",
+                "/hermes agent canary.app/contents/resources/agent-payload/",
                 "/.hermes/hermes-agent/",
             ],
             argSubstrings: [
