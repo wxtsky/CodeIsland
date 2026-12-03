@@ -99,7 +99,14 @@ enum GeminiDiscovery {
         return nil
     }
 
-    private static func findMostRecentGeminiSession(
+    /// A chat file: `session-*.jsonl` (Gemini CLI 0.39 and later) or
+    /// `session-*.json` (before it; such a file becomes `.jsonl` when the
+    /// session is resumed). Subagents' chats sit in a folder of their own.
+    static func isChatFile(_ name: String) -> Bool {
+        name.hasPrefix("session-") && (name.hasSuffix(".jsonl") || name.hasSuffix(".json"))
+    }
+
+    static func findMostRecentGeminiSession(
         in directory: String,
         after processStart: Date?,
         fm: FileManager
@@ -108,7 +115,7 @@ enum GeminiDiscovery {
 
         var bestPath: String?
         var bestDate = Date.distantPast
-        for file in files where file.hasPrefix("session-") && file.hasSuffix(".json") {
+        for file in files where isChatFile(file) {
             let fullPath = "\(directory)/\(file)"
             guard let attrs = try? fm.attributesOfItem(atPath: fullPath),
                   let modified = attrs[.modificationDate] as? Date,
@@ -124,32 +131,124 @@ enum GeminiDiscovery {
         return (bestPath, bestDate)
     }
 
-    private static func readRecentFromGeminiTranscript(path: String) -> (String, String?, [ChatMessage]) {
-        guard let data = FileManager.default.contents(atPath: path),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            return (((path as NSString).lastPathComponent as NSString).deletingPathExtension, nil, [])
+    /// The session id, the model and the last three messages of a chat file.
+    /// Only the user's prompts and Gemini's replies count: `info`, `error` and
+    /// `warning` records are the CLI's own notices. The model is the latest
+    /// reply's (`model` on a `gemini` message); a chat file has none of its own.
+    static func readRecentFromGeminiTranscript(path: String) -> (String, String?, [ChatMessage]) {
+        let fileId = ((path as NSString).lastPathComponent as NSString).deletingPathExtension
+        let chat: (sessionId: String?, model: String?, messages: [[String: Any]])
+        if path.hasSuffix(".jsonl") {
+            guard let log = readJSONLChat(path: path) else { return (fileId, nil, []) }
+            chat = (log.sessionId, nil, log.messages)
+        } else {
+            guard let data = FileManager.default.contents(atPath: path),
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                return (fileId, nil, [])
+            }
+            chat = (json["sessionId"] as? String, json["model"] as? String, (json["messages"] as? [[String: Any]]) ?? [])
         }
 
-        let sessionId = (json["sessionId"] as? String)
-            ?? (((path as NSString).lastPathComponent as NSString).deletingPathExtension)
-        let model = json["model"] as? String
-        let messages = (json["messages"] as? [[String: Any]]) ?? []
-
-        var combined: [(Int, ChatMessage)] = []
-        for (index, message) in messages.enumerated() {
+        var recent: [ChatMessage] = []
+        var model = chat.model
+        for message in chat.messages {
             let type = (message["type"] as? String)?.lowercased() ?? ""
+            guard type == "user" || type == "gemini" else { continue }
+            if type == "gemini", chat.model == nil, let replyModel = message["model"] as? String, !replyModel.isEmpty {
+                model = replyModel
+            }
             let text = SessionDiscovery.extractTextContent(from: message["content"])
                 ?? (message["content"] as? String)
             guard let text, !text.isEmpty else { continue }
+            recent.append(ChatMessage(isUser: type == "user", text: text))
+        }
+        return (chat.sessionId ?? fileId, model, Array(recent.suffix(3)))
+    }
 
-            if type == "user" {
-                combined.append((index, ChatMessage(isUser: true, text: text)))
-            } else {
-                combined.append((index, ChatMessage(isUser: false, text: text)))
-            }
+    /// A chat log as Gemini CLI writes it since 0.39 (google-gemini/gemini-cli
+    /// #23749, packages/core/src/services/chatRecordingService.ts): one JSON
+    /// record a line. The session's metadata comes first; then each message
+    /// (`{id, type, content, …}`, a repeated id replacing the earlier copy in
+    /// its place), `{"$patch": …}` edits to earlier messages, `{"$set": …}`
+    /// metadata (a `messages` list there replaces them all) and
+    /// `{"$rewindTo": id}`, which drops that message and every one after it.
+    /// A long session's log runs to megabytes; the island shows three
+    /// messages, so a file over `tailBytes` is read from its first line (the
+    /// metadata) and its last `tailBytes`.
+    static func readJSONLChat(
+        path: String,
+        tailBytes: UInt64 = 256 * 1024
+    ) -> (sessionId: String?, messages: [[String: Any]])? {
+        guard let handle = FileHandle(forReadingAtPath: path) else { return nil }
+        defer { handle.closeFile() }
+        let size = handle.seekToEndOfFile()
+
+        var chunks: [Data] = []
+        if size <= tailBytes {
+            handle.seek(toFileOffset: 0)
+            chunks.append(handle.readDataToEndOfFile())
+        } else {
+            handle.seek(toFileOffset: 0)
+            let head = handle.readData(ofLength: 64 * 1024)
+            if let newline = head.firstIndex(of: 0x0A) { chunks.append(head[head.startIndex..<newline]) }
+            handle.seek(toFileOffset: size - tailBytes)
+            let tail = handle.readDataToEndOfFile()
+            // The window starts inside a record: skip to the next line.
+            if let newline = tail.firstIndex(of: 0x0A) { chunks.append(tail[tail.index(after: newline)...]) }
         }
 
-        combined.sort { $0.0 < $1.0 }
-        return (sessionId, model, Array(combined.suffix(3).map { $0.1 }))
+        var sessionId: String?
+        var order: [String] = []
+        var byId: [String: [String: Any]] = [:]
+        func add(_ message: [String: Any]) {
+            guard let id = message["id"] as? String, message["$patch"] == nil else { return }
+            if byId[id] == nil { order.append(id) }
+            byId[id] = message
+        }
+        func patch(_ change: [String: Any]) {
+            guard let id = change["id"] as? String, var message = byId[id] else { return }
+            if let content = change["content"] { message["content"] = content }
+            byId[id] = message
+        }
+
+        for chunk in chunks {
+            for line in chunk.split(separator: 0x0A) {
+                guard let record = (try? JSONSerialization.jsonObject(with: Data(line))) as? [String: Any] else { continue }
+                if let target = record["$rewindTo"] as? String {
+                    if let index = order.firstIndex(of: target) {
+                        for id in order[index...] { byId[id] = nil }
+                        order.removeSubrange(index...)
+                    } else {
+                        order = []
+                        byId = [:]
+                    }
+                } else if let change = record["$patch"] as? [String: Any] {
+                    patch(change)
+                    for case let update as [String: Any] in change["updates"] as? [Any] ?? [] { patch(update) }
+                    for case let id as String in change["removeIds"] as? [Any] ?? [] {
+                        byId[id] = nil
+                        order.removeAll { $0 == id }
+                    }
+                    if let orderIds = change["orderIds"] as? [Any] {
+                        let moved = orderIds.compactMap { $0 as? String }.filter { byId[$0] != nil }
+                        let movedSet = Set(moved)
+                        order = order.filter { !movedSet.contains($0) } + moved
+                    }
+                } else if record["id"] is String {
+                    add(record)
+                } else if let set = record["$set"] as? [String: Any] {
+                    if let id = set["sessionId"] as? String { sessionId = id }
+                    if let messages = set["messages"] as? [Any] {
+                        order = []
+                        byId = [:]
+                        for case let message as [String: Any] in messages { add(message) }
+                    }
+                } else if let id = record["sessionId"] as? String, record["projectHash"] is String {
+                    sessionId = id
+                    for case let message as [String: Any] in record["messages"] as? [Any] ?? [] { add(message) }
+                }
+            }
+        }
+        return (sessionId, order.compactMap { byId[$0] })
     }
 }
