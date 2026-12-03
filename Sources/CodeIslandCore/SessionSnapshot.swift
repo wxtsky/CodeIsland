@@ -32,7 +32,6 @@ public struct SessionSnapshot: Equatable, Sendable {
         // MiMo Code (Xiaomi's OpenCode 1.x fork) and the Xiaomi MiMo desktop
         // app, which runs MiMo Code as its engine — one plugin feeds both.
         "mimo",
-        "antigravity",
         "google-antigravity",
         "workbuddy",
         "hermes",
@@ -90,7 +89,6 @@ public struct SessionSnapshot: Equatable, Sendable {
         "codebuddy",
         "codybuddycn",
         "stepfun",
-        "antigravity",
         "google-antigravity",
     ]
 
@@ -351,18 +349,22 @@ public struct SessionSnapshot: Equatable, Sendable {
 
         let aliases: [String: String] = [
             "factory": "droid",
-            "ag": "antigravity",
-            "anti-gravity": "antigravity",
-            "anti gravity": "antigravity",
-            // Google Antigravity (Gemini-based IDE/CLI). A SEPARATE product from
-            // the "antigravity" Claude-Code fork above — it reads
-            // ~/.gemini/config/hooks.json, not .antigravity/settings.json. Keep
-            // the "ag"/"anti-gravity" aliases pointed at the fork; only these
-            // explicit google-prefixed / -ide variants resolve here (#215).
+            // Google Antigravity: the app, Antigravity IDE (the editor, renamed
+            // by Antigravity 2.0 on 2026-05-19) and the agy CLI, which all read
+            // ~/.gemini/config/hooks.json (#215). "antigravity" used to be a
+            // source of its own, taken for a Claude Code fork reading
+            // ~/.antigravity/settings.json — a file no Antigravity reads. Its
+            // spellings now name Google's.
+            "antigravity": "google-antigravity",
+            "ag": "google-antigravity",
+            "anti-gravity": "google-antigravity",
+            "anti gravity": "google-antigravity",
             "googleantigravity": "google-antigravity",
             "google antigravity": "google-antigravity",
             "google-anti-gravity": "google-antigravity",
             "antigravity-ide": "google-antigravity",
+            "antigravity ide": "google-antigravity",
+            "agy-ide": "google-antigravity",
             "antigravity-cli": "google-antigravity",
             "agy": "google-antigravity",
             "work-buddy": "workbuddy",
@@ -487,11 +489,8 @@ public struct SessionSnapshot: Equatable, Sendable {
         let dynamicSupportedSources = supportedSources.union(loadCustomSources())
 
         if dynamicSupportedSources.contains(canonical) { return canonical }
-        // Match Google Antigravity variants BEFORE the bare "antigravity" prefix
-        // clause below, so a "google-antigravity-*" sub-brand never falls through
-        // to the Claude-fork source.
-        if canonical.hasPrefix("google-antigravity") || canonical.hasPrefix("googleantigravity") { return "google-antigravity" }
-        if canonical.hasPrefix("antigravity") { return "antigravity" }
+        if canonical.hasPrefix("google-antigravity") || canonical.hasPrefix("googleantigravity")
+            || canonical.hasPrefix("antigravity") { return "google-antigravity" }
         if canonical.hasPrefix("workbuddy") { return "workbuddy" }
         if canonical.hasPrefix("hermes") { return "hermes" }
         if canonical.hasPrefix("grok") { return "grok" }
@@ -841,7 +840,6 @@ public struct SessionSnapshot: Equatable, Sendable {
         case "stepfun": return "Step Code"
         case "opencode": return "OpenCode"
         case "mimo": return "MiMo"
-        case "antigravity": return "AntiGravity"
         case "google-antigravity": return "Google Antigravity"
         case "workbuddy": return termBundleId == "com.workbuddy.workbuddy-ai" ? "WorkBuddy AI" : "WorkBuddy"
         case "hermes": return "Hermes"
@@ -937,7 +935,10 @@ public struct SessionSnapshot: Equatable, Sendable {
         "com.tencent.workbuddy.mac": "WorkBuddy",
         "com.workbuddy.workbuddy-ai": "WorkBuddy AI",
         "com.workbuddy.workbuddy": "WorkBuddy",
+        // Antigravity 2.0 gave com.google.antigravity to its new agent app and
+        // moved the editor to Antigravity IDE.app.
         "com.google.antigravity": "Antigravity",
+        "com.google.antigravity-ide": "Antigravity IDE",
         // Claude Code Desktop (#211): local Code-tab sessions run the same engine
         // and fire the same ~/.claude/settings.json hooks as the CLI.
         "com.anthropic.claudefordesktop": "Claude",
@@ -1005,9 +1006,12 @@ public struct SessionSnapshot: Equatable, Sendable {
         "com.tencent.workbuddy.mac": "workbuddy",
         "com.workbuddy.workbuddy-ai": "workbuddy",
         "com.workbuddy.workbuddy": "workbuddy",
-        // Google Antigravity IDE — its integrated terminal launches the agy CLI,
-        // whose hooks report --source google-antigravity (#215).
+        // Google Antigravity (#215): since Antigravity 2.0 com.google.antigravity
+        // is the agent app and com.google.antigravity-ide the editor, whose
+        // integrated terminal runs the agy CLI. All of them report
+        // --source google-antigravity.
         "com.google.antigravity": "google-antigravity",
+        "com.google.antigravity-ide": "google-antigravity",
         // Claude Code Desktop (#211) — hook subprocesses inherit the app's
         // __CFBundleIdentifier, so desktop Code sessions arrive tagged with it.
         "com.anthropic.claudefordesktop": "claude",

@@ -536,14 +536,7 @@ struct ConfigInstaller {
             format: .none,
             events: []
         ),
-        // AntiGravity — Claude Code fork
-        CLIConfig(
-            name: "AntiGravity", source: "antigravity",
-            configPath: ".antigravity/settings.json", configKey: "hooks",
-            format: .claude,
-            events: defaultEvents(for: .claude)
-        ),
-        // Google Antigravity (Gemini-based IDE/CLI) — NOT the Claude-fork above.
+        // Google Antigravity — the app, Antigravity IDE and the agy CLI.
         // Reads a STANDALONE ~/.gemini/config/hooks.json (NOT Gemini-CLI's
         // settings.json "hooks" key) wrapped in a named-config object keyed by
         // "codeisland". Event names are Claude-style PascalCase; stdin carries no
@@ -1091,6 +1084,7 @@ struct ConfigInstaller {
         try? fm.removeItem(atPath: legacyBridgePath)
         try? fm.removeItem(atPath: legacyHookScriptPath)
         removeStrayDshFile(fm: fm)
+        removeRetiredHookEntries(fm: fm)
 
         // A previous run may have created the Claude config dir after the resolution was
         // memoized, so re-resolve before installing into it.
@@ -1176,6 +1170,7 @@ struct ConfigInstaller {
         // Also clean up legacy paths (#32)
         try? fm.removeItem(atPath: legacyBridgePath)
         try? fm.removeItem(atPath: legacyHookScriptPath)
+        removeRetiredHookEntries(fm: fm)
 
         for cli in allCLIs {
             if cli.source == "traecli" {
@@ -1260,13 +1255,7 @@ struct ConfigInstaller {
         if source == "grok" { return FileManager.default.fileExists(atPath: grokHome()) }
         if source == "copilot" { return FileManager.default.fileExists(atPath: NSHomeDirectory() + "/.copilot") }
         if source == "cline" { return clinePresenceDetected() }
-        if source == "google-antigravity" {
-            // Detect via Antigravity-specific markers, NOT bare ~/.gemini (which the
-            // plain Gemini CLI also creates). See installExternalHooks gating (#215).
-            let fm = FileManager.default
-            return fm.fileExists(atPath: NSHomeDirectory() + "/.gemini/config")
-                || fm.fileExists(atPath: NSHomeDirectory() + "/.gemini/antigravity-cli")
-        }
+        if source == "google-antigravity" { return antigravityPresenceDetected() }
         // ZCode's config lives one level below the app's real root (~/.zcode/cli/),
         // so detect against the root itself rather than cli.dirPath (#245).
         if source == "zcode" { return FileManager.default.fileExists(atPath: NSHomeDirectory() + "/.zcode") }
@@ -1294,6 +1283,55 @@ struct ConfigInstaller {
     /// on Macs without DeepSeek Harness, which then looked installed and had
     /// its home taken. Remove exactly that file; DSH's real home is a
     /// directory, and any other content is left alone.
+    /// Google Antigravity is on this machine: the hooks folder every Antigravity
+    /// reads (~/.gemini/config) or one of their data folders — the agent app's
+    /// ~/.gemini/antigravity, the editor's ~/.gemini/antigravity-ide, agy's
+    /// ~/.gemini/antigravity-cli. Never bare ~/.gemini, which the plain Gemini
+    /// CLI creates too (#215).
+    static func antigravityPresenceDetected(
+        geminiRoot: String = NSHomeDirectory() + "/.gemini",
+        fm: FileManager = .default
+    ) -> Bool {
+        ["config", "antigravity", "antigravity-ide", "antigravity-cli"].contains {
+            fm.fileExists(atPath: (geminiRoot as NSString).appendingPathComponent($0))
+        }
+    }
+
+    // MARK: - Retired hook files
+
+    /// Hook files CodeIsland used to write where no agent reads them. Nothing is
+    /// installed there any more; install and uninstall passes take CodeIsland's
+    /// own entries back out and leave the user's entries, the rest of the file
+    /// and the file itself as they are.
+    static func retiredHookFiles(home: String = NSHomeDirectory()) -> [CLIConfig] {
+        [
+            // "AntiGravity", taken for a Claude Code fork reading
+            // ~/.antigravity/settings.json. No Antigravity reads that file:
+            // ~/.antigravity is the editor's VS Code data folder from before
+            // Antigravity 2.0, and the app, the editor and agy all read
+            // ~/.gemini/config/hooks.json (https://antigravity.google/docs/hooks).
+            CLIConfig(
+                name: "AntiGravity", source: "antigravity",
+                configPath: ".antigravity/settings.json", configKey: "hooks",
+                format: .claude,
+                events: [],
+                rootOverride: { home }
+            ),
+        ]
+    }
+
+    /// Takes CodeIsland's entries out of the retired hook files that hold any;
+    /// a file without them is not rewritten.
+    static func removeRetiredHookEntries(home: String = NSHomeDirectory(), fm: FileManager = .default) {
+        for cli in retiredHookFiles(home: home) {
+            guard let root = parseJSONFile(at: cli.fullPath, fm: fm),
+                  let hooks = root[cli.configKey] as? [String: Any],
+                  hooks.values.contains(where: { ($0 as? [[String: Any]])?.contains(where: containsOurHook) == true })
+            else { continue }
+            uninstallHooks(cli: cli, fm: fm)
+        }
+    }
+
     static func removeStrayDshFile(home: String = NSHomeDirectory(), fm: FileManager = .default) {
         let path = home + "/.dsh"
         guard let attributes = try? fm.attributesOfItem(atPath: path),
@@ -1463,6 +1501,12 @@ struct ConfigInstaller {
                 // The hooks directory does not exist on a fresh Grok install;
                 // its parent $GROK_HOME is the installation marker.
                 dirExists = fm.fileExists(atPath: grokHome())
+            } else if cli.format == .antigravityNamed {
+                // ~/.gemini/config may not exist yet where the Antigravity app
+                // or editor has only its data folder.
+                dirExists = fm.fileExists(atPath: cli.dirPath) || antigravityPresenceDetected(
+                    geminiRoot: (cli.dirPath as NSString).deletingLastPathComponent, fm: fm
+                )
             } else if cli.source == "pi" {
                 dirExists = fm.fileExists(atPath: piAgentDir)
             } else if cli.source == "omp" {
@@ -1859,15 +1903,11 @@ struct ConfigInstaller {
             // Google Antigravity shares the ~/.gemini root with the plain Gemini
             // CLI, so we must NOT install just because ~/.gemini exists — that
             // would write a stray hooks.json into a Gemini-only user's home.
-            // Gate on an Antigravity-specific marker: the shared ~/.gemini/config
-            // dir (where agy-cli writes per CHANGELOG v1.0.8) or the legacy
-            // ~/.gemini/antigravity-cli dir.
-            let geminiRoot = NSHomeDirectory() + "/.gemini"
+            // Gate on an Antigravity-specific marker (antigravityPresenceDetected).
             let configDir = cli.dirPath                       // ~/.gemini/config
-            let antigravityDir = geminiRoot + "/antigravity-cli"
-            let hasAntigravityPresence =
-                fm.fileExists(atPath: configDir) || fm.fileExists(atPath: antigravityDir)
-            guard hasAntigravityPresence else { return true }
+            let geminiRoot = (configDir as NSString).deletingLastPathComponent
+            guard fm.fileExists(atPath: configDir)
+                    || antigravityPresenceDetected(geminiRoot: geminiRoot, fm: fm) else { return true }
             if !fm.fileExists(atPath: configDir) {
                 try? fm.createDirectory(atPath: configDir, withIntermediateDirectories: true)
             }

@@ -240,7 +240,6 @@ enum SessionListGrouping {
         ("claude", "Claude"),
         ("codex", "Codex"),
         ("gemini", "Gemini"),
-        ("antigravity", "AntiGravity"),
         ("google-antigravity", "Google Antigravity"),
         ("cursor", "Grok Build (Cursor)"),
         ("trae", "TRAE"),

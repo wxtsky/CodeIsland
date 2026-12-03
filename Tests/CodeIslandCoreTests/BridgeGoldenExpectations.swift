@@ -375,7 +375,7 @@ enum BridgeGoldenExpectations {
             status: 0
         ),
         #"plugin-source-alias-normalized"#: .init(
-            forwarded: #"{"_ppid":"$PID0","_source":"antigravity","cwd":"/Users/golden/project","hook_event_name":"Stop","session_id":"ag-1"}"#,
+            forwarded: #"{"_ppid":"$PID0","_source":"google-antigravity","cwd":"/Users/golden/project","hook_event_name":"Stop","session_id":"ag-1"}"#,
             stdout: #""#,
             status: 0
         ),

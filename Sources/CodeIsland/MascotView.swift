@@ -63,7 +63,7 @@ struct MascotView: View {
                 MiMoView(status: status, size: size)
             case "qwen":
                 QwenView(status: status, size: size)
-            case "antigravity", "google-antigravity":
+            case "google-antigravity":
                 AntiGravityView(status: status, size: size)
             case "workbuddy":
                 WorkBuddyView(status: status, size: size)

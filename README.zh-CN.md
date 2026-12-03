@@ -314,6 +314,8 @@ dsh plugin --profile desktop add github:cdxiaodong/dsh-island
 
 <br>
 
+Antigravity 的应用、Antigravity IDE 和 `agy` CLI 都读取 `~/.gemini/config/hooks.json`，装一次三者都能用。
+
 Antigravity 的 `PreToolUse` hook 只能拒绝工具调用、不能批准，所以刘海对 Antigravity 只做**观察**：显示正在运行的工具，每一次决定都交还给 Antigravity 自己的权限弹窗，你设置的授权和「始终允许」照常生效。
 
 </details>

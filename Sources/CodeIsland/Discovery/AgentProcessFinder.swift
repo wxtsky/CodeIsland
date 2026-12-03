@@ -82,12 +82,9 @@ enum AgentProcessFinder {
         case "opencode":   return openCodeDesktopApps.contains { path.contains("/\($0)/contents/") }
         // Xiaomi MiMo desktop runs MiMo Code inside its own main process.
         case "mimo":       return CLIProcessResolver.isMimoDesktopBundlePath(path)
-        case "antigravity": return path.contains("/antigravity.app/contents/")
-        // Google Antigravity IDE — host app is Antigravity.app. Same .app path as
-        // the fork, but the check is per-source so a "google-antigravity" session
-        // (whose host genuinely IS Antigravity.app) never collides with the fork's
-        // "antigravity" CLI sessions (#215).
-        case "google-antigravity": return path.contains("/antigravity.app/contents/")
+        // Google Antigravity (#215): the agent app or, since Antigravity 2.0,
+        // the editor, Antigravity IDE.app.
+        case "google-antigravity": return googleAntigravityAppBundlePrefixes.contains { path.contains($0) }
         // WorkBuddy and WorkBuddy AI, separate installs of one agent app.
         case "workbuddy":   return path.contains("/workbuddy.app/contents/") || path.contains("/workbuddy ai.app/contents/")
         case "hermes":      return hermesDesktopApps.contains { path.contains("/\($0)/contents/") }
@@ -133,7 +130,6 @@ enum AgentProcessFinder {
         case "stepfun":    return findStepFunPids(candidatePids: candidatePids)
         case "opencode":   return findOpenCodePids(candidatePids: candidatePids)
         case "mimo":       return findMimoPids(candidatePids: candidatePids)
-        case "antigravity": return findAntiGravityPids(candidatePids: candidatePids)
         case "google-antigravity": return findGoogleAntigravityPids(candidatePids: candidatePids)
         case "workbuddy":  return findWorkBuddyPids(candidatePids: candidatePids)
         case "hermes":     return findHermesPids(candidatePids: candidatePids)
@@ -532,37 +528,35 @@ enum AgentProcessFinder {
         )
     }
 
-    private static func findAntiGravityPids(candidatePids: [pid_t]? = nil) -> [pid_t] {
-        findPids(
-            matchingPathSubstrings: [
-                "/.antigravity/antigravity/bin/antigravity",
-                "/antigravity.app/contents/macos/antigravity",
-            ],
-            argSubstrings: [
-                "/.antigravity/antigravity/bin/antigravity",
-            ],
-            candidatePids: candidatePids
-        )
-    }
+    /// Google Antigravity's app bundles: the agent app, Antigravity.app
+    /// (com.google.antigravity), and since Antigravity 2.0 (2026-05-19) the
+    /// editor, Antigravity IDE.app (com.google.antigravity-ide). Before 2.0
+    /// Antigravity.app was the editor.
+    static let googleAntigravityAppBundlePrefixes = ["/antigravity.app/contents/", "/antigravity ide.app/contents/"]
 
-    /// Google Antigravity (Gemini-based IDE/CLI, #215). The actionable agent is the
-    /// `agy` CLI (pypi google-antigravity) launched from the IDE's integrated
-    /// terminal; the IDE itself is Antigravity.app (com.google.antigravity).
-    /// We match the IDE app *only* via the Google-specific .app path component to
-    /// avoid colliding with the existing "antigravity" Claude-fork CLI (which lives
-    /// under ~/.antigravity, never in an .app named exactly "antigravity").
-    private static func findGoogleAntigravityPids(candidatePids: [pid_t]? = nil) -> [pid_t] {
+    /// Google Antigravity (#215): the main process of either app — the agent
+    /// app's `Antigravity`, the editor's `Electron` — and the `agy` CLI.
+    /// The editor's `antigravity` launcher in ~/.antigravity, once taken for
+    /// a separate Claude Code fork, is Antigravity's too.
+    static func findGoogleAntigravityPids(
+        candidatePids: [pid_t]? = nil,
+        executablePath: (pid_t) -> String? = { ProcessTable.executablePath(for: $0) },
+        arguments: (pid_t) -> [String]? = { ProcessTable.getProcessArgs($0) }
+    ) -> [pid_t] {
         findPids(
-            matchingPathSubstrings: [
-                "/antigravity.app/contents/macos/",
+            matchingPathSubstrings: googleAntigravityAppBundlePrefixes.map { "\($0)macos/" } + [
                 "/bin/agy",
+                "/.antigravity/antigravity/bin/antigravity",
             ],
             argSubstrings: [
                 "/google-antigravity/",
                 "/antigravity-cli/",
                 "/bin/agy",
+                "/.antigravity/antigravity/bin/antigravity",
             ],
-            candidatePids: candidatePids
+            candidatePids: candidatePids,
+            executablePath: executablePath,
+            arguments: arguments
         )
     }
 

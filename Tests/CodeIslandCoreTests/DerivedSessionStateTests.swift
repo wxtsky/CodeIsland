@@ -31,7 +31,7 @@ final class DerivedSessionStateTests: XCTestCase {
         XCTAssertEqual(SessionSnapshot.normalizedSupportedSource("workbody"), "workbuddy")
         XCTAssertEqual(SessionSnapshot.normalizedSupportedSource("work-body"), "workbuddy")
         XCTAssertEqual(SessionSnapshot.normalizedSupportedSource("hermes-agents"), "hermes")
-        XCTAssertEqual(SessionSnapshot.normalizedSupportedSource("anti-gravity"), "antigravity")
+        XCTAssertEqual(SessionSnapshot.normalizedSupportedSource("anti-gravity"), "google-antigravity")
     }
 
     func testNormalizesCocoSnakeCaseEvents() {

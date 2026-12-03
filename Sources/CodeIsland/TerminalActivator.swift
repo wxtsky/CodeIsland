@@ -114,6 +114,9 @@ struct TerminalActivator {
     static let nativeAppBundles: [String: String] = [
         "com.openai.codex": "Codex",
         GeminiDesktop.bundleID: "Gemini",
+        // Google Antigravity's agent app and, since Antigravity 2.0, its editor.
+        "com.google.antigravity": "Antigravity",
+        "com.google.antigravity-ide": "Antigravity IDE",
         "com.todesktop.230313mzl4w4u92": "Grok Build",
         "com.trae.app": "TRAE",
         "cn.trae.app": "TRAE CN",

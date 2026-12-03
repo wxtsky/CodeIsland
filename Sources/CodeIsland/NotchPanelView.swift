@@ -6213,7 +6213,6 @@ let cliIconFiles: [String: String] = [
     "claude": "claude",
     "codex": "codex",
     "gemini": "gemini",
-    "antigravity": "antigravity",
     "google-antigravity": "antigravity",
     "cursor": "cursor",
     "cursor-cli": "cursor",

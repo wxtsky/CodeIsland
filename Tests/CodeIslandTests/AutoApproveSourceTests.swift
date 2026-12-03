@@ -31,10 +31,10 @@ final class AutoApproveSourceTests: XCTestCase {
         ))
     }
 
-    func testTheClaudeForkIsNotSweptUpByTheGoogleEntry() throws {
-        // "antigravity" (the Claude Code fork) and "google-antigravity" (the
-        // Gemini IDE) are different products that must not share a decision.
-        XCTAssertFalse(HookServer.isAutoApprovedSource(
+    func testTheOldAntigravitySpellingIsGooglesToo() throws {
+        // "antigravity" was a separate source for a supposed Claude Code fork
+        // that no Antigravity ran; it now names Google Antigravity.
+        XCTAssertTrue(HookServer.isAutoApprovedSource(
             try makeEvent(source: "antigravity"),
             approved: ["google-antigravity"]
         ))

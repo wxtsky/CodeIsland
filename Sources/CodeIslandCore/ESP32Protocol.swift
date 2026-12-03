@@ -232,7 +232,7 @@ public enum MascotID: UInt8, CaseIterable, Sendable {
         case .stepfun:      return "stepfun"
         case .opencode:     return "opencode"
         case .qwen:         return "qwen"
-        case .antigravity:  return "antigravity"
+        case .antigravity:  return "google-antigravity"
         case .workbuddy:    return "workbuddy"
         case .hermes:       return "hermes"
         case .kimi:         return "kimi"
@@ -269,7 +269,7 @@ public enum MascotID: UInt8, CaseIterable, Sendable {
         case "opencode":                             self = .opencode
         case "qwen":                                 self = .qwen
         // Google Antigravity shows the AntiGravity character, as on the island.
-        case "antigravity", "google-antigravity":    self = .antigravity
+        case "google-antigravity":                   self = .antigravity
         case "workbuddy":                            self = .workbuddy
         case "hermes":                               self = .hermes
         case "kimi":                                 self = .kimi

@@ -381,6 +381,17 @@ class SettingsManager {
             SettingsKey.pushSummaryLength: SettingsDefaults.pushSummaryLength,
             SettingsKey.pushChannels: SettingsDefaults.pushChannels,
         ])
+        Self.renameRetiredSources(in: defaults)
+    }
+
+    /// The default-mascot picker is keyed by source: a choice saved under a
+    /// spelling that is no longer a source of its own ("antigravity", which
+    /// now names Google Antigravity) takes the source's name, so the picker
+    /// still shows it chosen.
+    nonisolated static func renameRetiredSources(in defaults: UserDefaults) {
+        if defaults.string(forKey: SettingsKey.defaultSource) == "antigravity" {
+            defaults.set("google-antigravity", forKey: SettingsKey.defaultSource)
+        }
     }
 
     var launchAtLogin: Bool {

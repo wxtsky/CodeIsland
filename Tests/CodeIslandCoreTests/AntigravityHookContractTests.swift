@@ -39,8 +39,12 @@ final class AntigravityHookContractTests: XCTestCase {
         for event in ["PostToolUse", "Stop", "PreInvocation", "PostInvocation"] {
             XCTAssertNil(AntigravityHookContract.hookStdout(source: "google-antigravity", eventName: event), event)
         }
-        // The Claude-Code fork that happens to be called "antigravity" is not Google's.
-        XCTAssertNil(AntigravityHookContract.hookStdout(source: "antigravity", eventName: "PreToolUse"))
+        // "antigravity" names Google Antigravity now; it was a separate source
+        // whose hooks no Antigravity ran.
+        XCTAssertEqual(
+            AntigravityHookContract.hookStdout(source: "antigravity", eventName: "PreToolUse"),
+            AntigravityHookContract.deferToNativePermission
+        )
         XCTAssertNil(AntigravityHookContract.hookStdout(source: "claude", eventName: "PreToolUse"))
         XCTAssertNil(AntigravityHookContract.hookStdout(source: nil, eventName: "PreToolUse"))
         XCTAssertNil(AntigravityHookContract.hookStdout(source: "google-antigravity", eventName: nil))

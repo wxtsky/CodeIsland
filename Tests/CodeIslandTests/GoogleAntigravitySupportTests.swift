@@ -3,13 +3,12 @@ import XCTest
 @testable import CodeIsland
 import CodeIslandCore
 
-/// Locks in the wire-level pieces of Google Antigravity support (#215). Google
-/// Antigravity is a Gemini-based IDE/CLI and a SEPARATE product from the existing
-/// "antigravity" source (a Claude-Code fork reading .antigravity/settings.json).
-/// These assertions guard the parts that don't need a live Antigravity install:
-/// source recognition + aliasing (must NOT collide with the fork), the new
-/// `.antigravityNamed` HookFormat, the Claude-style PascalCase event list, and the
-/// named-config wrapper the installer writes to ~/.gemini/config/hooks.json.
+/// Locks in the wire-level pieces of Google Antigravity support (#215): the
+/// Antigravity app, Antigravity IDE and the agy CLI. These assertions guard the
+/// parts that don't need a live Antigravity install: source recognition +
+/// aliasing, the `.antigravityNamed` HookFormat, the Claude-style PascalCase
+/// event list, and the named-config wrapper the installer writes to
+/// ~/.gemini/config/hooks.json.
 final class GoogleAntigravitySupportTests: XCTestCase {
 
     // MARK: - Source recognition / aliasing (no collision with the Claude fork)
@@ -28,13 +27,15 @@ final class GoogleAntigravitySupportTests: XCTestCase {
         XCTAssertEqual(SessionSnapshot.normalizedSupportedSource("google-antigravity-pro"), "google-antigravity")
     }
 
-    func testExistingAntigravityForkAliasesStayPointedAtTheFork() {
-        // CRITICAL: retargeting these would break existing AntiGravity-fork users.
-        XCTAssertEqual(SessionSnapshot.normalizedSupportedSource("antigravity"), "antigravity")
-        XCTAssertEqual(SessionSnapshot.normalizedSupportedSource("ag"), "antigravity")
-        XCTAssertEqual(SessionSnapshot.normalizedSupportedSource("anti-gravity"), "antigravity")
-        // A bare "antigravity-something" still resolves to the fork, NOT Google's.
-        XCTAssertEqual(SessionSnapshot.normalizedSupportedSource("antigravity-pro"), "antigravity")
+    /// "antigravity" was a source of its own, taken for a Claude Code fork
+    /// reading ~/.antigravity/settings.json, which no Antigravity reads. Its
+    /// spellings, persisted sessions' included, now name Google Antigravity.
+    func testRetiredAntigravitySpellingsNameGoogleAntigravity() {
+        for spelling in ["antigravity", "AntiGravity", "ag", "anti-gravity", "Anti Gravity", "antigravity-pro"] {
+            XCTAssertEqual(SessionSnapshot.normalizedSupportedSource(spelling), "google-antigravity", spelling)
+        }
+        XCTAssertFalse(SessionSnapshot.supportedSources.contains("antigravity"))
+        XCTAssertFalse(SessionSnapshot.ideHostSources.contains("antigravity"))
     }
 
     func testGoogleAntigravityDisplayLabel() {

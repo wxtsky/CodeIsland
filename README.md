@@ -314,6 +314,8 @@ Replace `<uid>` with the output of `id -u`. For another DSH profile, use that pr
 
 <br>
 
+Antigravity's app, Antigravity IDE and the `agy` CLI all read `~/.gemini/config/hooks.json`, so one install covers all three.
+
 Antigravity's `PreToolUse` hook can refuse a tool call but can't approve one, so the island *observes* Antigravity: it shows the running tool and hands every decision straight back to Antigravity's own permission prompt, so your grants and "Always Allow" keep working.
 
 </details>
