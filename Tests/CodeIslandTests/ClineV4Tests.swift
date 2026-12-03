@@ -150,16 +150,48 @@ final class ClineV4Tests: XCTestCase {
             ["role": "user", "content": [["type": "tool_result", "tool_use_id": "t1", "content": "…"]]],
         ])
 
-        let found = ClineDiscovery.findActiveSDKSessions(dataRoot: dataRoot, now: now, isLive: { $0 != 999 }, fm: fm)
-            .sorted { $0.sessionId < $1.sessionId }
+        let found = ClineDiscovery.findActiveSDKSessions(
+            dataRoot: dataRoot, now: now, isLive: { $0 != 999 }, desktopAppIsRunning: { true }, fm: fm
+        ).sorted { $0.sessionId < $1.sessionId }
         XCTAssertEqual(found.map(\.sessionId), ["cli-idle", "cli-running", "desktop"])
         XCTAssertEqual(found.map(\.status), [.idle, .processing, .processing])
         XCTAssertTrue(found.allSatisfy { $0.source == "cline" && $0.pid == nil })
+        // Only the record says a session is the desktop app's.
+        XCTAssertEqual(found.map(\.termBundleId), [nil, nil, "bot.cline.app"])
         let running = try XCTUnwrap(found.first { $0.sessionId == "cli-running" })
         XCTAssertEqual(running.cwd, "/Users/u/cli-running")
         XCTAssertEqual(running.model, "claude-sonnet-4-6")
         XCTAssertEqual(running.recentMessages.map(\.text), ["fix the login bug", "Looking at auth.swift."])
         XCTAssertEqual(running.recentMessages.map(\.isUser), [true, false])
+    }
+
+    /// The desktop app's sessions go when it quits, as any app's do: found
+    /// again, they would only be let go again. Whether it runs is asked
+    /// once a scan, and only when it has a session.
+    func testTheDesktopAppsSessionsAreFoundOnlyWhileItRuns() throws {
+        let fresh = now.addingTimeInterval(-60)
+        try makeStore([
+            ("cli", "cli", 101, "running", false, fresh),
+            ("desktop-1", "desktop", 102, "running", false, fresh),
+            ("desktop-2", "desktop", 102, "idle", false, fresh),
+        ])
+        var asked = 0
+        let found = ClineDiscovery.findActiveSDKSessions(
+            dataRoot: dataRoot, now: now, isLive: { _ in true },
+            desktopAppIsRunning: { asked += 1; return false }, fm: fm
+        )
+        XCTAssertEqual(found.map(\.sessionId), ["cli"])
+        XCTAssertNil(found.first?.termBundleId)
+        XCTAssertEqual(asked, 1)
+
+        try fm.removeItem(atPath: dataRoot)
+        try makeStore([("cli", "cli", 101, "running", false, fresh)])
+        asked = 0
+        _ = ClineDiscovery.findActiveSDKSessions(
+            dataRoot: dataRoot, now: now, isLive: { _ in true },
+            desktopAppIsRunning: { asked += 1; return true }, fm: fm
+        )
+        XCTAssertEqual(asked, 0)
     }
 
     /// A session whose row hasn't moved still counts while its messages do.

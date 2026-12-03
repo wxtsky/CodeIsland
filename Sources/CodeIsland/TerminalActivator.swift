@@ -198,6 +198,11 @@ struct TerminalActivator {
         "com.kimi.code.desktop.canary": "Kimi Code Canary",
         "dev.zcode.app": "ZCode",
         "dev.zcode.app.preview": "ZCode Preview",
+        // Cline's desktop app. Like Factory, deliberately NOT in
+        // sourceToNativeAppBundleId: `cline` is its CLI's source too. Only a
+        // card Cline's session store names the app's carries this id; a
+        // hook's is the Hub's, whichever client started it (ClineDesktop).
+        ClineDesktop.bundleId: "Cline",
     ]
 
     static func activate(

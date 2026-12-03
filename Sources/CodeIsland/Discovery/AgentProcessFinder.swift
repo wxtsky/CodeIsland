@@ -94,6 +94,9 @@ enum AgentProcessFinder {
         // Qwen Code Desktop runs its bundled Qwen Code (Resources/runtime).
         case "qwen":        return path.contains("/qwen code desktop.app/contents/")
         case "kimi":        return kimiDesktopApps.contains { path.contains("/\($0)/contents/") }
+        // Cline's desktop app, and the Cline CLI it bundles beside it, which
+        // runs the app's backend and, when the app started it, the Hub.
+        case "cline":       return path.contains("/cline.app/contents/")
         default:           return false
         }
     }

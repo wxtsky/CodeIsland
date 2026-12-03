@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import SQLite3
 import CodeIslandCore
 
@@ -60,17 +60,32 @@ enum ClineDiscovery {
     /// gone is left out: the SDK marks it failed on its next start. The host
     /// may be Cline's Hub daemon, which runs every session at once, so the
     /// card is never bound to it (`pid` stays nil).
+    ///
+    /// A desktop app's session carries the app's bundle id: this record is
+    /// the only thing that says a session is the app's, since its hooks carry
+    /// the Hub's (`ClineDesktop`). It is found only while the app runs: the
+    /// island lets an app's sessions go when the app quits, and one found
+    /// again would only be let go again.
     static func findActiveSDKSessions(
         dataRoot: String,
         now: Date = Date(),
         isLive: (pid_t) -> Bool = { ProcessTable.liveProcessIdentity(for: $0) != nil },
+        desktopAppIsRunning: () -> Bool = { ClineDiscovery.desktopAppIsRunning() },
         fm: FileManager = .default
     ) -> [DiscoveredSession] {
-        sdkSessionRows(dataRoot: dataRoot, fm: fm).compactMap { row -> DiscoveredSession? in
+        var desktopAppRuns: Bool?
+        return sdkSessionRows(dataRoot: dataRoot, fm: fm).compactMap { row -> DiscoveredSession? in
             guard hookNamedSessionSources.contains(row.source),
                   !row.isSubagent,
                   unfinishedStatuses.contains(row.status) else { return nil }
             if let pid = row.pid, pid > 0, !isLive(pid) { return nil }
+            let isDesktopApps = row.source == "desktop"
+            if isDesktopApps {
+                // Asked once a scan, and only when the app has a session.
+                let runs = desktopAppRuns ?? desktopAppIsRunning()
+                desktopAppRuns = runs
+                if !runs { return nil }
+            }
             let messagesPath = row.messagesPath
                 ?? "\(dataRoot)/sessions/\(row.sessionId)/\(row.sessionId).messages.json"
             let messagesModified = (try? fm.attributesOfItem(atPath: messagesPath))?[.modificationDate] as? Date
@@ -85,9 +100,15 @@ enum ClineDiscovery {
                 modifiedAt: modifiedAt,
                 recentMessages: readRecentSDKMessages(path: messagesPath, fm: fm),
                 source: "cline",
-                status: row.status == "idle" ? .idle : .processing
+                status: row.status == "idle" ? .idle : .processing,
+                termBundleId: isDesktopApps ? ClineDesktop.bundleId : nil
             )
         }
+    }
+
+    /// Is Cline's desktop app running?
+    static func desktopAppIsRunning() -> Bool {
+        !NSRunningApplication.runningApplications(withBundleIdentifier: ClineDesktop.bundleId).isEmpty
     }
 
     /// The `sessions` table of `db/sessions.db`, or the file store's index

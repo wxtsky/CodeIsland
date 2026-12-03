@@ -4162,7 +4162,15 @@ final class AppState {
             session.lastActivity = info.modifiedAt
             mutated = true
         }
-        if let bundleId = info.termBundleId,
+        if info.source == "cline" {
+            // Cline's session store, not its hooks, says whether a session
+            // is its desktop app's, however old the read (ClineDesktop).
+            let bundleId = ClineDesktop.termBundle(afterRecord: info.termBundleId, current: session.termBundleId)
+            if session.termBundleId != bundleId {
+                session.termBundleId = bundleId
+                mutated = true
+            }
+        } else if let bundleId = info.termBundleId,
            (canApplyStatus || session.termBundleId == nil),
            session.termBundleId != bundleId {
             session.termBundleId = bundleId

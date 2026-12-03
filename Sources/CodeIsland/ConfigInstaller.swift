@@ -3738,7 +3738,7 @@ struct ConfigInstaller {
     }
 
     /// Cline's desktop app.
-    static let clineDesktopBundleId = "bot.cline.app"
+    static let clineDesktopBundleId = ClineDesktop.bundleId
 
     static func clineDesktopAppInstalled() -> Bool {
         NSWorkspace.shared.urlForApplication(withBundleIdentifier: clineDesktopBundleId) != nil

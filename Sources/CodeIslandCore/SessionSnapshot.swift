@@ -1004,6 +1004,10 @@ public struct SessionSnapshot: Equatable, Sendable {
         // packages/desktop/scripts/desktop-product-identity.mjs).
         "dev.zcode.app": "ZCode",
         "dev.zcode.app.preview": "ZCode Preview",
+        // Cline's desktop app. A card has its id only when Cline's session
+        // store names the session the app's: its hooks carry the Hub's
+        // (ClineDesktop).
+        ClineDesktop.bundleId: "Cline",
     ]
 
     /// Maps native app bundle IDs to their expected source identifier.
@@ -1082,6 +1086,9 @@ public struct SessionSnapshot: Equatable, Sendable {
         // __CFBundleIdentifier.
         "dev.zcode.app": "zcode",
         "dev.zcode.app.preview": "zcode",
+        // Cline's desktop app, put on a card by its session's record, not by
+        // its hooks (ClineDesktop).
+        ClineDesktop.bundleId: "cline",
     ]
 
     /// Source id for the native app that owns `bundleId`, if any.
@@ -1853,7 +1860,9 @@ private func applyHookEvent(
             sessions[sessionId]?.source = source
         }
         if let app = event.rawJSON["_term_app"] as? String, !app.isEmpty { sessions[sessionId]?.termApp = app }
-        if let bundle = event.rawJSON["_term_bundle"] as? String, !bundle.isEmpty { sessions[sessionId]?.termBundleId = bundle }
+        if let bundle = event.rawJSON["_term_bundle"] as? String, !bundle.isEmpty {
+            applyHookTermBundle(bundle, into: &sessions, sessionId: sessionId, event: event)
+        }
         if event.rawJSON[SessionSnapshot.cliInAppTerminalKey] as? Bool == true { sessions[sessionId]?.cliInAppTerminal = true }
         if let ses = event.rawJSON["_iterm_session"] as? String, !ses.isEmpty { sessions[sessionId]?.itermSessionId = ses }
         if let tty = event.rawJSON["_tty"] as? String, !tty.isEmpty { sessions[sessionId]?.ttyPath = tty }
@@ -1899,7 +1908,7 @@ private func applyHookEvent(
             sessions[sessionId]?.claudeDesktopSessionId = hostId
         }
         if let env = event.rawJSON["_env"] as? [String: String] {
-            applyEnvMetadata(into: &sessions, sessionId: sessionId, env: env)
+            applyEnvMetadata(into: &sessions, sessionId: sessionId, env: env, event: event)
         }
         if let remoteHostId = event.rawJSON["_remote_host_id"] as? String, !remoteHostId.isEmpty {
             sessions[sessionId]?.remoteHostId = remoteHostId
@@ -2064,14 +2073,33 @@ private func applyHookEvent(
 
 // MARK: - Private Helpers
 
-private func applyEnvMetadata(into sessions: inout [String: SessionSnapshot], sessionId: String, env: [String: String]) {
+/// A hook's bundle id as its card keeps it, by the source the hook names:
+/// a new card's own is set from it only after this (`ClineDesktop`).
+private func applyHookTermBundle(
+    _ bundle: String,
+    into sessions: inout [String: SessionSnapshot],
+    sessionId: String,
+    event: HookEvent
+) {
+    let source = SessionSnapshot.normalizedSupportedSource(event.rawJSON["_source"] as? String)
+        ?? sessions[sessionId]?.source
+    let current = sessions[sessionId]?.termBundleId
+    sessions[sessionId]?.termBundleId = ClineDesktop.termBundle(afterHook: bundle, current: current, source: source)
+}
+
+private func applyEnvMetadata(
+    into sessions: inout [String: SessionSnapshot],
+    sessionId: String,
+    env: [String: String],
+    event: HookEvent
+) {
     if sessions[sessionId]?.termApp == nil,
        let app = env["TERM_PROGRAM"], !app.isEmpty {
         sessions[sessionId]?.termApp = app
     }
     if sessions[sessionId]?.termBundleId == nil,
        let bundle = env["__CFBundleIdentifier"], !bundle.isEmpty {
-        sessions[sessionId]?.termBundleId = bundle
+        applyHookTermBundle(bundle, into: &sessions, sessionId: sessionId, event: event)
     }
     if sessions[sessionId]?.itermSessionId == nil,
        let ses = env["ITERM_SESSION_ID"], !ses.isEmpty {
@@ -2417,14 +2445,14 @@ public func extractMetadata(into sessions: inout [String: SessionSnapshot], sess
         sessions[sessionId]?.tmuxEnv = tmux
     }
     if let bundle = event.rawJSON["_term_bundle"] as? String, !bundle.isEmpty {
-        sessions[sessionId]?.termBundleId = bundle
+        applyHookTermBundle(bundle, into: &sessions, sessionId: sessionId, event: event)
     }
     if event.rawJSON[SessionSnapshot.cliInAppTerminalKey] as? Bool == true {
         sessions[sessionId]?.cliInAppTerminal = true
     }
     // Fallback: extract terminal/multiplexer info from _env sub-object (direct plugin format)
     if let env = event.rawJSON["_env"] as? [String: String] {
-        applyEnvMetadata(into: &sessions, sessionId: sessionId, env: env)
+        applyEnvMetadata(into: &sessions, sessionId: sessionId, env: env, event: event)
     }
     applyHookProcessId(into: &sessions, sessionId: sessionId, event: event)
     if let source = SessionSnapshot.normalizedSupportedSource(event.rawJSON["_source"] as? String) {
