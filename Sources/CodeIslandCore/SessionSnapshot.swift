@@ -951,7 +951,8 @@ public struct SessionSnapshot: Equatable, Sendable {
         "ai.opencode.desktop.beta": "OpenCode Beta",
         "ai.opencode.desktop.dev": "OpenCode Dev",
         // WorkBuddy (workbuddy.cn) and WorkBuddy AI (workbuddy.ai) are separate
-        // installs (5.11 Info.plist); the first id here was a guess, kept.
+        // installs (5.11 Info.plist); the last id here was this map's first
+        // guess, kept as an alias.
         "com.tencent.workbuddy.mac": "WorkBuddy",
         "com.workbuddy.workbuddy-ai": "WorkBuddy AI",
         "com.workbuddy.workbuddy": "WorkBuddy",

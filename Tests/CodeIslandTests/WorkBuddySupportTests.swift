@@ -43,6 +43,27 @@ final class WorkBuddySupportTests: XCTestCase {
         XCTAssertEqual(SessionSnapshot.normalizedSupportedSource("workbuddy-ai"), "workbuddy")
     }
 
+    /// With no WorkBuddy card, Buddy's focus button raises the WorkBuddy that
+    /// is open, WorkBuddy AI as well as WorkBuddy: it only ever tried
+    /// WorkBuddy's id. WorkBuddy comes first when both are open; with neither
+    /// open, the one that is installed.
+    func testBuddysFocusButtonFindsEitherEdition() {
+        let workBuddy = "com.tencent.workbuddy.mac"
+        let workBuddyAI = "com.workbuddy.workbuddy-ai"
+        func pick(running: Set<String>, installed: Set<String>) -> String? {
+            TerminalActivator.desktopAppBundleId(
+                forSource: "workbuddy",
+                isRunning: { running.contains($0) },
+                isInstalled: { installed.contains($0) }
+            )
+        }
+        XCTAssertEqual(pick(running: [workBuddyAI], installed: [workBuddy, workBuddyAI]), workBuddyAI)
+        XCTAssertEqual(pick(running: [workBuddy, workBuddyAI], installed: [workBuddy, workBuddyAI]), workBuddy)
+        XCTAssertEqual(pick(running: [], installed: [workBuddyAI]), workBuddyAI)
+        XCTAssertEqual(pick(running: [], installed: [workBuddy, workBuddyAI]), workBuddy)
+        XCTAssertEqual(pick(running: [], installed: []), workBuddy)
+    }
+
     func testTheAppsOwnProcessesAreWorkBuddys() {
         let paths: [pid_t: String] = [
             1: "/Applications/WorkBuddy.app/Contents/MacOS/Electron",

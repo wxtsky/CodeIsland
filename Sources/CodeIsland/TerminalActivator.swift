@@ -108,13 +108,30 @@ struct TerminalActivator {
     /// Buddy's focus button when no card of that agent exists. Codex and Step
     /// Code are kept out of the map above so a running Codex.app or
     /// StepCode.app can't steal a CLI session's jump; with no session there is
-    /// no jump to steal.
-    static func desktopAppBundleId(forSource source: String) -> String? {
+    /// no jump to steal. WorkBuddy is two apps (`workBuddyEditionBundleIds`):
+    /// the one that is open, else the one that is installed, WorkBuddy first.
+    static func desktopAppBundleId(
+        forSource source: String,
+        isRunning: (String) -> Bool = { bundleId in
+            NSWorkspace.shared.runningApplications.contains { $0.bundleIdentifier == bundleId }
+        },
+        isInstalled: (String) -> Bool = { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) != nil }
+    ) -> String? {
         if source == "dsh" { return deepSeekHarnessBundleId }
         if source == "stepfun" { return "com.stepfun.stepcode" }
         if source == "droid" { return factoryAppBundleId }
+        if source == "workbuddy" {
+            let editions = workBuddyEditionBundleIds
+            return editions.first(where: isRunning) ?? editions.first(where: isInstalled) ?? editions[0]
+        }
         return sourceToNativeAppBundleId[source] ?? (source == "codex" ? AppState.codexAppBundleId : nil)
     }
+
+    /// WorkBuddy (workbuddy.cn) and WorkBuddy AI (workbuddy.ai): separate
+    /// installs of one app, whose sessions both report `workbuddy` (5.11
+    /// Info.plist). A session carries its app's bundle id; Buddy's focus
+    /// button, with no session, picks one of these.
+    static let workBuddyEditionBundleIds = ["com.tencent.workbuddy.mac", "com.workbuddy.workbuddy-ai"]
 
     /// Bundle IDs of apps that have both APP and CLI modes.
     /// When termBundleId matches, bring that app to front;
