@@ -3167,9 +3167,10 @@ struct ConfigInstaller {
     /// The Kimi Code release that first took each of its own hooks
     /// (HOOK_EVENT_TYPES in packages/agent-core/src/session/hooks/types.ts at
     /// each release tag: 0.7.0 lacks the approval hooks, 0.13.1 lacks
-    /// Interrupt). StopFailure has been there since the first, 0.2.0. A
-    /// release before these refuses the whole config ("Invalid configuration
-    /// in …") and Kimi Code doesn't start.
+    /// Interrupt). StopFailure, like every hook of the shared table, has been
+    /// there since 0.1.1, the first release on npm. A release before these
+    /// refuses the whole config ("Invalid configuration in …") and Kimi Code
+    /// doesn't start.
     static let kimiCodeEventMinimumVersions: [String: String] = [
         "PermissionRequest": "0.8.0",
         "PermissionResult": "0.8.0",

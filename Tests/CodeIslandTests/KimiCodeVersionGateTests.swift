@@ -100,7 +100,7 @@ final class KimiCodeVersionGateTests: XCTestCase {
     func testEachReleaseGetsTheHooksItTakes() {
         let approvals: Set<String> = ["StopFailure", "PermissionRequest", "PermissionResult"]
         XCTAssertEqual(ownEvents(nil), ["StopFailure"], "unknown: what every Kimi Code takes")
-        XCTAssertEqual(ownEvents("0.2.0"), ["StopFailure"])
+        XCTAssertEqual(ownEvents("0.1.1"), ["StopFailure"], "the first release on npm")
         XCTAssertEqual(ownEvents("0.7.0"), ["StopFailure"])
         XCTAssertEqual(ownEvents("0.8.0"), approvals)
         XCTAssertEqual(ownEvents("0.13.1"), approvals)
