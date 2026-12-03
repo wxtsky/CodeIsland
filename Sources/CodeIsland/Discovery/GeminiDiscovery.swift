@@ -2,23 +2,58 @@ import Foundation
 import CodeIslandCore
 
 /// Gemini CLI sessions: running processes matched to the chats under
-/// `~/.gemini/tmp/<project>/chats`.
+/// `<runtime dir>/tmp/<project>/chats`, the runtime dir being `~/.gemini` or,
+/// for a run in Gemini CLI's macOS sandbox, `~/.cache/.gemini` (see
+/// `runtimeRoots(home:)`).
 enum GeminiDiscovery {
+    /// Where Gemini CLI keeps its chats (`tmp/`) and its project map
+    /// (`projects.json`): `~/.gemini`, and `~/.cache/.gemini` when it runs in
+    /// its macOS Seatbelt sandbox (`SANDBOX=sandbox-exec`), whose profile
+    /// doesn't let it write the home `.gemini` (google-gemini/gemini-cli
+    /// packages/core/src/config/storage.ts, `getGlobalRuntimeDir`, since
+    /// 2026-09). Settings and hooks stay in `~/.gemini` either way.
+    static func runtimeRoots(home: String) -> [String] {
+        ["\(home)/.gemini", "\(home)/.cache/.gemini"]
+    }
+
+    /// A runtime dir that has chats, with its project map.
+    struct ChatStore: Equatable {
+        let tmpBase: String
+        let projects: [String: String]
+    }
+
+    static func chatStores(home: String, fm: FileManager = .default) -> [ChatStore] {
+        runtimeRoots(home: home).compactMap { root in
+            let tmpBase = "\(root)/tmp"
+            guard fm.fileExists(atPath: tmpBase) else { return nil }
+            return ChatStore(tmpBase: tmpBase, projects: readGeminiProjectsMap(path: "\(root)/projects.json"))
+        }
+    }
+
+    /// The newest chat of the project at `cwd`, whichever runtime dir has it.
+    static func mostRecentChat(
+        for cwd: String,
+        after processStart: Date?,
+        in stores: [ChatStore],
+        fm: FileManager = .default
+    ) -> (path: String, modified: Date)? {
+        var best: (path: String, modified: Date)?
+        for store in stores {
+            guard let projectDir = findGeminiProjectDirectory(
+                    for: cwd, tmpBase: store.tmpBase, projects: store.projects, fm: fm),
+                  let chat = findMostRecentGeminiSession(
+                    in: "\(store.tmpBase)/\(projectDir)/chats", after: processStart, fm: fm)
+            else { continue }
+            if chat.modified > (best?.modified ?? .distantPast) { best = chat }
+        }
+        return best
+    }
+
     static func readModelFromGeminiStore(cwd: String?, processStart: Date?) -> String? {
         guard let cwd else { return nil }
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         let fm = FileManager.default
-        let tmpBase = "\(home)/.gemini/tmp"
-        guard let projectDir = findGeminiProjectDirectory(
-            for: cwd,
-            tmpBase: tmpBase,
-            projects: readGeminiProjectsMap(path: "\(home)/.gemini/projects.json"),
-            fm: fm
-        ) else {
-            return nil
-        }
-        let chatsBase = "\(tmpBase)/\(projectDir)/chats"
-        guard let best = findMostRecentGeminiSession(in: chatsBase, after: processStart, fm: fm) else {
+        guard let best = mostRecentChat(for: cwd, after: processStart, in: chatStores(home: home, fm: fm), fm: fm) else {
             return nil
         }
         return readRecentFromGeminiTranscript(path: best.path).1
@@ -30,22 +65,17 @@ enum GeminiDiscovery {
 
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         let fm = FileManager.default
-        let tmpBase = "\(home)/.gemini/tmp"
-        guard fm.fileExists(atPath: tmpBase) else { return [] }
+        let stores = chatStores(home: home, fm: fm)
+        guard !stores.isEmpty else { return [] }
 
-        let projects = readGeminiProjectsMap(path: "\(home)/.gemini/projects.json")
         var results: [DiscoveredSession] = []
         var seenSessionIds: Set<String> = []
 
         for pid in geminiPids {
             guard let cwd = ProcessTable.getCwd(for: pid), !cwd.isEmpty, !SessionDiscovery.isSubagentWorktree(cwd) else { continue }
-            guard let projectDir = findGeminiProjectDirectory(for: cwd, tmpBase: tmpBase, projects: projects, fm: fm) else {
-                continue
-            }
 
             let processStart = ProcessTable.getProcessStartTime(pid)
-            let chatsBase = "\(tmpBase)/\(projectDir)/chats"
-            guard let best = findMostRecentGeminiSession(in: chatsBase, after: processStart, fm: fm) else { continue }
+            guard let best = mostRecentChat(for: cwd, after: processStart, in: stores, fm: fm) else { continue }
             let geminiFreshnessLimit: TimeInterval = processStart != nil ? -300 : -30
             if best.modified.timeIntervalSinceNow < geminiFreshnessLimit { continue }
 

@@ -2,7 +2,8 @@ import XCTest
 @testable import CodeIsland
 import CodeIslandCore
 
-/// Gemini CLI's chats: the JSONL log it writes since 0.39. Temp dirs only.
+/// Gemini CLI's chats: the JSONL log it writes since 0.39, and the runtime dir
+/// a run in its macOS sandbox keeps them in (~/.cache/.gemini). Temp dirs only.
 final class GeminiChatStoreTests: XCTestCase {
     private let fm = FileManager.default
     private var home = ""
@@ -46,6 +47,42 @@ final class GeminiChatStoreTests: XCTestCase {
         try (records.map(line).joined(separator: "\n") + "\n").write(toFile: path, atomically: true, encoding: .utf8)
         try fm.setAttributes([.modificationDate: modified], ofItemAtPath: path)
         return path
+    }
+
+    // MARK: - Where the chats are
+
+    func testASandboxedRunsChatsAreFound() throws {
+        XCTAssertEqual(GeminiDiscovery.runtimeRoots(home: home), [home + "/.gemini", home + "/.cache/.gemini"])
+        XCTAssertTrue(GeminiDiscovery.chatStores(home: home, fm: fm).isEmpty)
+
+        let path = try writeChat(root: home + "/.cache/.gemini", name: "session-2026-12-01T10-00-5f0c2e1a.jsonl",
+                                 records: [metadata])
+        let stores = GeminiDiscovery.chatStores(home: home, fm: fm)
+        XCTAssertEqual(stores.map(\.tmpBase), [home + "/.cache/.gemini/tmp"])
+        XCTAssertEqual(GeminiDiscovery.mostRecentChat(for: "/Users/u/app", after: nil, in: stores, fm: fm)?.path, path)
+        XCTAssertNil(GeminiDiscovery.mostRecentChat(for: "/Users/u/elsewhere", after: nil, in: stores, fm: fm))
+    }
+
+    func testTheNewerChatWinsWhicheverDirHasIt() throws {
+        let now = Date()
+        let plain = try writeChat(root: home + "/.gemini", name: "session-a.jsonl", records: [metadata],
+                                  modified: now.addingTimeInterval(-120))
+        let sandboxed = try writeChat(root: home + "/.cache/.gemini", name: "session-b.jsonl", records: [metadata],
+                                      modified: now.addingTimeInterval(-10))
+        let stores = GeminiDiscovery.chatStores(home: home, fm: fm)
+        XCTAssertEqual(stores.count, 2)
+        XCTAssertEqual(GeminiDiscovery.mostRecentChat(for: "/Users/u/app", after: nil, in: stores, fm: fm)?.path, sandboxed)
+
+        try fm.setAttributes([.modificationDate: now], ofItemAtPath: plain)
+        XCTAssertEqual(GeminiDiscovery.mostRecentChat(for: "/Users/u/app", after: nil, in: stores, fm: fm)?.path, plain)
+    }
+
+    func testBothChatFormatsCountButNotTheirLeftovers() {
+        XCTAssertTrue(GeminiDiscovery.isChatFile("session-2026-12-01T10-00-5f0c2e1a.jsonl"))
+        XCTAssertTrue(GeminiDiscovery.isChatFile("session-2026-04-04T14-50-e7461d9a.json"))
+        XCTAssertFalse(GeminiDiscovery.isChatFile("session-2026-12-01T10-00-5f0c2e1a.jsonl.tmp-4242"))
+        XCTAssertFalse(GeminiDiscovery.isChatFile("session-2026-12-01T10-00-5f0c2e1a.jsonl.unreadable-1796000000000"))
+        XCTAssertFalse(GeminiDiscovery.isChatFile("logs.json"))
     }
 
     // MARK: - Reading a chat

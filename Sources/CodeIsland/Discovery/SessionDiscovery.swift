@@ -197,7 +197,6 @@ enum SessionDiscovery {
             // $CODEX_HOME when CodeIsland itself was launched with one; the
             // same path as above otherwise (duplicates are dropped below).
             ("codex", "\(ConfigInstaller.codexHome())/sessions"),
-            ("gemini", "\(home)/.gemini/tmp"),
             ("qoder", "\(home)/.qoder/projects"),
             ("codebuddy", "\(home)/.codebuddy/projects"),
             ("droid", "\(home)/.factory/sessions"),
@@ -209,6 +208,8 @@ enum SessionDiscovery {
             ("kimi", "\(home)/.kimi/sessions"),
             ("grok", "\(ConfigInstaller.grokHome())/sessions"),
         ]
+            // ~/.gemini/tmp, and ~/.cache/.gemini/tmp for sandboxed runs.
+            + GeminiDiscovery.runtimeRoots(home: home).map { ("gemini", "\($0)/tmp") }
         let fm = FileManager.default
         // By identity: an extra dir that is a primary one under another
         // spelling (symlink, case) must not be watched twice.
