@@ -57,8 +57,9 @@ final class SessionCardEquatableTests: XCTestCase {
     }
 
     func testTheCollapsedBarShowsTheRunningToolAgainAfterOpening() throws {
-        // Open, the header no longer follows the session's tool; closed, the
-        // bar shows the tool running then, as it did before it opened.
+        // Open, the header follows the shown session's tool through its row;
+        // closed, the bar shows the tool running then, not the one from
+        // before the panel opened.
         let panel = try IsolatedPanel(sessions: 1)
         defer { panel.close() }
         panel.state.surface = .collapsed
@@ -90,7 +91,8 @@ final class SessionCardEquatableTests: XCTestCase {
 
     func testAToolThatEndedWhileOpenLingersOnTheClosedBar() throws {
         // A tool that has just ended stays on the bar for a moment (as it
-        // does collapsed), whether it ended with the panel open or not.
+        // does collapsed), whether it ended with the panel open or not, and
+        // however long the panel had been open by then.
         let panel = try IsolatedPanel(sessions: 1)
         defer { panel.close() }
         panel.state.surface = .collapsed
@@ -100,7 +102,9 @@ final class SessionCardEquatableTests: XCTestCase {
         let bash = try panel.barPixels()
 
         panel.state.surface = .sessionList
-        panel.settle()
+        // Open for longer than the linger: a bar that stopped following the
+        // tool as the panel opened has let it go by the time it ends.
+        for _ in 0..<5 { panel.settle() }
         panel.state.sessions["s0"]?.currentTool = nil
         panel.settle()
         panel.state.surface = .collapsed
