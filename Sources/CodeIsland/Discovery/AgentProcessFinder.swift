@@ -57,8 +57,12 @@ enum AgentProcessFinder {
         // verification.
         case "qoderwork":  return path.contains("/qoderwork.app/contents/")
         case "droid":      return path.contains("/factory.app/contents/")
-        case "codebuddy":  return path.contains("/codebuddy.app/contents/")
-        case "codybuddycn": return path.contains("/codebuddycn.app/contents/") || path.contains("/codebuddy.app/contents/")
+        // A `codebuddy` session can sit in CodeBuddy CN's IDE when its hook
+        // arrived without the bundle id; that IDE is not an orphan either.
+        case "codebuddy":  return path.contains("/codebuddy.app/contents/") || isCodeBuddyCNBundlePath(path)
+        // Only CodeBuddy CN's own bundle: the international `CodeBuddy.app`
+        // kept CN sessions alive and was matched as their process.
+        case "codybuddycn": return isCodeBuddyCNBundlePath(path)
         case "stepfun":    return path.contains("/stepfun.app/contents/")
         case "codex":      return isCodexExecutablePath(executable)
         case "opencode":   return path.contains("/opencode.app/contents/")
@@ -346,9 +350,24 @@ enum AgentProcessFinder {
         )
     }
 
-    private static func findCodyBuddyCNPids(candidatePids: [pid_t]? = nil) -> [pid_t] {
+    /// CodeBuddy CN's IDE, as it ships (`CodeBuddy CN.app`) and under the
+    /// name this code first assumed.
+    static func isCodeBuddyCNBundlePath(_ executablePath: String) -> Bool {
+        CLIProcessResolver.sourceMatchesExecutablePath(executablePath, source: "codybuddycn")
+    }
+
+    /// CodeBuddy CN: `CodeBuddy CN.app` (main binary `Electron`, helpers
+    /// `CodeBuddy CN Helper …`, 4.12.4) and whatever runs from its
+    /// `~/.codebuddycn` data folder.
+    static func findCodyBuddyCNPids(
+        candidatePids: [pid_t]? = nil,
+        executablePath: (pid_t) -> String? = { ProcessTable.executablePath(for: $0) },
+        arguments: (pid_t) -> [String]? = { ProcessTable.getProcessArgs($0) }
+    ) -> [pid_t] {
         findPids(
             matchingPathSubstrings: [
+                "/codebuddy cn.app/contents/macos/electron",
+                "/codebuddy cn.app/contents/frameworks/codebuddy cn helper",
                 "/codebuddycn.app/contents/macos/electron",
                 "/codebuddycn.app/contents/frameworks/codebuddycn helper",
                 "/.codybuddycn/",
@@ -360,7 +379,9 @@ enum AgentProcessFinder {
                 "/opt/homebrew/bin/codybuddycn",
                 "/opt/homebrew/bin/codebuddycn",
             ],
-            candidatePids: candidatePids
+            candidatePids: candidatePids,
+            executablePath: executablePath,
+            arguments: arguments
         )
     }
 

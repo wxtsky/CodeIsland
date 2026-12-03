@@ -409,8 +409,13 @@ public struct SessionSnapshot: Equatable, Sendable {
             "kimi_code_cli": "kimi",
             "kiro-cli": "kiro",
             "kirocli": "kiro",
+            // CodeBuddy CN (`CodeBuddy CN.app`). The source key keeps the
+            // original misspelling; the product's own spellings resolve to it.
             "codebuddycn": "codybuddycn",
             "codybuddy-cn": "codybuddycn",
+            "codebuddy-cn": "codybuddycn",
+            "codebuddy_cn": "codybuddycn",
+            "codebuddy cn": "codybuddycn",
             "step-fun": "stepfun",
             "step fun": "stepfun",
             "trae-cn": "traecn",
@@ -557,7 +562,7 @@ public struct SessionSnapshot: Equatable, Sendable {
     static let agentMetadataDirNames: Set<String> = [
         ".claude", ".cursor", ".codex", ".gemini", ".qoder", ".qoder-cn", ".qoderwork",
         ".trae", ".trae-cn", ".kiro", ".copilot", ".factory", ".codebuddy",
-        ".codybuddycn", ".stepfun", ".workbuddy", ".hermes", ".kimi", ".kimi-code",
+        ".codybuddycn", ".codebuddycn", ".stepfun", ".workbuddy", ".hermes", ".kimi", ".kimi-code",
         ".grok", ".pi", ".omp", ".qwen", ".zcode", ".openclaw", ".codeisland",
     ]
 
@@ -791,7 +796,7 @@ public struct SessionSnapshot: Equatable, Sendable {
         case "qoderwork": return "QoderWork"
         case "droid": return "Factory"
         case "codebuddy": return "CodeBuddy"
-        case "codybuddycn": return "CodyBuddyCN"
+        case "codybuddycn": return "CodeBuddy CN"
         case "stepfun": return "StepFun"
         case "opencode": return "OpenCode"
         case "mimo": return "MiMo"
@@ -867,7 +872,10 @@ public struct SessionSnapshot: Equatable, Sendable {
         "com.qodercn.app": "Qoder CN",
         "com.factory.app": "Factory",
         "com.tencent.codebuddy": "CodeBuddy",
-        "com.tencent.codebuddy.cn": "CodyBuddyCN",
+        // CodeBuddy CN (`CodeBuddy CN.app`, 4.12.4 Info.plist); the old id
+        // this map first guessed stays as an alias.
+        "com.tencent.codebuddycn": "CodeBuddy CN",
+        "com.tencent.codebuddy.cn": "CodeBuddy CN",
         "com.stepfun.app": "StepFun",
         "com.openai.codex": "Codex",
         "ai.opencode.desktop": "OpenCode",
@@ -902,6 +910,9 @@ public struct SessionSnapshot: Equatable, Sendable {
         "com.qodercn.app": "qoder-cli",
         "com.factory.app": "droid",
         "com.tencent.codebuddy": "codebuddy",
+        // CodeBuddy CN's agent fires the same ~/.codebuddy hooks as CodeBuddy;
+        // the bridge names its events by this bundle (CLIProcessResolver.editionOverride).
+        "com.tencent.codebuddycn": "codybuddycn",
         "com.tencent.codebuddy.cn": "codybuddycn",
         "com.stepfun.app": "stepfun",
         "com.openai.codex": "codex",

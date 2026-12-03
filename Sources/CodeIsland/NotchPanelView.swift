@@ -6000,7 +6000,7 @@ private struct TerminalBadge: View {
         "qoder": "com.qoder.ide",
         "droid": "com.factory.app",
         "codebuddy": "com.tencent.codebuddy",
-        "codybuddycn": "com.tencent.codebuddy.cn",
+        "codybuddycn": "com.tencent.codebuddycn",
         "stepfun": "com.stepfun.app",
         "codex": "com.openai.codex",
         "opencode": "ai.opencode.desktop",

@@ -251,7 +251,7 @@ enum SessionListGrouping {
         ("qoderwork", "QoderWork"),
         ("droid", "Factory"),
         ("codebuddy", "CodeBuddy"),
-        ("codybuddycn", "CodyBuddyCN"),
+        ("codybuddycn", "CodeBuddy CN"),
         ("stepfun", "StepFun"),
         ("workbuddy", "WorkBuddy"),
         ("hermes", "Hermes"),

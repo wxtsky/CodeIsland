@@ -84,6 +84,13 @@ public enum CLIProcessResolver {
                 || lowercasedPath.contains("/traecli ")
                 || lowercasedPath.contains("/trae-cli ")
                 || lowercasedPath.contains("/traex ")
+        case "codybuddycn":
+            // CodeBuddy CN's IDE (`CodeBuddy CN.app`, main binary `Electron`,
+            // helpers `CodeBuddy CN Helper …`). The generic `/codybuddycn` rule
+            // matched nothing, so its cards tracked the hook's throwaway shell.
+            // Not the international `CodeBuddy.app`.
+            return lowercasedPath.contains("/codebuddy cn.app/contents/")
+                || lowercasedPath.contains("/codebuddycn.app/contents/")
         case "codex":
             return lowercasedPath.hasSuffix("/codex") || lowercasedPath.contains("/codex ")
         case "claude":
@@ -182,6 +189,17 @@ public enum CLIProcessResolver {
         return nil
     }
 
+    /// CodeBuddy CN's IDE runs the same agent as CodeBuddy and fires the hooks
+    /// in ~/.codebuddy/settings.json, which say `--source codebuddy`: its own
+    /// `~/.codebuddycn` holds no hooks. The hook process inherits the IDE's
+    /// bundle id, which is all that tells the editions apart.
+    public static func editionOverride(source: String?, hostBundle: String?) -> String? {
+        guard SessionSnapshot.normalizedSupportedSource(source) == "codebuddy",
+              let hostBundle,
+              SessionSnapshot.sourceForAppBundleId(hostBundle) == "codybuddycn" else { return nil }
+        return "codybuddycn"
+    }
+
     /// The source the bridge stamps on an event, and whether it came through
     /// another agent's hook (`_via_plugin`).
     ///
@@ -208,13 +226,15 @@ public enum CLIProcessResolver {
         sourceTag: String?,
         payloadSource: String?,
         cursorPayload: Bool = false,
+        hostBundle: String? = nil,
         ancestry: [(pid: Int32, executablePath: String?)]
     ) -> (source: String?, viaPlugin: Bool) {
         let declared = sourceTag
             ?? SessionSnapshot.normalizedSupportedSource(payloadSource)
             ?? (cursorPayload ? CursorHookPayload.source : nil)
         let inferred = declared ?? inferSource(ancestry: ancestry)
-        let effective = cliVariantOverride(declaredSource: inferred, ancestry: ancestry) ?? inferred
+        let variant = cliVariantOverride(declaredSource: inferred, ancestry: ancestry) ?? inferred
+        let effective = editionOverride(source: variant, hostBundle: hostBundle) ?? variant
         let viaPlugin = declared == nil && effective != nil && effective != "claude"
         return (effective, viaPlugin)
     }

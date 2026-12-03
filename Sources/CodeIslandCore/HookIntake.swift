@@ -417,7 +417,8 @@ public struct HookIntake {
         // In addition, the cursor-agent / qodercli CLIs share their hooks file with
         // the matching desktop IDE, so a `--source cursor` tag from a hook fired by
         // cursor-agent should be promoted to "cursor-cli" (#134). The override only
-        // applies when ancestry actually shows a CLI binary.
+        // applies when ancestry actually shows a CLI binary. CodeBuddy CN's IDE
+        // fires CodeBuddy's hooks, and only its bundle id names the edition.
         // Events that arrived via a plugin proxy (no declared source but ancestry
         // inferred a real source — e.g. the omo OpenCode plugin firing Claude hooks)
         // are marked `_via_plugin` so the host app can route them per
@@ -429,6 +430,7 @@ public struct HookIntake {
             sourceTag: sourceTag,
             payloadSource: json["_source"] as? String,
             cursorPayload: isCursorPayload,
+            hostBundle: facts.environment["__CFBundleIdentifier"],
             ancestry: coreAncestry
         )
         // A `_source` the payload names but the island does not support stays,
