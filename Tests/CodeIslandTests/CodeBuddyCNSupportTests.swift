@@ -159,6 +159,22 @@ final class CodeBuddyCNSupportTests: XCTestCase {
         XCTAssertNil(emptied["hooks"])
     }
 
+    /// A retired file with nothing of CodeIsland's in it, an emptied event
+    /// list included, is left exactly as it was.
+    func testARetiredFileWithoutOurEntriesIsNotRewritten() throws {
+        let fm = FileManager.default
+        let home = fm.temporaryDirectory.appendingPathComponent("codeisland-retired-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: home) }
+        let file = home.appendingPathComponent(".codybuddycn/settings.json")
+        try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let original = Data(#"{"hooks":{"Stop":[]},"model":"kept"}"#.utf8)
+        try original.write(to: file)
+
+        ConfigInstaller.removeRetiredHookEntries(home: home.path, fm: fm)
+
+        XCTAssertEqual(try Data(contentsOf: file), original)
+    }
+
     func testNoRetiredFolderIsCreated() {
         let fm = FileManager.default
         let home = fm.temporaryDirectory.appendingPathComponent("codeisland-retired-\(UUID().uuidString)")
