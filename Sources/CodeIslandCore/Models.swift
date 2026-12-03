@@ -339,6 +339,20 @@ public enum CLIProcessResolver {
         return immediateParentPID
     }
 
+    /// TRAE CLI 2.0 runs its `traex` as a server too: the per-user daemon
+    /// (`traex app-server daemon …`, its records under
+    /// ~/.trae/cli/app-server-daemon) and the `traex app-server` other apps
+    /// start. The daemon can run conversations from several terminals at once,
+    /// so their hooks can fire from it, and it outlives the TUI that started
+    /// it: a `traex` with an `app-server` argument is never one session's
+    /// process. Any position counts; a TUI misread as one only goes untracked.
+    public static func isTraeCliAppServer(arguments: [String]) -> Bool {
+        arguments.dropFirst().contains { argument in
+            let word = argument.lowercased()
+            return word == "app-server" || word == "app_server" || word == "appserver"
+        }
+    }
+
     /// The bundle id of ChatGPT's helper apps: in ChatGPT 26.1120
     /// `Codex (Aperitif).app`, `Codex (Service).app` and both GPU helpers
     /// declare it. A Codex hook that inherited it is no terminal's, so its

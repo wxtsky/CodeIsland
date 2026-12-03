@@ -551,6 +551,19 @@ public struct HookIntake {
                 json["_ppid"] = 0
                 json.removeValue(forKey: "_hook_ppid")
             }
+            // TRAE CLI 2.0's shared `traex app-server` runs conversations from
+            // several terminals and fires their hooks itself. It is the TUI's
+            // own binary, so it matches as the CLI, but it outlives the TUI that
+            // started it: tracked, a card would outlive its TUI, and once that
+            // TUI quit the orphan sweep would SIGTERM the server, with every
+            // conversation in it. Untracked, the island finds the session's TUI
+            // by its working directory instead.
+            if effectiveSource == "traecli",
+               let tracked = facts.ancestry.first(where: { $0.pid == resolvedTrackedPID }),
+               CLIProcessResolver.isTraeCliAppServer(arguments: tracked.arguments()) {
+                json["_ppid"] = 0
+                json.removeValue(forKey: "_hook_ppid")
+            }
         } else if facts.remoteHost != nil {
             // Nor is a pid an edge there forwards (the remote OpenCode plugin's
             // before v6) one of this Mac's processes.

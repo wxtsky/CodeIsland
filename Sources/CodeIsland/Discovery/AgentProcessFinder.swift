@@ -509,7 +509,8 @@ enum AgentProcessFinder {
     /// `traex` from ~/.local/share/traecli/releases/<version>/, each behind
     /// `traecli` / `coco` links. A process carries the linked file's own
     /// name, so those are matched as whole names; `traex-code-mode-host` and
-    /// the `rg` 2.0 keeps next to it are not TRAE CLI.
+    /// the `rg` 2.0 keeps next to it are not TRAE CLI, and neither is 2.0's
+    /// shared `traex app-server` (`isTraeCliAppServer`).
     static func findTraeCliPids(
         candidatePids: [pid_t]? = nil,
         executablePath: (pid_t) -> String? = { ProcessTable.executablePath(for: $0) },
@@ -536,7 +537,28 @@ enum AgentProcessFinder {
             candidatePids: candidatePids,
             executablePath: executablePath,
             arguments: arguments
-        )
+        ).filter { pid in
+            // The shared app-server keeps the cwd of the TUI that started it, so
+            // a cwd match could bind a card to it: the card would outlive its
+            // TUI, and the orphan sweep would SIGTERM the server once that TUI
+            // quit, with every conversation in it.
+            !isTraeCliAppServer(pid, executablePath: executablePath, arguments: arguments)
+        }
+    }
+
+    /// TRAE CLI 2.0's shared `traex app-server`
+    /// (`CLIProcessResolver.isTraeCliAppServer`). A TRAE CLI process whose
+    /// arguments can't be read counts as one: it could be, and a server must
+    /// neither claim a card nor be signalled.
+    static func isTraeCliAppServer(
+        _ pid: pid_t,
+        executablePath: (pid_t) -> String? = { ProcessTable.executablePath(for: $0) },
+        arguments: (pid_t) -> [String]? = { ProcessTable.getProcessArgs($0) }
+    ) -> Bool {
+        guard let path = executablePath(pid),
+              CLIProcessResolver.sourceMatchesExecutablePath(path, source: "traecli") else { return false }
+        guard let args = arguments(pid) else { return true }
+        return CLIProcessResolver.isTraeCliAppServer(arguments: args)
     }
 
     /// Google Antigravity's app bundles: the agent app, Antigravity.app

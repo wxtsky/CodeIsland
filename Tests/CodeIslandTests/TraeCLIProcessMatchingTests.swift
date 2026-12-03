@@ -103,4 +103,82 @@ final class TraeCLIProcessMatchingTests: XCTestCase {
         XCTAssertEqual(rows["traecli"], "TRAE CLI")
         XCTAssertEqual(rows["traecli-next"], "TRAE CLI 2.0")
     }
+
+    // MARK: TRAE CLI 2.0's shared app-server
+
+    /// TRAE CLI 2.0 also runs `traex` as a per-user server (install_v2.sh
+    /// drives `traex app-server daemon …`; its records live under
+    /// ~/.trae/cli/app-server-daemon). It can run conversations from several
+    /// terminals and outlives the TUI that started it.
+    private var daemonArgv: [String] { [v2DaemonLayout, "app-server", "daemon", "pid-update-loop"] }
+
+    func testDiscoveryNeverTakesTheSharedAppServerForASession() {
+        let paths: [pid_t: String] = [1: v2DaemonLayout, 2: v2DaemonLayout, 3: v2, 4: v2]
+        let argv: [pid_t: [String]] = [
+            1: daemonArgv,
+            2: ["traecli"],
+            // The server another app starts over stdio.
+            3: [v2, "app-server", "--listen", "stdio://"],
+            // 4: its arguments can't be read, so it could be the server.
+        ]
+        let found = AgentProcessFinder.findTraeCliPids(
+            candidatePids: [1, 2, 3, 4],
+            executablePath: { paths[$0] },
+            arguments: { argv[$0] }
+        )
+        XCTAssertEqual(found, [2])
+    }
+
+    /// A conversation the shared server runs fires its hooks from the server.
+    /// Its card then tracks no process (the island looks for the TUI by
+    /// working directory), not the server, and never the TUI that started
+    /// the server, which is another session's.
+    func testTheBridgeNeverTracksTheSharedAppServer() throws {
+        let daemon = daemonArgv
+        let shared = HookIntake.Facts(
+            sourceTag: "traecli",
+            parentPID: 100,
+            ancestry: [
+                HookIntake.Ancestor(pid: 100, executablePath: "/bin/sh", arguments: { ["/bin/sh", "-c", "codeisland-bridge --source traecli"] }),
+                HookIntake.Ancestor(pid: 200, executablePath: v2DaemonLayout, arguments: { daemon }),
+                HookIntake.Ancestor(pid: 300, executablePath: v2DaemonLayout, arguments: { ["traecli"] }),
+            ]
+        )
+        let stdin: [String: Any] = ["hook_event_name": "PreToolUse", "session_id": "trae-shared", "cwd": "/Users/u/project"]
+        let fromServer = try XCTUnwrap(HookIntake(stdin: stdin, facts: shared))
+        XCTAssertNil(SubsessionRouter.positivePpid(in: fromServer.payload))
+        XCTAssertNil(fromServer.payload["_hook_ppid"])
+
+        // A TUI that runs its own conversation is still tracked.
+        let own = HookIntake.Facts(
+            sourceTag: "traecli",
+            parentPID: 100,
+            ancestry: [
+                HookIntake.Ancestor(pid: 100, executablePath: "/bin/sh", arguments: { ["/bin/sh", "-c", "codeisland-bridge --source traecli"] }),
+                HookIntake.Ancestor(pid: 300, executablePath: v2DaemonLayout, arguments: { ["traecli"] }),
+            ]
+        )
+        let fromTUI = try XCTUnwrap(HookIntake(stdin: stdin, facts: own))
+        XCTAssertEqual(SubsessionRouter.positivePpid(in: fromTUI.payload), 300)
+        XCTAssertEqual((fromTUI.payload["_hook_ppid"] as? NSNumber)?.intValue, 100)
+    }
+
+    /// However a card came to watch it, the shared server is never SIGTERMed
+    /// as an orphan when the TUI that started it quits.
+    func testTheOrphanSweepNeverSignalsTheSharedAppServer() {
+        var session = SessionSnapshot()
+        session.source = "traecli"
+        let paths: [pid_t: String] = [1: v2DaemonLayout, 2: v2DaemonLayout]
+        let argv: [pid_t: [String]] = [1: daemonArgv, 2: ["traecli"]]
+        XCTAssertFalse(AppState.shouldTerminateOrphanedProcess(
+            session: session, pid: 1, executablePath: { paths[$0] }, arguments: { argv[$0] }
+        ))
+        XCTAssertFalse(AppState.shouldTerminateOrphanedProcess(
+            session: nil, pid: 1, executablePath: { paths[$0] }, arguments: { argv[$0] }
+        ))
+        // A TUI its terminal left behind is still cleaned up.
+        XCTAssertTrue(AppState.shouldTerminateOrphanedProcess(
+            session: session, pid: 2, executablePath: { paths[$0] }, arguments: { argv[$0] }
+        ))
+    }
 }
