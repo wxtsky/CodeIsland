@@ -25,7 +25,7 @@ public enum ConfigDirCLI: String, Codable, CaseIterable, Sendable {
         switch self {
         case .claude: return "Claude Code"
         case .codex: return "Codex"
-        case .grok: return "Grok CLI"
+        case .grok: return "Grok Build CLI"
         }
     }
 

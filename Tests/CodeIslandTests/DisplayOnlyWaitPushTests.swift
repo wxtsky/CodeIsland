@@ -181,9 +181,9 @@ final class DisplayOnlyWaitPushTests: XCTestCase {
         XCTAssertEqual(PushNotifier.shared.lastDecision, .sent([.bark]))
         await waitForRequests(1)
         let body = try XCTUnwrap(sentBodies().first)
-        XCTAssertEqual(body["title"] as? String, "❓ Cursor")
+        XCTAssertEqual(body["title"] as? String, "❓ Grok Build (Cursor)")
         XCTAssertEqual(body["subtitle"] as? String, L10n.shared["push_msg_question"])
-        XCTAssertEqual(body["body"] as? String, "Which DB?\n\(answerIn("Cursor"))")
+        XCTAssertEqual(body["body"] as? String, "Which DB?\n\(answerIn("Grok Build"))")
 
         // The tail re-reads the same trailing question.
         PushNotifier.shared.resetForTesting()
@@ -203,7 +203,7 @@ final class DisplayOnlyWaitPushTests: XCTestCase {
         ))
         XCTAssertEqual(PushNotifier.shared.lastDecision, .sent([.bark]))
         await waitForRequests(2)
-        XCTAssertEqual(sentBodies().last?["body"] as? String, "Which schema?\n\(answerIn("Cursor"))")
+        XCTAssertEqual(sentBodies().last?["body"] as? String, "Which schema?\n\(answerIn("Grok Build"))")
     }
 
     // MARK: - Claude Desktop's next-step box

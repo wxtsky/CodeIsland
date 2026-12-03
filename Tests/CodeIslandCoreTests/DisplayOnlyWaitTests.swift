@@ -166,7 +166,7 @@ final class DisplayOnlyWaitTests: XCTestCase {
             DisplayOnlyWait.answerPlace(for: session(
                 status: .waitingQuestion, source: "cursor", termBundleId: "com.todesktop.230313mzl4w4u92"
             )),
-            "Cursor"
+            "Grok Build"
         )
         XCTAssertEqual(DisplayOnlyWait.answerPlace(for: session(status: .waitingApproval, source: "aiwork")), "AiWork")
         XCTAssertEqual(DisplayOnlyWait.answerPlace(for: session(status: .waitingApproval, termApp: "iTerm.app")), "iTerm2")

@@ -123,10 +123,27 @@ public enum CLIProcessResolver {
             // $GROK_HOME/downloads (e.g. grok-0.2.106-macos-aarch64), while
             // package-manager installs may expose a plain `.../bin/grok`.
             let basename = (lowercasedPath as NSString).lastPathComponent
+            let inGrokDownloads = lowercasedPath.contains("/.grok/downloads/")
+                || lowercasedPath.contains("/grok/downloads/")
             return basename == "grok"
-                || (basename.hasPrefix("grok-")
-                    && (lowercasedPath.contains("/.grok/downloads/")
-                        || lowercasedPath.contains("/grok/downloads/")))
+                || (basename.hasPrefix("grok-") && inGrokDownloads)
+                // Grok Build 2.0's unified build (2026-11-30) is one binary,
+                // $GROK_HOME/downloads/agent-host-<version>-<platform>; grok,
+                // agent and cursor-agent are links to it, so the process runs
+                // under that name whichever link started it.
+                || ((basename == "agent-host" || basename.hasPrefix("agent-host-"))
+                    && (inGrokDownloads || lowercasedPath.contains("/.grok/bin/")
+                        || isUnderGrokHomeDownloads(lowercasedPath)))
+                // Homebrew's grok-build cask runs the versioned binary from
+                // its Caskroom: Caskroom/grok-build/<v>/grok-<v>-<os>-<arch>.
+                || lowercasedPath.contains("/caskroom/grok-build/")
+                || lowercasedPath.contains("/caskroom/grok-build@")
+        case "cursor":
+            // Cursor's app installs as Grok Build.app since 2026-11-30. Its
+            // executable is still `Cursor` (3.32.25); the bundle keeps it
+            // matched should that change too.
+            return lowercasedPath.contains("/cursor")
+                || lowercasedPath.contains("/grok build.app/contents/")
         case "cursor-cli":
             // Cursor's CLI agent installs to ~/.local/share/cursor-agent/versions/<v>/cursor-agent
             // and is also referenced by /cursor-agent/index.js when invoked via Node.
@@ -178,6 +195,30 @@ public enum CLIProcessResolver {
         default:
             return lowercasedPath.contains("/\(normalizedSource)")
         }
+    }
+
+    /// A `GROK_HOME` other than `~/.grok` (`~/.grok-work`, say) holds its
+    /// own `downloads/`: a directory whose name starts with `.grok` or `grok`.
+    static func isUnderGrokHomeDownloads(_ lowercasedPath: String) -> Bool {
+        let components = lowercasedPath.split(separator: "/")
+        guard let index = components.lastIndex(of: "downloads"), index > 0 else { return false }
+        let home = components[index - 1]
+        return home.hasPrefix(".grok") || home.hasPrefix("grok")
+    }
+
+    /// `agent-host warm`: Grok Build 2.0's installer starts the unified binary
+    /// as `<binary> agent-host warm` to write the compile cache its daemon
+    /// reads at first start. It runs no session, so it is never one's process.
+    public static func isGrokBackgroundInvocation(_ arguments: [String]) -> Bool {
+        guard let program = arguments.first else { return false }
+        var rest = arguments.dropFirst()
+        let viaAgentHost = (program as NSString).lastPathComponent.lowercased().hasPrefix("agent-host")
+        if rest.first?.lowercased() == "agent-host" {
+            rest = rest.dropFirst()
+        } else if !viaAgentHost {
+            return false
+        }
+        return rest.first?.lowercased() == "warm"
     }
 
     /// When the caller passed `--source cursor` or `--source qoder` but the

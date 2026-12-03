@@ -107,8 +107,8 @@ It works with **30+ AI coding tools**, installs its hooks for you, and keeps eve
 <td align="center" width="16%"><img src="docs/images/mascots/claude.gif" width="48" alt=""><br><sub><b>Claude Code</b></sub></td>
 <td align="center" width="16%"><img src="docs/images/mascots/codex.gif" width="48" alt=""><br><sub><b>Codex</b></sub></td>
 <td align="center" width="16%"><img src="docs/images/mascots/gemini.gif" width="48" alt=""><br><sub><b>Gemini CLI</b></sub></td>
-<td align="center" width="16%"><img src="docs/images/mascots/cursor.gif" width="48" alt=""><br><sub><b>Cursor</b></sub></td>
-<td align="center" width="16%"><img src="docs/images/mascots/grok.gif" width="48" alt=""><br><sub><b>Grok CLI</b></sub></td>
+<td align="center" width="16%"><img src="docs/images/mascots/cursor.gif" width="48" alt=""><br><sub><b>Grok Build (Cursor)</b></sub></td>
+<td align="center" width="16%"><img src="docs/images/mascots/grok.gif" width="48" alt=""><br><sub><b>Grok Build CLI</b></sub></td>
 <td align="center" width="16%"><img src="docs/images/mascots/opencode.gif" width="48" alt=""><br><sub><b>OpenCode</b></sub></td>
 </tr>
 <tr>
@@ -166,8 +166,8 @@ CodeIsland writes these for you on launch (and repairs them if they drift); each
 | Codex | `~/.codex/hooks.json` — [needs a one-time review](#codex) |
 | Gemini CLI | `~/.gemini/settings.json` |
 | Google Antigravity | `~/.gemini/config/hooks.json` |
-| Cursor / Cursor CLI | `~/.cursor/hooks.json` |
-| Grok CLI | `~/.grok/hooks/codeisland.json` |
+| Grok Build (Cursor) / Cursor CLI | `~/.cursor/hooks.json` |
+| Grok Build CLI | `~/.grok/hooks/codeisland.json` |
 | Qoder (IDE and Qoder App) / Qoder CN (app and IDE) / QoderWork | `~/.qoder/`, `~/.qoder-cn/`, `~/.qoderwork/` `settings.json` |
 | TRAE / TRAE CN | `~/.trae/hooks.json`, `~/.trae-cn/hooks.json` (turn on global hooks in TRAE; also importing Claude Code's hooks there makes each event arrive twice) |
 | TRAE CLI 1.0 / 2.0 | `~/.trae/traecli.yaml`, `~/.trae/cli/hooks.json` — 2.0 asks you to trust the hooks once |

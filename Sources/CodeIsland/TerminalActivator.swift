@@ -114,7 +114,7 @@ struct TerminalActivator {
     static let nativeAppBundles: [String: String] = [
         "com.openai.codex": "Codex",
         GeminiDesktop.bundleID: "Gemini",
-        "com.todesktop.230313mzl4w4u92": "Cursor",
+        "com.todesktop.230313mzl4w4u92": "Grok Build",
         "com.trae.app": "TRAE",
         "cn.trae.app": "TRAE CN",
         "com.qoder.ide": "Qoder IDE",

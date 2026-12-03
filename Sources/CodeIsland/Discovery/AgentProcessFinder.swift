@@ -57,7 +57,8 @@ enum AgentProcessFinder {
         guard let executable = executablePath(pid) else { return false }
         let path = executable.lowercased()
         switch source {
-        case "cursor":     return path.contains("/cursor.app/contents/")
+        // Cursor's app installs as Grok Build.app since 2026-11-30.
+        case "cursor":     return cursorAppBundlePrefixes.contains { path.contains($0) }
         case "trae":       return path.contains("/trae.app/contents/")
         case "traecn":     return isTraeCNIDEBundlePath(path)
         case "qoder":      return isQoderIDEBundlePath(path)
@@ -268,15 +269,34 @@ enum AgentProcessFinder {
         )
     }
 
-    static func findCursorPids(candidatePids: [pid_t]? = nil) -> [pid_t] {
+    /// Both bundle names Cursor's app ships under, lowercased: it became
+    /// Grok Build's app on 2026-11-30 and installs as `Grok Build.app`, with
+    /// the same bundle id and (in 3.32.25) the same `Cursor` executable and
+    /// `Cursor Helper` processes. Installs that update in place keep the old
+    /// name, so both stay listed.
+    static let cursorAppBundlePrefixes = [
+        "/cursor.app/contents/",
+        "/grok build.app/contents/",
+    ]
+
+    static func findCursorPids(
+        candidatePids: [pid_t]? = nil,
+        executablePath: (pid_t) -> String? = { ProcessTable.executablePath(for: $0) },
+        arguments: (pid_t) -> [String]? = { ProcessTable.getProcessArgs($0) }
+    ) -> [pid_t] {
         findPids(
-            matchingPathSubstrings: [
-                "/cursor.app/contents/macos/cursor",
-                "/cursor.app/contents/frameworks/cursor helper",
+            matchingPathSubstrings: cursorAppBundlePrefixes.flatMap {
+                ["\($0)macos/cursor", "\($0)frameworks/cursor helper"]
+            } + [
+                // Should the executable follow the bundle's new name.
+                "/grok build.app/contents/macos/grok build",
+                "/grok build.app/contents/frameworks/grok build helper",
                 "/.local/share/cursor-agent/versions/",
             ],
             argSubstrings: ["/cursor-agent/index.js"],
-            candidatePids: candidatePids
+            candidatePids: candidatePids,
+            executablePath: executablePath,
+            arguments: arguments
         )
     }
 
@@ -687,10 +707,20 @@ enum AgentProcessFinder {
         )
     }
 
-    static func findGrokPids(candidatePids: [pid_t]? = nil) -> [pid_t] {
+    static func findGrokPids(
+        candidatePids: [pid_t]? = nil,
+        executablePath: (pid_t) -> String? = { ProcessTable.executablePath(for: $0) },
+        arguments: (pid_t) -> [String]? = { ProcessTable.getProcessArgs($0) }
+    ) -> [pid_t] {
         (candidatePids ?? ProcessTable.allProcessIds()).filter { pid in
-            guard let path = ProcessTable.executablePath(for: pid) else { return false }
-            return CLIProcessResolver.sourceMatchesExecutablePath(path, source: "grok")
+            guard let path = executablePath(pid),
+                  CLIProcessResolver.sourceMatchesExecutablePath(path, source: "grok") else { return false }
+            // Grok Build 2.0's `agent-host warm` shares the session binary
+            // but runs no session; matched by cwd it would claim one.
+            if let args = arguments(pid), CLIProcessResolver.isGrokBackgroundInvocation(args) {
+                return false
+            }
+            return true
         }
     }
 

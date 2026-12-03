@@ -107,8 +107,8 @@
 <td align="center" width="16%"><img src="docs/images/mascots/claude.gif" width="48" alt=""><br><sub><b>Claude Code</b></sub></td>
 <td align="center" width="16%"><img src="docs/images/mascots/codex.gif" width="48" alt=""><br><sub><b>Codex</b></sub></td>
 <td align="center" width="16%"><img src="docs/images/mascots/gemini.gif" width="48" alt=""><br><sub><b>Gemini CLI</b></sub></td>
-<td align="center" width="16%"><img src="docs/images/mascots/cursor.gif" width="48" alt=""><br><sub><b>Cursor</b></sub></td>
-<td align="center" width="16%"><img src="docs/images/mascots/grok.gif" width="48" alt=""><br><sub><b>Grok CLI</b></sub></td>
+<td align="center" width="16%"><img src="docs/images/mascots/cursor.gif" width="48" alt=""><br><sub><b>Grok Build (Cursor)</b></sub></td>
+<td align="center" width="16%"><img src="docs/images/mascots/grok.gif" width="48" alt=""><br><sub><b>Grok Build CLI</b></sub></td>
 <td align="center" width="16%"><img src="docs/images/mascots/opencode.gif" width="48" alt=""><br><sub><b>OpenCode</b></sub></td>
 </tr>
 <tr>
@@ -166,8 +166,8 @@ CodeIsland 启动时会自动写入以下配置，配置被改动时会自动修
 | Codex | `~/.codex/hooks.json`，[需要审核一次](#codex) |
 | Gemini CLI | `~/.gemini/settings.json` |
 | Google Antigravity | `~/.gemini/config/hooks.json` |
-| Cursor / Cursor CLI | `~/.cursor/hooks.json` |
-| Grok CLI | `~/.grok/hooks/codeisland.json` |
+| Grok Build (Cursor) / Cursor CLI | `~/.cursor/hooks.json` |
+| Grok Build CLI | `~/.grok/hooks/codeisland.json` |
 | Qoder（IDE 与 Qoder App）/ Qoder CN（App 与 IDE）/ QoderWork | `~/.qoder/`、`~/.qoder-cn/`、`~/.qoderwork/` 下的 `settings.json` |
 | TRAE / TRAE CN | `~/.trae/hooks.json`、`~/.trae-cn/hooks.json`（需在 TRAE 里打开全局 Hook；若再在 TRAE 里导入 Claude Code 的 Hook，每个事件会到两次） |
 | TRAE CLI 1.0 / 2.0 | `~/.trae/traecli.yaml`、`~/.trae/cli/hooks.json`——2.0 会请你信任一次这些 Hook |

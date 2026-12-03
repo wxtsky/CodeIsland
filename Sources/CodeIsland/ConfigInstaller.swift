@@ -393,9 +393,10 @@ struct ConfigInstaller {
                 ("AfterAgent", 10000, false),
             ]
         ),
-        // Cursor
+        // Grok Build's app, formerly Cursor (renamed 2026-11-30; same
+        // ~/.cursor/hooks.json, same bundle id)
         CLIConfig(
-            name: "Cursor", source: "cursor",
+            name: "Grok Build (Cursor)", source: "cursor",
             configPath: ".cursor/hooks.json", configKey: "hooks",
             format: .flat,
             events: [
@@ -585,7 +586,7 @@ struct ConfigInstaller {
         // $GROK_HOME/hooks. Use `.nested` rather than the Claude format because
         // Grok rejects `matcher` on lifecycle events such as SessionStart/Stop.
         CLIConfig(
-            name: "Grok CLI", source: "grok",
+            name: "Grok Build CLI", source: "grok",
             configPath: "hooks/codeisland.json", configKey: "hooks",
             format: .nested,
             events: GrokHookForwardingPolicy.managedHookEvents.map { ($0, 5, false) },

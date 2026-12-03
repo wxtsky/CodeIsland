@@ -11,7 +11,7 @@ final class GrokSupportTests: XCTestCase {
 
         var snapshot = SessionSnapshot()
         snapshot.source = "grok"
-        XCTAssertEqual(snapshot.sourceLabel, "Grok CLI")
+        XCTAssertEqual(snapshot.sourceLabel, "Grok Build CLI")
     }
 
     func testGrokExecutableResolverAcceptsManagedAndPathInstalls() {

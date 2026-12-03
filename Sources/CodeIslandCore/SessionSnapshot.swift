@@ -377,6 +377,16 @@ public struct SessionSnapshot: Equatable, Sendable {
             "grokcli": "grok",
             "grok-build": "grok",
             "grok build": "grok",
+            // Cursor's desktop app became Grok Build's app (2026-11-30, the
+            // "Agents Window"). Its bundle id and ~/.cursor/hooks.json did not
+            // change, so it stays the `cursor` source; these spellings must
+            // not reach the `grok` prefix rule below, which is the CLI.
+            "grok-build-app": "cursor",
+            "grok build app": "cursor",
+            "grokbuildapp": "cursor",
+            "grok build (cursor)": "cursor",
+            "agents-window": "cursor",
+            "agents window": "cursor",
             // OpenClaw (openclaw.ai) — personal-assistant Gateway daemon,
             // branded Clawdbot and then Moltbot before. Keep the old names as
             // aliases so events from a not-yet-renamed install land on the
@@ -807,7 +817,10 @@ public struct SessionSnapshot: Equatable, Sendable {
         case "claude": return "Claude"
         case "codex": return "Codex"
         case "gemini": return "Gemini"
-        case "cursor": return "Cursor"
+        // Cursor's app is Grok Build's app since 2026-11-30; both names stay
+        // visible while installs carry either. Cursor's CLI still ships as
+        // Cursor CLI.
+        case "cursor": return "Grok Build (Cursor)"
         case "cursor-cli": return "Cursor CLI"
         case "trae": return "TRAE"
         case "traecn": return "TRAE CN"
@@ -832,7 +845,7 @@ public struct SessionSnapshot: Equatable, Sendable {
         case "google-antigravity": return "Google Antigravity"
         case "workbuddy": return termBundleId == "com.workbuddy.workbuddy-ai" ? "WorkBuddy AI" : "WorkBuddy"
         case "hermes": return "Hermes"
-        case "grok": return "Grok CLI"
+        case "grok": return "Grok Build CLI"
         case "openclaw": return "OpenClaw"
         case "qwen": return "Qwen Code"
         case "kimi": return "Kimi Code CLI"
@@ -890,7 +903,9 @@ public struct SessionSnapshot: Equatable, Sendable {
 
     /// Bundle IDs of native apps (not terminals)
     private static let appBundleNames: [String: String] = [
-        "com.todesktop.230313mzl4w4u92": "Cursor",
+        // Cursor's app installs as Grok Build.app since 2026-11-30 (same
+        // bundle id). The badge names the app; "Grok Build" fits it.
+        "com.todesktop.230313mzl4w4u92": "Grok Build",
         "com.trae.app": "TRAE",
         "cn.trae.app": "TRAE CN",
         "com.qoder.ide": "Qoder IDE",
