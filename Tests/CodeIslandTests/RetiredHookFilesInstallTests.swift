@@ -5,8 +5,8 @@ import CodeIslandCore
 
 /// Every install and uninstall takes CodeIsland's own hooks out of the hook
 /// files it once wrote that nothing reads any more,
-/// ~/.codybuddycn/settings.json and ~/.stepfun/settings.json, and leaves
-/// everything else in them.
+/// ~/.codybuddycn/settings.json, ~/.stepfun/settings.json and
+/// ~/.antigravity/settings.json, and leaves everything else in them.
 ///
 /// install() and uninstall() write into the home folder their process started
 /// with, so each runs in a child test process (`testAsTheChildProcess`, which
@@ -77,6 +77,7 @@ final class RetiredHookFilesInstallTests: XCTestCase {
         let files = [
             home + "/.codybuddycn/settings.json": "codybuddycn",
             home + "/.stepfun/settings.json": "stepfun",
+            home + "/.antigravity/settings.json": "antigravity",
         ]
         for (path, source) in files {
             try seed(path, source: source)
