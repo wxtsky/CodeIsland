@@ -922,6 +922,11 @@ public struct SessionSnapshot: Equatable, Sendable {
         // separate installs with their own bundle ids.
         "com.xiaomi.mimo.desktop": "Xiaomi MiMo",
         "com.xiaomi.mimo.desktop-ai": "Xiaomi MiMo AI",
+        // Hermes's desktop apps: the full app, the remote-only Hermes Light
+        // and Hermes Agent, which ships the agent inside it.
+        "com.nousresearch.hermes": "Hermes",
+        "com.nousresearch.hermes-light": "Hermes Light",
+        "com.nousresearch.hermes-bundled": "Hermes Agent",
         // OpenClaw's macOS app, which can run the Gateway that loads the
         // CodeIsland plugin; the plugin passes its __CFBundleIdentifier on.
         "ai.openclaw.mac": "OpenClaw",
@@ -978,6 +983,11 @@ public struct SessionSnapshot: Equatable, Sendable {
         // for the app (isDeepSeekHarnessDesktopSession).
         "com.deepseek.dsh": "dsh",
         "ai.openclaw.mac": "openclaw",
+        // Hermes desktop runs the agent as its child, so its hooks carry the
+        // app's __CFBundleIdentifier.
+        "com.nousresearch.hermes": "hermes",
+        "com.nousresearch.hermes-light": "hermes",
+        "com.nousresearch.hermes-bundled": "hermes",
     ]
 
     /// Source id for the native app that owns `bundleId`, if any.

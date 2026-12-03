@@ -89,7 +89,7 @@ enum AgentProcessFinder {
         case "google-antigravity": return path.contains("/antigravity.app/contents/")
         // WorkBuddy and WorkBuddy AI, separate installs of one agent app.
         case "workbuddy":   return path.contains("/workbuddy.app/contents/") || path.contains("/workbuddy ai.app/contents/")
-        case "hermes":      return path.contains("/hermes.app/contents/")
+        case "hermes":      return hermesDesktopApps.contains { path.contains("/\($0)/contents/") }
         // Claude Code Desktop (#211): local Code-tab sessions live inside Claude.app.
         case "claude":      return path.contains("/claude.app/contents/")
         case "zcode":       return path.contains("/zcode.app/contents/")
@@ -572,18 +572,35 @@ enum AgentProcessFinder {
         )
     }
 
-    private static func findHermesPids(candidatePids: [pid_t]? = nil) -> [pid_t] {
+    /// Hermes's desktop apps, as lowercased bundle names: the full app, the
+    /// remote-only Hermes Light, and Hermes Agent, which ships the agent
+    /// inside the app (NousResearch/hermes-agent apps/desktop
+    /// product-identity.cjs). Each one's executable is its display name.
+    static let hermesDesktopApps = ["hermes.app", "hermes light.app", "hermes agent.app"]
+
+    static func findHermesPids(
+        candidatePids: [pid_t]? = nil,
+        executablePath: (pid_t) -> String? = { ProcessTable.executablePath(for: $0) },
+        arguments: (pid_t) -> [String]? = { ProcessTable.getProcessArgs($0) }
+    ) -> [pid_t] {
         findPids(
             matchingPathSubstrings: [
                 "/.local/bin/hermes",
                 "/hermes.app/contents/macos/hermes",
+                "/hermes light.app/contents/macos/hermes light",
+                "/hermes agent.app/contents/macos/hermes agent",
+                // Hermes Agent's own copy of the agent (its `agent-payload`
+                // resource), when it runs from inside the app.
+                "/hermes agent.app/contents/resources/agent-payload/",
                 "/.hermes/hermes-agent/",
             ],
             argSubstrings: [
                 "/.local/bin/hermes",
                 "/.hermes/",
             ],
-            candidatePids: candidatePids
+            candidatePids: candidatePids,
+            executablePath: executablePath,
+            arguments: arguments
         )
     }
 

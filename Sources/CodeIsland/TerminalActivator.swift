@@ -153,6 +153,9 @@ struct TerminalActivator {
         // (isDeepSeekHarnessDesktopSession) handles the desktop app.
         deepSeekHarnessBundleId: "DeepSeek Harness",
         "ai.openclaw.mac": "OpenClaw",
+        "com.nousresearch.hermes": "Hermes",
+        "com.nousresearch.hermes-light": "Hermes Light",
+        "com.nousresearch.hermes-bundled": "Hermes Agent",
     ]
 
     static func activate(

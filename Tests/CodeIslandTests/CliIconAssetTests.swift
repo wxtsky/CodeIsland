@@ -28,4 +28,11 @@ final class CliIconAssetTests: XCTestCase {
         XCTAssertEqual(cliIconFiles["pi"], "pi")
         XCTAssertEqual(cliIconFiles["omp"], "pi")
     }
+
+    /// Hermes's was a blurry 48 px copy of the Nous girl; it is now the
+    /// desktop app's own icon at full resolution.
+    func testHermesLogoIsHighResolution() throws {
+        try assertCrispTransparentAsset("hermes")
+        XCTAssertEqual(cliIconFiles["hermes"], "hermes")
+    }
 }
