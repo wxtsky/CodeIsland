@@ -171,7 +171,8 @@ CodeIsland writes these for you on launch (and repairs them if they drift); each
 | Qoder (IDE and Qoder App) / Qoder CN (app and IDE) / QoderWork | `~/.qoder/`, `~/.qoder-cn/`, `~/.qoderwork/` `settings.json` |
 | TRAE / TRAE CN | `~/.trae/hooks.json`, `~/.trae-cn/hooks.json` (turn on global hooks in TRAE; also importing Claude Code's hooks there makes each event arrive twice) |
 | TRAE CLI 1.0 / 2.0 | `~/.trae/traecli.yaml`, `~/.trae/cli/hooks.json` — 2.0 asks you to trust the hooks once |
-| Factory, CodeBuddy, WorkBuddy, WorkBuddy AI, Qwen Code | `~/.<tool>/settings.json` (WorkBuddy AI: `~/.workbuddy-ai/`; CodeBuddy CN uses CodeBuddy's `~/.codebuddy/`) |
+| Factory (Factory App and Droid CLI) | `~/.factory/settings.json`, or `~/.factory/hooks.json` for an event that file defines |
+| CodeBuddy, WorkBuddy, WorkBuddy AI, Qwen Code | `~/.<tool>/settings.json` (WorkBuddy AI: `~/.workbuddy-ai/`; CodeBuddy CN uses CodeBuddy's `~/.codebuddy/`) |
 | Copilot CLI | `~/.copilot/hooks/codeisland.json` |
 | Kimi Code CLI | `~/.kimi-code/config.toml` (or legacy `~/.kimi/`) |
 | Kiro CLI | `~/.kiro/agents/codeisland.json` — launch with `kiro --agent codeisland` |

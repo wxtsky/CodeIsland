@@ -1943,6 +1943,8 @@ struct ConfigInstaller {
         let quotedBridge = bridgeCommand.contains(" ") ? "\"\(bridgeCommand)\"" : bridgeCommand
         let bridgeSource = cli.bridgeSourceOverride ?? cli.source
         let baseCommand = "\(quotedBridge) --source \(bridgeSource)"
+        // Factory: an event its hooks.json defines gets ours there (FactoryHooksFile).
+        var factoryHooks = cli.source == "droid" ? FactoryHooksFile.load(factoryDir: cli.dirPath, fm: fm) : nil
 
         for (event, timeout, _) in cli.events {
             var eventEntries = hooks[event] as? [[String: Any]] ?? []
@@ -2021,9 +2023,17 @@ struct ConfigInstaller {
                 // Handled at the top of installExternalHooks; never reaches here
                 return false
             }
+            if factoryHooks?.defines(event) == true {
+                factoryHooks?.place(entry, for: event)
+                if eventEntries.isEmpty { hooks.removeValue(forKey: event) } else { hooks[event] = eventEntries }
+                continue
+            }
             eventEntries.append(entry)
             hooks[event] = eventEntries
         }
+        // hooks.json first: should settings.json then fail, ours is in both
+        // for a while, and Droid runs a handler it finds twice only once.
+        if let factoryHooks, !factoryHooks.write(fm: fm) { return false }
 
         // Seed file if missing — ensure Copilot's required "version" key lands first so the key-order
         // for downstream readers stays stable across installs.
@@ -3322,6 +3332,11 @@ struct ConfigInstaller {
             return
         }
 
+        if cli.source == "droid", var factoryHooks = FactoryHooksFile.load(factoryDir: cli.dirPath, fm: fm) {
+            factoryHooks.removeOurEntries()
+            _ = factoryHooks.write(fm: fm)
+        }
+
         guard let root = parseJSONFile(at: cli.fullPath, fm: fm),
               var hooks = root[cli.configKey] as? [String: Any],
               let originalText = fm.contents(atPath: cli.fullPath).flatMap({ String(data: $0, encoding: .utf8) })
@@ -3372,6 +3387,85 @@ struct ConfigInstaller {
                 format: .claude, events: []
             )
             uninstallHooks(cli: retired, fm: fm)
+        }
+    }
+
+    // MARK: - Factory: hooks.json beside settings.json
+
+    /// Droid reads hooks from settings.json's `hooks` key and from hooks.json
+    /// in the same folder (keyed by event name; while hooks.json is absent,
+    /// the legacy hooks/hooks.json), and an event hooks.json defines, even as
+    /// an empty list, replaces that event in settings.json
+    /// (docs.factory.com/reference/hooks-reference, "How sources combine").
+    /// CodeIsland's handler for such an event would never run from
+    /// settings.json, so it goes into hooks.json, beside the user's; every
+    /// other event keeps it in settings.json. Each install and repair pass
+    /// looks again. CodeIsland never creates hooks.json or an event in it,
+    /// and never removes one: either would change which of the user's
+    /// handlers run (a new hooks.json also hides the whole legacy file). It
+    /// only adds and removes its own entries.
+    struct FactoryHooksFile {
+        let path: String
+        private let originalText: String
+        private(set) var document: [String: Any]
+        private var changedEvents: [String] = []
+
+        /// The file Droid reads beside settings.json in `factoryDir`, when
+        /// there is one and it parses: an unreadable file is left alone.
+        static func load(factoryDir: String, fm: FileManager) -> FactoryHooksFile? {
+            let candidates = [factoryDir + "/hooks.json", factoryDir + "/hooks/hooks.json"]
+            guard let path = candidates.first(where: { fm.fileExists(atPath: $0) }),
+                  let text = fm.contents(atPath: path).flatMap({ String(data: $0, encoding: .utf8) }),
+                  let document = parseJSONFile(at: path, fm: fm) else { return nil }
+            return FactoryHooksFile(path: path, originalText: text, document: document)
+        }
+
+        private init(path: String, originalText: String, document: [String: Any]) {
+            self.path = path
+            self.originalText = originalText
+            self.document = document
+        }
+
+        /// Whether the file defines `event`, replacing it in settings.json.
+        func defines(_ event: String) -> Bool {
+            document[event] is [Any]
+        }
+
+        func hasOurEntry(for event: String) -> Bool {
+            (document[event] as? [Any])?.contains { ($0 as? [String: Any]).map(containsOurHook) == true } == true
+        }
+
+        /// Ours, fresh, after the user's entries for an event the file defines.
+        mutating func place(_ entry: [String: Any], for event: String) {
+            guard var entries = document[event] as? [Any] else { return }
+            entries.removeAll { ($0 as? [String: Any]).map(containsOurHook) == true }
+            entries.append(entry)
+            document[event] = entries
+            changedEvents.append(event)
+        }
+
+        /// Takes ours out of every event, which stays defined even if empty.
+        mutating func removeOurEntries() {
+            for (event, value) in document {
+                guard var entries = value as? [Any] else { continue }
+                let count = entries.count
+                entries.removeAll { ($0 as? [String: Any]).map(containsOurHook) == true }
+                guard entries.count != count else { continue }
+                document[event] = entries
+                changedEvents.append(event)
+            }
+        }
+
+        /// Writes the changed events back, keeping the rest of the text.
+        func write(fm: FileManager) -> Bool {
+            var text = originalText
+            for event in changedEvents.sorted() {
+                guard let value = document[event],
+                      let merged = JSONMinimalEditor.setTopLevelValue(in: text, key: event, value: value) else { return false }
+                text = merged
+            }
+            if isSameJSONDocument(originalText, text) { return true }
+            return ConfigPathIdentity.write(Data(text.utf8), to: path, fileManager: fm)
         }
     }
 
@@ -3488,6 +3582,16 @@ struct ConfigInstaller {
         }
         if cli.format == .minimaxPlugin {
             return isMinimaxPluginInstalled(cli: cli, fm: fm)
+        }
+        if cli.source == "droid", let factoryHooks = FactoryHooksFile.load(factoryDir: cli.dirPath, fm: fm) {
+            // Each handler where Droid runs it, and none left behind in
+            // settings.json for an event hooks.json took over.
+            let settingsHooks = parseJSONFile(at: cli.fullPath, fm: fm)?[cli.configKey] as? [String: Any] ?? [:]
+            let placed = cli.events.allSatisfy { (event, _, _) in
+                let inSettings = (settingsHooks[event] as? [[String: Any]])?.contains { containsOurHook($0) } == true
+                return factoryHooks.defines(event) ? factoryHooks.hasOurEntry(for: event) && !inSettings : inSettings
+            }
+            return placed && !hasStaleAsyncKey(settingsHooks)
         }
 
         guard let root = parseJSONFile(at: cli.fullPath, fm: fm),

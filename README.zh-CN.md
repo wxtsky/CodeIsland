@@ -171,7 +171,8 @@ CodeIsland 启动时会自动写入以下配置，配置被改动时会自动修
 | Qoder（IDE 与 Qoder App）/ Qoder CN（App 与 IDE）/ QoderWork | `~/.qoder/`、`~/.qoder-cn/`、`~/.qoderwork/` 下的 `settings.json` |
 | TRAE / TRAE CN | `~/.trae/hooks.json`、`~/.trae-cn/hooks.json`（需在 TRAE 里打开全局 Hook；若再在 TRAE 里导入 Claude Code 的 Hook，每个事件会到两次） |
 | TRAE CLI 1.0 / 2.0 | `~/.trae/traecli.yaml`、`~/.trae/cli/hooks.json`——2.0 会请你信任一次这些 Hook |
-| Factory、CodeBuddy、WorkBuddy、WorkBuddy AI、Qwen Code | `~/.<工具>/settings.json`（WorkBuddy AI 为 `~/.workbuddy-ai/`；CodeBuddy CN 用的是 CodeBuddy 的 `~/.codebuddy/`） |
+| Factory（Factory App 与 Droid CLI） | `~/.factory/settings.json`；`~/.factory/hooks.json` 里定义了的事件写在那里 |
+| CodeBuddy、WorkBuddy、WorkBuddy AI、Qwen Code | `~/.<工具>/settings.json`（WorkBuddy AI 为 `~/.workbuddy-ai/`；CodeBuddy CN 用的是 CodeBuddy 的 `~/.codebuddy/`） |
 | Copilot CLI | `~/.copilot/hooks/codeisland.json` |
 | Kimi Code CLI | `~/.kimi-code/config.toml`（旧版为 `~/.kimi/`） |
 | Kiro CLI | `~/.kiro/agents/codeisland.json`，需用 `kiro --agent codeisland` 启动 |
