@@ -1288,10 +1288,6 @@ struct ConfigInstaller {
         return FileManager.default.fileExists(atPath: NSHomeDirectory() + "/.dsh")
     }
 
-    /// Earlier versions' repair pass wrote `{"": {}}` to a *file* at `~/.dsh`
-    /// on Macs without DeepSeek Harness, which then looked installed and had
-    /// its home taken. Remove exactly that file; DSH's real home is a
-    /// directory, and any other content is left alone.
     /// Google Antigravity is on this machine: the hooks folder every Antigravity
     /// reads (~/.gemini/config) or one of their data folders — the agent app's
     /// ~/.gemini/antigravity, the editor's ~/.gemini/antigravity-ide, agy's
@@ -1360,6 +1356,10 @@ struct ConfigInstaller {
         }
     }
 
+    /// Earlier versions' repair pass wrote `{"": {}}` to a *file* at `~/.dsh`
+    /// on Macs without DeepSeek Harness, which then looked installed and had
+    /// its home taken. Remove exactly that file; DSH's real home is a
+    /// directory, and any other content is left alone.
     static func removeStrayDshFile(home: String = NSHomeDirectory(), fm: FileManager = .default) {
         let path = home + "/.dsh"
         guard let attributes = try? fm.attributesOfItem(atPath: path),
