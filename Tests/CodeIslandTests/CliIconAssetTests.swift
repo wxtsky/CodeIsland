@@ -35,4 +35,11 @@ final class CliIconAssetTests: XCTestCase {
         try assertCrispTransparentAsset("hermes")
         XCTAssertEqual(cliIconFiles["hermes"], "hermes")
     }
+
+    /// Qwen Code's mark is now plain blue (#082DFF); the purple gradient
+    /// star it replaced was 84 px.
+    func testQwenLogoIsHighResolution() throws {
+        try assertCrispTransparentAsset("qwen")
+        XCTAssertEqual(cliIconFiles["qwen"], "qwen")
+    }
 }

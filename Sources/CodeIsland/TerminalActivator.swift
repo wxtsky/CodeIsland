@@ -156,6 +156,7 @@ struct TerminalActivator {
         "com.nousresearch.hermes": "Hermes",
         "com.nousresearch.hermes-light": "Hermes Light",
         "com.nousresearch.hermes-bundled": "Hermes Agent",
+        "com.alibaba.qwen-code": "Qwen Code Desktop",
     ]
 
     static func activate(

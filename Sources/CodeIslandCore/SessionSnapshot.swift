@@ -922,6 +922,8 @@ public struct SessionSnapshot: Equatable, Sendable {
         // separate installs with their own bundle ids.
         "com.xiaomi.mimo.desktop": "Xiaomi MiMo",
         "com.xiaomi.mimo.desktop-ai": "Xiaomi MiMo AI",
+        // Qwen Code Desktop (packages/desktop/src-tauri/tauri.conf.json).
+        "com.alibaba.qwen-code": "Qwen Code Desktop",
         // Hermes's desktop apps: the full app, the remote-only Hermes Light
         // and Hermes Agent, which ships the agent inside it.
         "com.nousresearch.hermes": "Hermes",
@@ -988,6 +990,9 @@ public struct SessionSnapshot: Equatable, Sendable {
         "com.nousresearch.hermes": "hermes",
         "com.nousresearch.hermes-light": "hermes",
         "com.nousresearch.hermes-bundled": "hermes",
+        // Qwen Code Desktop runs Qwen Code as its child, whose hooks carry
+        // the app's __CFBundleIdentifier.
+        "com.alibaba.qwen-code": "qwen",
     ]
 
     /// Source id for the native app that owns `bundleId`, if any.

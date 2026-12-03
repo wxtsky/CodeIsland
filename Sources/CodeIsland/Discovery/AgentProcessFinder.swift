@@ -93,6 +93,8 @@ enum AgentProcessFinder {
         // Claude Code Desktop (#211): local Code-tab sessions live inside Claude.app.
         case "claude":      return path.contains("/claude.app/contents/")
         case "zcode":       return path.contains("/zcode.app/contents/")
+        // Qwen Code Desktop runs its bundled Qwen Code (Resources/runtime).
+        case "qwen":        return path.contains("/qwen code desktop.app/contents/")
         default:           return false
         }
     }
@@ -615,17 +617,31 @@ enum AgentProcessFinder {
         )
     }
 
-    private static func findQwenPids(candidatePids: [pid_t]? = nil) -> [pid_t] {
+    /// Qwen Code: npm's `@qwen-code/qwen-code`, the standalone installer's
+    /// ~/.local/lib/qwen-code (its own Node runs it; ~/.local/bin/qwen is
+    /// the launcher), and the copy Qwen Code Desktop bundles in
+    /// Contents/Resources/runtime/qwen-code (packages/desktop/src-tauri).
+    static func findQwenPids(
+        candidatePids: [pid_t]? = nil,
+        executablePath: (pid_t) -> String? = { ProcessTable.executablePath(for: $0) },
+        arguments: (pid_t) -> [String]? = { ProcessTable.getProcessArgs($0) }
+    ) -> [pid_t] {
         findPids(
             matchingPathSubstrings: [
                 "/.local/bin/qwen",
                 "/.bun/bin/qwen",
+                CLIProcessResolver.qwenStandaloneInstallMarker,
+                CLIProcessResolver.qwenDesktopRuntimeMarker,
             ],
             argSubstrings: [
                 "/@qwen-code/qwen-code/",
                 "/.qwen/",
+                CLIProcessResolver.qwenStandaloneInstallMarker,
+                CLIProcessResolver.qwenDesktopRuntimeMarker,
             ],
-            candidatePids: candidatePids
+            candidatePids: candidatePids,
+            executablePath: executablePath,
+            arguments: arguments
         )
     }
 

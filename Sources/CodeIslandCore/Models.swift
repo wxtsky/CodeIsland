@@ -54,6 +54,11 @@ public enum CLIProcessResolver {
         "/xiaomi mimo ai.app/contents/",
     ]
 
+    /// Where Qwen Code's standalone installer puts it (~/.local/lib/qwen-code,
+    /// with its own Node in node/bin) and where Qwen Code Desktop bundles it.
+    public static let qwenStandaloneInstallMarker = "/lib/qwen-code/"
+    public static let qwenDesktopRuntimeMarker = "/qwen code desktop.app/contents/resources/runtime/qwen-code/"
+
     public static func isMimoDesktopBundlePath(_ path: String) -> Bool {
         let lowercasedPath = path.lowercased()
         return mimoDesktopBundlePathMarkers.contains { lowercasedPath.contains($0) }
@@ -103,10 +108,14 @@ public enum CLIProcessResolver {
             // the dsh-island plugin forwards events over the socket directly.
             return lowercasedPath.hasSuffix("/dsh") || lowercasedPath.contains("/dsh ")
         case "qwen":
+            // The standalone install and the desktop app's copy run on Node of
+            // their own, so the process is that `node`, inside the install.
             return lowercasedPath.hasSuffix("/qwen")
                 || lowercasedPath.hasSuffix("/qwen-code")
                 || lowercasedPath.contains("/qwen ")
                 || lowercasedPath.contains("/qwen-code ")
+                || lowercasedPath.contains(qwenStandaloneInstallMarker)
+                || lowercasedPath.contains(qwenDesktopRuntimeMarker)
         case "gemini":
             return lowercasedPath.hasSuffix("/gemini") || lowercasedPath.contains("/gemini ")
         case "grok":
