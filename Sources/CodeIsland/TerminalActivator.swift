@@ -533,29 +533,50 @@ struct TerminalActivator {
     private static func resolveHostClientBundleId(for session: SessionSnapshot) -> String? {
         guard let pid = session.cliPid, pid > 0 else { return nil }
 
+        // Snapshot once; match by processIdentifier while walking up the tree.
+        let regularApps = NSWorkspace.shared.runningApplications.filter {
+            $0.activationPolicy == .regular && $0.bundleIdentifier != nil
+        }
+        return hostClientBundleId(
+            startingAt: pid,
+            appBundleId: { candidate in
+                regularApps.first(where: { $0.processIdentifier == candidate })?.bundleIdentifier
+            },
+            parentOf: { parentPID(of: $0) }
+        )
+    }
+
+    /// `resolveHostClientBundleId`'s walk up from `pid`: `appBundleId` names
+    /// the regular app a process is, if it is one, and `parentOf` its parent.
+    static func hostClientBundleId(
+        startingAt pid: pid_t,
+        appBundleId: (pid_t) -> String?,
+        parentOf: (pid_t) -> pid_t?
+    ) -> String? {
         // Bundle IDs that must NEVER be treated as a "host client": known terminals
         // (handled by tab/window-level switching further down) and agent-native desktop
         // apps (handled by the nativeAppBundles / sourceToNativeAppBundleId branches).
         var excluded = Set(knownTerminals.map { $0.bundleId })
         excluded.formUnion(nativeAppBundles.keys)
         excluded.formUnion(sourceToNativeAppBundleId.values)
-
-        // Snapshot once; match by processIdentifier while walking up the tree.
-        let regularApps = NSWorkspace.shared.runningApplications.filter {
-            $0.activationPolicy == .regular && $0.bundleIdentifier != nil
-        }
+        // Except Cline's app. An agent's app is left out because its own cards
+        // carry its id, and the nativeAppBundles branch raised the app for
+        // them. A `cline` CLI run in the app's terminal panel carries none, by
+        // design: a Cline hook's id is the Hub's and never goes on a card
+        // (ClineDesktop). Cline.app is that CLI's host; left out, the click
+        // went on to whatever terminal was running, or opened Terminal. A card
+        // that carries the id never gets here: that branch returned for it.
+        excluded.remove(ClineDesktop.bundleId)
 
         var current = pid
         var seen = Set<pid_t>()
         for _ in 0..<32 {
             guard current > 1, !seen.contains(current) else { break }
             seen.insert(current)
-            if let app = regularApps.first(where: { $0.processIdentifier == current }),
-               let bid = app.bundleIdentifier,
-               !excluded.contains(bid) {
+            if let bid = appBundleId(current), !excluded.contains(bid) {
                 return bid
             }
-            guard let ppid = parentPID(of: current), ppid > 1 else { break }
+            guard let ppid = parentOf(current), ppid > 1 else { break }
             current = ppid
         }
         return nil

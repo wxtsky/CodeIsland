@@ -110,6 +110,27 @@ final class ClineDesktopAppTests: XCTestCase {
         XCTAssertEqual(app.sessions["desktop"]?.termBundleId, "bot.cline.app")
     }
 
+    /// A `cline` CLI run in the app's terminal panel, whose shell the app
+    /// spawns itself (src-tauri/src/terminal.rs), carries no app id: a click
+    /// finds the app above the CLI's process and raises it. A terminal or
+    /// another agent's app above a process is still no host.
+    func testACLIRunInTheAppsTerminalPanelJumpsToTheApp() {
+        // cline 300 ← zsh 200 ← Cline.app 100; the same under iTerm2 (110)
+        // and under ChatGPT, Codex's app (120).
+        let apps: [pid_t: String] = [100: "bot.cline.app", 110: "com.googlecode.iterm2", 120: "com.openai.codex"]
+        let parents: [pid_t: pid_t] = [
+            300: 200, 200: 100, 100: 1,
+            310: 210, 210: 110, 110: 1,
+            320: 220, 220: 120, 120: 1,
+        ]
+        func host(_ pid: pid_t) -> String? {
+            TerminalActivator.hostClientBundleId(startingAt: pid, appBundleId: { apps[$0] }, parentOf: { parents[$0] })
+        }
+        XCTAssertEqual(host(300), "bot.cline.app")
+        XCTAssertNil(host(310))
+        XCTAssertNil(host(320))
+    }
+
     /// The app, and the Cline CLI it bundles beside it (its backend and the
     /// Hub it starts), are the app's processes; a CLI installed on its own
     /// is not.
