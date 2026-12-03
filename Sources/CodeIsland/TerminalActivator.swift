@@ -86,7 +86,7 @@ struct TerminalActivator {
         "codybuddycn": "com.tencent.codebuddycn",
         "stepfun": "com.stepfun.app",
         "opencode": "ai.opencode.desktop",
-        "workbuddy": "com.workbuddy.workbuddy",
+        "workbuddy": "com.tencent.workbuddy.mac",
         // AiWork GUI only. `aiwork-cli` is deliberately absent: a TUI session runs
         // in a terminal, so it must fall through to terminal tab-matching instead
         // of raising — or launching — the IDE.
@@ -120,6 +120,8 @@ struct TerminalActivator {
         "com.tencent.codebuddy.cn": "CodeBuddy CN",
         "com.stepfun.app": "StepFun",
         "ai.opencode.desktop": "OpenCode",
+        "com.tencent.workbuddy.mac": "WorkBuddy",
+        "com.workbuddy.workbuddy-ai": "WorkBuddy AI",
         "com.workbuddy.workbuddy": "WorkBuddy",
         "com.alipay.dtcoder.ide": "AiWork",
         // Xiaomi MiMo desktop, mainland and overseas editions. Like Claude

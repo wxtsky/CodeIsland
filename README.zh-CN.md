@@ -141,7 +141,7 @@
 </tr>
 </table>
 
-**同样支持：** TRAE CN、TRAE CLI（1.0 与 2.0）、Qoder CN、Qoder App、QoderWork 与 Qoder CLI、Cursor CLI、CodeBuddy CN、Claude Desktop（Code 标签页与 [Cowork](#cowork)）、[Gemini 桌面端](#gemini-desktop)、ZCode。其他使用 Claude 风格 hook 的工具，可以在 设置 → Hooks 里添加为**自定义 CLI**。
+**同样支持：** TRAE CN、TRAE CLI（1.0 与 2.0）、Qoder CN、Qoder App、QoderWork 与 Qoder CLI、Cursor CLI、CodeBuddy CN、WorkBuddy AI、Claude Desktop（Code 标签页与 [Cowork](#cowork)）、[Gemini 桌面端](#gemini-desktop)、ZCode。其他使用 Claude 风格 hook 的工具，可以在 设置 → Hooks 里添加为**自定义 CLI**。
 
 **用 kitty 的话：** 要跳到会话所在的标签页，需要 kitty 的远程控制 socket：在 `kitty.conf` 里加上 `allow_remote_control socket-only` 和 `listen_on unix:$TMPDIR/kitty-{kitty_pid}`，然后重启 kitty。没加时点击只会把 kitty 窗口提到前台——GUI 程序自己没有可供 kitty 控制的终端。CodeIsland 只连你自己的 `unix:` socket，不连 TCP 地址。
 
@@ -171,7 +171,7 @@ CodeIsland 启动时会自动写入以下配置，配置被改动时会自动修
 | Qoder（IDE 与 Qoder App）/ Qoder CN / QoderWork | `~/.qoder/`、`~/.qoder-cn/`、`~/.qoderwork/` 下的 `settings.json` |
 | TRAE / TRAE CN | `~/.trae/hooks.json`、`~/.trae-cn/hooks.json`（需在 TRAE 里打开全局 Hook；若再在 TRAE 里导入 Claude Code 的 Hook，每个事件会到两次） |
 | TRAE CLI 1.0 / 2.0 | `~/.trae/traecli.yaml`、`~/.trae/cli/hooks.json`——2.0 会请你信任一次这些 Hook |
-| Factory、CodeBuddy、StepFun、WorkBuddy、Qwen Code | `~/.<工具>/settings.json` |
+| Factory、CodeBuddy、StepFun、WorkBuddy、WorkBuddy AI、Qwen Code | `~/.<工具>/settings.json`（WorkBuddy AI 为 `~/.workbuddy-ai/`） |
 | Copilot CLI | `~/.copilot/hooks/codeisland.json` |
 | Kimi Code CLI | `~/.kimi-code/config.toml`（旧版为 `~/.kimi/`） |
 | Kiro CLI | `~/.kiro/agents/codeisland.json`，需用 `kiro --agent codeisland` 启动 |

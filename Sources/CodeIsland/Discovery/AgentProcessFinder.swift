@@ -74,7 +74,8 @@ enum AgentProcessFinder {
         // (whose host genuinely IS Antigravity.app) never collides with the fork's
         // "antigravity" CLI sessions (#215).
         case "google-antigravity": return path.contains("/antigravity.app/contents/")
-        case "workbuddy":   return path.contains("/workbuddy.app/contents/")
+        // WorkBuddy and WorkBuddy AI, separate installs of one agent app.
+        case "workbuddy":   return path.contains("/workbuddy.app/contents/") || path.contains("/workbuddy ai.app/contents/")
         case "hermes":      return path.contains("/hermes.app/contents/")
         // Claude Code Desktop (#211): local Code-tab sessions live inside Claude.app.
         case "claude":      return path.contains("/claude.app/contents/")
@@ -510,17 +511,32 @@ enum AgentProcessFinder {
         )
     }
 
-    private static func findWorkBuddyPids(candidatePids: [pid_t]? = nil) -> [pid_t] {
+    /// WorkBuddy (`WorkBuddy.app`) and WorkBuddy AI (`WorkBuddy AI.app`): Electron
+    /// apps whose main binary is `Electron` (5.11 Info.plist), with data
+    /// folders `~/.workbuddy` and `~/.workbuddy-ai`.
+    static func findWorkBuddyPids(
+        candidatePids: [pid_t]? = nil,
+        executablePath: (pid_t) -> String? = { ProcessTable.executablePath(for: $0) },
+        arguments: (pid_t) -> [String]? = { ProcessTable.getProcessArgs($0) }
+    ) -> [pid_t] {
         findPids(
             matchingPathSubstrings: [
+                "/workbuddy.app/contents/macos/electron",
+                "/workbuddy.app/contents/frameworks/workbuddy helper",
+                "/workbuddy ai.app/contents/macos/electron",
+                "/workbuddy ai.app/contents/frameworks/workbuddy ai helper",
                 "/workbuddy.app/contents/macos/workbuddy",
                 "/.workbuddy/",
+                "/.workbuddy-ai/",
             ],
             argSubstrings: [
                 "/opt/homebrew/bin/workbuddy",
                 "/.workbuddy/",
+                "/.workbuddy-ai/",
             ],
-            candidatePids: candidatePids
+            candidatePids: candidatePids,
+            executablePath: executablePath,
+            arguments: arguments
         )
     }
 

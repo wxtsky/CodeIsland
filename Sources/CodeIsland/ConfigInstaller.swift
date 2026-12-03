@@ -554,6 +554,16 @@ struct ConfigInstaller {
             format: .claude,
             events: defaultEvents(for: .claude)
         ),
+        // WorkBuddy AI (workbuddy.ai): the same app under its own data folder
+        // (product.json `dataFolderName`, 5.11.7). Its sessions are WorkBuddy's;
+        // the bundle id names the edition.
+        CLIConfig(
+            name: "WorkBuddy AI", source: "workbuddy-ai",
+            configPath: ".workbuddy-ai/settings.json", configKey: "hooks",
+            format: .claude,
+            events: defaultEvents(for: .claude),
+            bridgeSourceOverride: "workbuddy"
+        ),
         // Hermes (Nous Research) — NOT a Claude Code fork. Reads shell hooks from
         // ~/.hermes/config.yaml under a `hooks:` map keyed by snake_case event
         // names. Writing settings.json (the old behavior) meant Hermes never even

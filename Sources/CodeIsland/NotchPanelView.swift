@@ -6006,6 +6006,7 @@ private struct TerminalBadge: View {
         "opencode": "ai.opencode.desktop",
         "aiwork": "com.alipay.dtcoder.ide",
         "aiwork-cli": "com.alipay.dtcoder.ide",
+        "workbuddy": "com.tencent.workbuddy.mac",
     ]
     private static var termIconCache: [String: NSImage] = [:]
 
@@ -6228,6 +6229,7 @@ private let cliIconFiles: [String: String] = [
     "codybuddycn": "codebuddy",
     "stepfun": "stepfun",
     "workbuddy": "workbuddy",
+    "workbuddy-ai": "workbuddy",
     "hermes": "hermes",
     "grok": "grok",
     "qwen": "qwen",

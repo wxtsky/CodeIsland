@@ -562,7 +562,7 @@ public struct SessionSnapshot: Equatable, Sendable {
     static let agentMetadataDirNames: Set<String> = [
         ".claude", ".cursor", ".codex", ".gemini", ".qoder", ".qoder-cn", ".qoderwork",
         ".trae", ".trae-cn", ".kiro", ".copilot", ".factory", ".codebuddy",
-        ".codybuddycn", ".codebuddycn", ".stepfun", ".workbuddy", ".hermes", ".kimi", ".kimi-code",
+        ".codybuddycn", ".codebuddycn", ".stepfun", ".workbuddy", ".workbuddy-ai", ".hermes", ".kimi", ".kimi-code",
         ".grok", ".pi", ".omp", ".qwen", ".zcode", ".openclaw", ".codeisland",
     ]
 
@@ -802,7 +802,7 @@ public struct SessionSnapshot: Equatable, Sendable {
         case "mimo": return "MiMo"
         case "antigravity": return "AntiGravity"
         case "google-antigravity": return "Google Antigravity"
-        case "workbuddy": return "WorkBuddy"
+        case "workbuddy": return termBundleId == "com.workbuddy.workbuddy-ai" ? "WorkBuddy AI" : "WorkBuddy"
         case "hermes": return "Hermes"
         case "grok": return "Grok CLI"
         case "openclaw": return "OpenClaw"
@@ -879,6 +879,11 @@ public struct SessionSnapshot: Equatable, Sendable {
         "com.stepfun.app": "StepFun",
         "com.openai.codex": "Codex",
         "ai.opencode.desktop": "OpenCode",
+        // WorkBuddy (workbuddy.cn) and WorkBuddy AI (workbuddy.ai) are separate
+        // installs (5.11 Info.plist); the first id here was a guess, kept.
+        "com.tencent.workbuddy.mac": "WorkBuddy",
+        "com.workbuddy.workbuddy-ai": "WorkBuddy AI",
+        "com.workbuddy.workbuddy": "WorkBuddy",
         "com.google.antigravity": "Antigravity",
         // Claude Code Desktop (#211): local Code-tab sessions run the same engine
         // and fire the same ~/.claude/settings.json hooks as the CLI.
@@ -917,6 +922,10 @@ public struct SessionSnapshot: Equatable, Sendable {
         "com.stepfun.app": "stepfun",
         "com.openai.codex": "codex",
         "ai.opencode.desktop": "opencode",
+        // Both WorkBuddy editions run the agent in the app and report `workbuddy`.
+        "com.tencent.workbuddy.mac": "workbuddy",
+        "com.workbuddy.workbuddy-ai": "workbuddy",
+        "com.workbuddy.workbuddy": "workbuddy",
         // Google Antigravity IDE — its integrated terminal launches the agy CLI,
         // whose hooks report --source google-antigravity (#215).
         "com.google.antigravity": "google-antigravity",
