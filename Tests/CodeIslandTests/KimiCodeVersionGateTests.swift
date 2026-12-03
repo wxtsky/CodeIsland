@@ -202,12 +202,49 @@ final class KimiCodeVersionGateTests: XCTestCase {
             home + "/Library/Application Support/fnm/node-versions/v22.19.0/installation/lib/node_modules",
             home + "/.asdf/installs/nodejs/22.19.0/lib/node_modules",
             home + "/.local/share/mise/installs/node/22.19.0/lib/node_modules",
+            home + "/.fnm/node-versions/v22.19.0/installation/lib/node_modules",
+            home + "/.nodenv/versions/22.19.0/lib/node_modules",
+            home + "/.nodebrew/node/v22.19.0/lib/node_modules",
         ] {
             let package = try writePackage(in: folder, version: "0.4.0")
             XCTAssertEqual(probe(home: home, prefixes: [prefix]), "0.4.0", folder)
             try FileManager.default.removeItem(atPath: package)
         }
         XCTAssertNil(probe(home: home, prefixes: [prefix]))
+    }
+
+    /// `npm config set prefix …` moves npm's global installs: `~/.npmrc`
+    /// says where, and a package or a `kimi` there counts.
+    func testTheNpmrcPrefixIsLookedIn() throws {
+        let fm = FileManager.default
+        let root = try makeRoot()
+        let home = root + "/home"
+        try fm.createDirectory(atPath: home, withIntermediateDirectories: true)
+        let npmrc = URL(fileURLWithPath: home + "/.npmrc")
+        for (text, prefix) in [
+            ("prefix=~/.npm-packages", home + "/.npm-packages"),
+            ("prefix = \"${HOME}/npm/\"", home + "/npm"),
+            ("; npm config\n//registry.npmjs.org/:_authToken=x\nprefix=/elsewhere\nprefix=\(root)/custom", root + "/custom"),
+        ] {
+            try Data((text + "\n").utf8).write(to: npmrc)
+            XCTAssertEqual(KimiCodeVersionProbe.npmrcPrefix(home: home), prefix, text)
+            let package = try writePackage(in: prefix + "/lib/node_modules", version: "0.4.0")
+            XCTAssertEqual(probe(home: home), "0.4.0", text)
+            try fm.removeItem(atPath: package)
+        }
+
+        // Its bin: a `kimi` there is followed into its package, wherever
+        // that is.
+        try Data("prefix=~/.npm-packages\n".utf8).write(to: npmrc)
+        let package = try writePackage(in: root + "/store/node_modules", version: "0.13.1")
+        try fm.createDirectory(atPath: home + "/.npm-packages/bin", withIntermediateDirectories: true)
+        try fm.createSymbolicLink(atPath: home + "/.npm-packages/bin/kimi", withDestinationPath: package + "/dist/main.mjs")
+        XCTAssertEqual(probe(home: home), "0.13.1")
+
+        for text in ["prefix=npm-global", "prefix=${NPM_HOME}/x", "# prefix=/opt/x", "[cache]\nprefix=/opt/x", "prefix=/opt/x\nprefix=relative"] {
+            try Data((text + "\n").utf8).write(to: npmrc)
+            XCTAssertNil(KimiCodeVersionProbe.npmrcPrefix(home: home), text)
+        }
     }
 
     /// A `kimi` on the PATH is followed into its npm package; one that is

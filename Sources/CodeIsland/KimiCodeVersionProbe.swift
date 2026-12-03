@@ -31,8 +31,9 @@ enum KimiCodeVersionProbe {
 
     /// The lowest version among the copies of Kimi Code found: the native
     /// build (`~/.kimi-code/bin/kimi` and other `kimi` commands), the npm
-    /// package `@moonshot-ai/kimi-code` (npm, pnpm, bun, yarn, Homebrew's
-    /// formula, node version managers) and Kimi Code Desktop. Nil when none
+    /// package `@moonshot-ai/kimi-code` (npm, also under the prefix
+    /// `~/.npmrc` sets, pnpm, bun, yarn, Homebrew's formula, node version
+    /// managers) and Kimi Code Desktop. Nil when none
     /// is found, when a copy that is surely Kimi Code (the native build in
     /// its own folder, a package by that name) can't be read, or when a
     /// `kimi` isn't read as it is now (on the main thread, changed since):
@@ -53,6 +54,13 @@ enum KimiCodeVersionProbe {
             guard let version = cachedVersion(of: root + "/package.json", read: versionInPackageJSON) else { return false }
             versions.append(version)
             return true
+        }
+
+        // The prefix ~/.npmrc moves npm's global installs to is laid out
+        // like Homebrew's: commands in bin, packages in lib/node_modules.
+        var prefixes = prefixes
+        if let npmPrefix = npmrcPrefix(home: home), !prefixes.contains(npmPrefix) {
+            prefixes.append(npmPrefix)
         }
 
         let ownBuild = resolvedPath(home + "/.kimi-code/bin/kimi")
@@ -110,8 +118,10 @@ enum KimiCodeVersionProbe {
 
     /// The global `node_modules` folders an `@moonshot-ai/kimi-code` may be
     /// installed in: npm's under each prefix, Homebrew's kimi-code formula,
-    /// a user npm prefix, bun, yarn, Volta, and one per node of nvm, fnm,
-    /// asdf and mise, and per pnpm global store.
+    /// a user npm prefix, bun, yarn, Volta, and one per node of nvm, fnm
+    /// (and its older ~/.fnm), asdf, mise, nodenv and nodebrew, and per pnpm
+    /// global store. A keg-only Homebrew node (node@20, @22, @24) needs none
+    /// of its own: its npm's builtin npmrc sets the prefix to Homebrew's.
     static func moduleFolders(home: String, prefixes: [String], fileManager fm: FileManager) -> [String] {
         var folders: [String] = []
         for prefix in prefixes {
@@ -129,6 +139,9 @@ enum KimiCodeVersionProbe {
             (home + "/.nvm/versions/node", "/lib/node_modules"),
             (home + "/Library/Application Support/fnm/node-versions", "/installation/lib/node_modules"),
             (home + "/.local/share/fnm/node-versions", "/installation/lib/node_modules"),
+            (home + "/.fnm/node-versions", "/installation/lib/node_modules"),
+            (home + "/.nodenv/versions", "/lib/node_modules"),
+            (home + "/.nodebrew/node", "/lib/node_modules"),
             (home + "/.asdf/installs/nodejs", "/lib/node_modules"),
             (home + "/.local/share/mise/installs/node", "/lib/node_modules"),
             (home + "/Library/pnpm/global", "/node_modules"),
@@ -140,6 +153,34 @@ enum KimiCodeVersionProbe {
             }
         }
         return folders
+    }
+
+    /// The global prefix `~/.npmrc` sets (`npm config set prefix …`), where
+    /// npm then puts packages (`lib/node_modules`) and their commands
+    /// (`bin`). A leading `~/` and `${HOME}` are expanded, as npm does; a
+    /// value left relative or naming another variable is not followed. The
+    /// file is read as text; npm is never run.
+    static func npmrcPrefix(home: String) -> String? {
+        guard let data = FileManager.default.contents(atPath: home + "/.npmrc"), data.count <= 1 << 20,
+              let text = String(data: data, encoding: .utf8) else { return nil }
+        var prefix: String?
+        for rawLine in text.split(whereSeparator: \.isNewline) {
+            let line = rawLine.trimmingCharacters(in: .whitespaces)
+            // Keys after a section header are the section's, not npm's own.
+            if line.hasPrefix("[") { break }
+            guard !line.hasPrefix("#"), !line.hasPrefix(";"), let equals = line.firstIndex(of: "="),
+                  line[..<equals].trimmingCharacters(in: .whitespaces) == "prefix" else { continue }
+            var value = line[line.index(after: equals)...].trimmingCharacters(in: .whitespaces)
+            if value.count >= 2, let quote = value.first, quote == "\"" || quote == "'", value.last == quote {
+                value = String(value.dropFirst().dropLast())
+            }
+            value = value.replacingOccurrences(of: "${HOME}", with: home)
+            if value.hasPrefix("~/") { value = home + value.dropFirst() }
+            while value.count > 1, value.hasSuffix("/") { value.removeLast() }
+            // The last one counts, as in npm.
+            prefix = value.hasPrefix("/") && !value.contains("${") ? value : nil
+        }
+        return prefix
     }
 
     /// The folder of the `@moonshot-ai/kimi-code` package `path` lies in.
