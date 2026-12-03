@@ -157,6 +157,59 @@ final class AiWorkWatchClientTests: XCTestCase {
         XCTAssertEqual(fallback, "/Users/test/.agentix")
     }
 
+    /// AiWork's global distribution (`aiworkcli`) keeps its state in
+    /// ~/.agentix-global (install-aiwork.sh `default_user_state_dir`).
+    func testDefaultStateDirsIncludeTheGlobalDistributions() {
+        XCTAssertEqual(
+            AiWorkWatchClient.defaultStateDirs(environment: [:], homeDirectory: "/Users/test"),
+            ["/Users/test/.agentix", "/Users/test/.agentix-global"]
+        )
+        XCTAssertEqual(
+            AiWorkWatchClient.defaultStateDirs(
+                environment: ["AGENTIX_STATE_DIR": "/tmp/custom-agentix"],
+                homeDirectory: "/Users/test"
+            ),
+            ["/tmp/custom-agentix", "/Users/test/.agentix-global"]
+        )
+        XCTAssertEqual(
+            AiWorkWatchClient.defaultStateDirs(
+                environment: ["AGENTIX_STATE_DIR": "/Users/test/.agentix-global"],
+                homeDirectory: "/Users/test"
+            ),
+            ["/Users/test/.agentix-global"]
+        )
+    }
+
+    /// Daemons are found under every state dir; an agent name already found
+    /// under an earlier one hides the same name under a later one.
+    func testDiscoverReadyDaemonsAcrossStateDirs() throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent("agentix-dirs-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: base) }
+        func ready(_ stateDir: String, _ agent: String) throws {
+            let dir = stateDir + "/run/" + agent
+            try fm.createDirectory(atPath: dir, withIntermediateDirectories: true)
+            try Data().write(to: URL(fileURLWithPath: dir + "/agent.sock"))
+            try Data("1".utf8).write(to: URL(fileURLWithPath: dir + "/agent.ready"))
+        }
+        let primary = base.appendingPathComponent(".agentix").path
+        let global = base.appendingPathComponent(".agentix-global").path
+        try ready(primary, "coder")
+        try ready(global, "coder")
+        try ready(global, "claw")
+
+        let found = AiWorkWatchClient.discoverReadyDaemons(stateDirs: [primary, global], fileManager: fm)
+        XCTAssertEqual(found.map(\.agentId), ["coder", "claw"])
+        XCTAssertEqual(found.map(\.socketPath), [primary + "/run/coder/agent.sock", global + "/run/claw/agent.sock"])
+
+        let globalOnly = AiWorkWatchClient.discoverReadyDaemons(
+            stateDirs: [base.appendingPathComponent("missing").path, global],
+            fileManager: fm
+        )
+        XCTAssertEqual(globalOnly.map(\.agentId), ["claw", "coder"])
+        XCTAssertEqual(AiWorkWatchClient.discoverReadyDaemons(stateDir: primary, fileManager: fm).map(\.agentId), ["coder"])
+    }
+
     // Socket round trips (unary RPC, agent.stats parsing, hung/closing daemons)
     // run against an in-process fake in CodeIslandTests/AiWorkFakeDaemonTests —
     // never against a real Agentix daemon on the developer's machine.

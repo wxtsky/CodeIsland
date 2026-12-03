@@ -51,7 +51,7 @@ extension AppState {
         aiworkHydrateFailedAt.removeAll()
     }
 
-    /// Ready daemons under the Agentix state dir (or the test override).
+    /// Ready daemons under the Agentix state dirs (or the test override).
     func discoverAiWorkDaemons() -> [(agentId: String, socketPath: String)] {
         AiWorkWatchClient.discoverReadyDaemons(stateDir: aiworkStateDirOverride)
     }

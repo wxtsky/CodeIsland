@@ -402,13 +402,55 @@ public final class AiWorkWatchClient: @unchecked Sendable {
         return homeDirectory + "/.agentix"
     }
 
+    /// Every state directory an Agentix daemon may run under, in the order
+    /// they are searched: `defaultStateDir` (`$AGENTIX_STATE_DIR`, or
+    /// `~/.agentix` for AiWork's internal `aiwork` and default `aiworkcn`
+    /// distributions), then `~/.agentix-global`, the global `aiworkcli`
+    /// distribution's (install-aiwork.sh, `default_user_state_dir`).
+    public static func defaultStateDirs(
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        homeDirectory: String = NSHomeDirectory()
+    ) -> [String] {
+        let primary = defaultStateDir(environment: environment, homeDirectory: homeDirectory)
+        let global = homeDirectory + "/.agentix-global"
+        return primary == global ? [primary] : [primary, global]
+    }
+
     /// Discover running daemon sockets under `{stateDir}/run/*/agent.sock`
-    /// that also have an `agent.ready` marker.
+    /// that also have an `agent.ready` marker: under `stateDir` when given,
+    /// else under every `defaultStateDirs()`.
     public static func discoverReadyDaemons(
         stateDir: String? = nil,
         fileManager: FileManager = .default
     ) -> [(agentId: String, socketPath: String)] {
-        let root = stateDir ?? defaultStateDir()
+        discoverReadyDaemons(stateDirs: stateDir.map { [$0] } ?? defaultStateDirs(), fileManager: fileManager)
+    }
+
+    /// Ready daemons under each of `stateDirs`, in order. A daemon is known by
+    /// its agent name alone, the one its session ids carry
+    /// (`acp:coder:<uuid>`), so a name already found under an earlier
+    /// directory hides the same name under a later one: one AiWork
+    /// distribution is installed at a time (installing one takes the others'
+    /// commands off PATH), and the other's directory only keeps what it left.
+    public static func discoverReadyDaemons(
+        stateDirs: [String],
+        fileManager: FileManager = .default
+    ) -> [(agentId: String, socketPath: String)] {
+        var results: [(agentId: String, socketPath: String)] = []
+        var seen = Set<String>()
+        for root in stateDirs {
+            for daemon in readyDaemons(inStateDir: root, fileManager: fileManager)
+            where seen.insert(daemon.agentId).inserted {
+                results.append(daemon)
+            }
+        }
+        return results
+    }
+
+    private static func readyDaemons(
+        inStateDir root: String,
+        fileManager: FileManager
+    ) -> [(agentId: String, socketPath: String)] {
         let runDir = root + "/run"
         guard let entries = try? fileManager.contentsOfDirectory(atPath: runDir) else {
             return []

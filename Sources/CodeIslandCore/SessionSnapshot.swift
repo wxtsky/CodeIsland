@@ -403,6 +403,12 @@ public struct SessionSnapshot: Equatable, Sendable {
             "dtcoder-cli": "aiwork-cli",
             "dtcodercli": "aiwork-cli",
             "aiworkcli": "aiwork-cli",
+            // The default distribution's command and its DTCoder link, and the
+            // TUI's (install-aiwork.sh).
+            "aiworkcn": "aiwork-cli",
+            "dtcodercn": "aiwork-cli",
+            "aiwork-tui": "aiwork-cli",
+            "dtcoder-tui": "aiwork-cli",
             "qodercn": "qoder-cli",
             // QoderWork — Qoder's standalone desktop assistant app (not the
             // IDE); own hooks file at ~/.qoderwork/settings.json (#249).

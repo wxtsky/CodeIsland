@@ -1318,22 +1318,35 @@ struct ConfigInstaller {
         }
     }
 
-    /// AiWork CLI (`aiwork` / legacy `dtcoder` on PATH, or Agentix state).
-    static func aiworkCliIsPresent(fileManager fm: FileManager = .default) -> Bool {
-        let pathDirs = (ProcessInfo.processInfo.environment["PATH"] ?? "")
+    /// The commands AiWork's CLI and TUI install (install-aiwork.sh): one per
+    /// distribution (internal `aiwork`, the default `aiworkcn`, global
+    /// `aiworkcli`), the TUI's `aiwork-tui`, and the DTCoder names each keeps
+    /// as a compatibility link.
+    static let aiworkCliBinaries = [
+        "aiwork", "aiworkcn", "aiworkcli", "aiwork-tui",
+        "dtcoder", "dtcodercn", "dtcodercli", "dtcoder-tui",
+    ]
+
+    /// AiWork CLI (one of `aiworkCliBinaries` on PATH, or Agentix state).
+    static func aiworkCliIsPresent(
+        fileManager fm: FileManager = .default,
+        searchPath: String? = ProcessInfo.processInfo.environment["PATH"],
+        stateDirs: [String] = AiWorkWatchClient.defaultStateDirs()
+    ) -> Bool {
+        let pathDirs = (searchPath ?? "")
             .split(separator: ":")
             .map(String.init)
-        let binaries = ["aiwork", "dtcoder"]
         for dir in pathDirs {
-            for binary in binaries where fm.isExecutableFile(atPath: (dir as NSString).appendingPathComponent(binary)) {
+            for binary in aiworkCliBinaries where fm.isExecutableFile(atPath: (dir as NSString).appendingPathComponent(binary)) {
                 return true
             }
         }
-        // TUI brings up the Agentix daemon under ~/.agentix even without the GUI app.
-        // A GUI-launched CodeIsland inherits launchd's minimal PATH, so this state
-        // directory — the same root the watcher discovers sockets under — is the
-        // check that actually decides in practice.
-        return fm.fileExists(atPath: AiWorkWatchClient.defaultStateDir() + "/run")
+        // The TUI brings up the Agentix daemon under its state directory
+        // (~/.agentix, or ~/.agentix-global for the global distribution) even
+        // without the GUI app. A GUI-launched CodeIsland inherits launchd's
+        // minimal PATH, so these directories — the same roots the watcher
+        // discovers sockets under — are the check that decides in practice.
+        return stateDirs.contains { fm.fileExists(atPath: $0 + "/run") }
     }
 
     /// Either GUI or CLI/TUI is available.
