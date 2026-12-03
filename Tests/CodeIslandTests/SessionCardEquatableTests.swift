@@ -114,6 +114,91 @@ final class SessionCardEquatableTests: XCTestCase {
         XCTAssertEqual(try panel.barPixels(), bash, "the ended tool left the bar at once")
     }
 
+    func testTheOpenListDrawsWhatAListBuiltAfreshDraws() throws {
+        // Cards follow their own rows, the list its order and entries, the
+        // identity line only what it shows, and a closed list its snapshot:
+        // after each kind of update the open list must look like a list
+        // built on the sessions and settings it ends up with.
+        // Every card's age tag turns over a minute from now, long after the
+        // last comparison.
+        let start = Date().addingTimeInterval(-1)
+        func session(_ index: Int, _ status: AgentStatus, source: String = "claude") -> SessionSnapshot {
+            var s = SessionSnapshot(startTime: start.addingTimeInterval(-Double(index) * 60))
+            s.source = source
+            s.cwd = "/Users/dev/code/project-\(index)"
+            s.gitBranch = "feature/branch-\(index)"
+            s.status = status
+            s.lastActivity = start
+            if status == .running {
+                s.currentTool = "Edit"
+                s.toolDescription = "src/components/Dashboard\(index).tsx"
+            }
+            s.addRecentMessage(ChatMessage(isUser: true, text: "Add filters to the dashboard page"))
+            if status == .idle { s.lastAssistantMessage = "Done." }
+            return s
+        }
+        var desktop = session(0, .running)
+        desktop.claudeDesktopSessionId = "local_0"
+        let state = AppState()
+        state.sessions = ["s0": desktop, "s1": session(1, .idle), "s2": session(2, .running, source: "codex"), "s3": session(3, .processing)]
+        state.activeSessionId = "s0"
+        state.refreshDerivedState()
+        let live = try IsolatedPanel(state: state)
+        defer { live.close() }
+        live.settle()
+
+        func assertDrawsAsAFreshList(_ step: String, line: UInt = #line) throws {
+            live.settle()
+            live.settle()
+            let fresh = try IsolatedPanel(state: {
+                let state = AppState()
+                state.sessions = live.state.sessions
+                state.activeSessionId = live.state.activeSessionId
+                state.refreshDerivedState()
+                return state
+            }())
+            defer { fresh.close() }
+            for key in [SettingsKey.sessionGroupingMode, SettingsKey.listOnlyClaudeDesktopSessions] {
+                fresh.store.set(live.store.object(forKey: key), forKey: key)
+            }
+            fresh.settle()
+            fresh.settle()
+            XCTAssertEqual(try live.pixels(), try fresh.pixels(), "\(step): the open list differs from one built afresh", line: line)
+        }
+
+        live.state.sessions["s2"]?.gitBranch = "feature/a-much-longer-branch-name"
+        try assertDrawsAsAFreshList("a branch renamed")
+
+        live.store.set("status", forKey: SettingsKey.sessionGroupingMode)
+        live.state.sessions["s3"]?.status = .idle
+        live.state.sessions["s3"]?.lastAssistantMessage = "Finished."
+        try assertDrawsAsAFreshList("a card gone idle, grouped by status")
+
+        live.store.set(true, forKey: SettingsKey.listOnlyClaudeDesktopSessions)
+        try assertDrawsAsAFreshList("only Claude Desktop sessions listed")
+        live.state.sessions["s1"]?.claudeDesktopSessionId = "local_1"
+        try assertDrawsAsAFreshList("a card found to run in the desktop app")
+
+        live.state.sessions.removeValue(forKey: "s0")
+        live.settle()
+        var reused = session(8, .running)
+        reused.claudeDesktopSessionId = "local_8"
+        live.state.sessions["s0"] = reused
+        try assertDrawsAsAFreshList("an id taken by another session")
+
+        live.state.surface = .collapsed
+        live.settle()
+        live.state.sessions["s3"]?.status = .running
+        live.state.sessions["s3"]?.currentTool = "Bash"
+        live.state.sessions.removeValue(forKey: "s1")
+        var added = session(9, .idle)
+        added.claudeDesktopSessionId = "local_9"
+        live.state.sessions["s9"] = added
+        live.settle()
+        live.state.surface = .sessionList
+        try assertDrawsAsAFreshList("reopened after updates while closed")
+    }
+
     func testUnchangedCardsTakeUpANewFontSize() throws {
         let panel = try IsolatedPanel(sessions: 3)
         defer { panel.close() }
