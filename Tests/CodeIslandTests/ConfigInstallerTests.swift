@@ -583,7 +583,10 @@ final class ConfigInstallerTests: XCTestCase {
         XCTAssertTrue(eventNames.contains("PreToolUse"))
         XCTAssertTrue(eventNames.contains("PostToolUse"))
         XCTAssertTrue(eventNames.contains("PostToolUseFailure"))
-        XCTAssertFalse(eventNames.contains("PermissionRequest"), "Kimi does not support PermissionRequest")
+        XCTAssertFalse(
+            eventNames.contains("PermissionRequest"),
+            "the shared table is what kimi-cli takes too; Kimi Code's own hooks come from kimiEvents(for:)"
+        )
         XCTAssertTrue(eventNames.contains("Stop"))
         XCTAssertTrue(eventNames.contains("SessionStart"))
         XCTAssertTrue(eventNames.contains("SessionEnd"))

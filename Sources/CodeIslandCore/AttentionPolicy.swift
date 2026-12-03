@@ -190,6 +190,13 @@ public enum AttentionPolicy {
         // answering on Telegram isn't news at the desk (#364).
         guard !facts.heldElsewhere else { return AttentionIntents() }
 
+        // A prompt the agent put to the user in its own terminal and only
+        // reports (Kimi Code's PermissionRequest): the wait it opens rings
+        // once, as it begins, like any request raised elsewhere
+        // (`requestRaisedElsewhere`); the hook that reports it rings nothing,
+        // nor does a second prompt while the first is up.
+        if facts.askedElsewhere { return AttentionIntents() }
+
         // A turn that ended on a question in Claude Desktop's next-step box
         // is waiting on the user, not done (#418): the request cue, as for
         // any request raised elsewhere, and no completion. Its push and
@@ -347,6 +354,10 @@ public struct HookEventFacts: Equatable, Sendable {
     /// the session — Claude Desktop's next-step box (#418) — rather than with
     /// a reply: the session now waits on it, display-only.
     public var endedTurnAsking: Bool
+    /// The event reports an approval prompt the agent put to the user in its
+    /// own terminal (Kimi Code's PermissionRequest,
+    /// `DisplayOnlyWait.reportsPrompt`): the island holds nothing to answer.
+    public var askedElsewhere: Bool
 
     public init(
         rawEventName: String,
@@ -356,7 +367,8 @@ public struct HookEventFacts: Equatable, Sendable {
         heldElsewhere: Bool = false,
         turnError: PushSessionError? = nil,
         subagentTurn: Bool = false,
-        endedTurnAsking: Bool = false
+        endedTurnAsking: Bool = false,
+        askedElsewhere: Bool = false
     ) {
         self.rawEventName = rawEventName
         self.eventName = eventName ?? EventNormalizer.normalize(rawEventName)
@@ -366,6 +378,7 @@ public struct HookEventFacts: Equatable, Sendable {
         self.turnError = turnError
         self.subagentTurn = subagentTurn
         self.endedTurnAsking = endedTurnAsking
+        self.askedElsewhere = askedElsewhere
     }
 
     /// What the event says about itself, before the reducer has applied it.
@@ -373,7 +386,8 @@ public struct HookEventFacts: Equatable, Sendable {
         self.init(
             rawEventName: event.eventName,
             heldElsewhere: HermesHookPayload.isQuiet(event),
-            turnError: PushEventClassifier.sessionError(eventName: event.eventName, raw: event.rawJSON)
+            turnError: PushEventClassifier.sessionError(eventName: event.eventName, raw: event.rawJSON),
+            askedElsewhere: DisplayOnlyWait.reportsPrompt(event)
         )
     }
 }

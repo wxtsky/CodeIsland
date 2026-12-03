@@ -280,14 +280,16 @@ public enum PushEventClassifier {
     ///   `error` is the class ("rate_limit"), `last_assistant_message` the
     ///   rendered text ("API Error: Rate limit reached"), `error_details`
     ///   extra context. The normalizer folds it onto Stop, so it is matched
-    ///   on the raw name.
+    ///   on the raw name. Kimi Code names them `error_type` and
+    ///   `error_message`.
     /// - Copilot `errorOccurred` / `ErrorOccurred`: `error: {message, name}`
     ///   plus `recoverable`; a recoverable error does not stop the session.
     public static func sessionError(eventName: String, raw: [String: Any]) -> PushSessionError? {
         switch eventName {
         case "StopFailure", "stop_failure":
-            let type = text(raw["error"])
-            let detail = text(raw["last_assistant_message"]) ?? text(raw["error_details"]) ?? text(raw["message"])
+            let type = text(raw["error"]) ?? text(raw["error_type"])
+            let detail = text(raw["last_assistant_message"]) ?? text(raw["error_details"])
+                ?? text(raw["error_message"]) ?? text(raw["message"])
             return PushSessionError(type: type, detail: detail)
         case "errorOccurred", "ErrorOccurred":
             if raw["recoverable"] as? Bool == true { return nil }

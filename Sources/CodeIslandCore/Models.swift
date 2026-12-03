@@ -544,9 +544,15 @@ public struct HookEvent {
     /// and `agent_id`, a subagent's included, which gets a card of its own. Read
     /// as a subagent, a DSH conversation's tool steps and approvals were filed
     /// under a subagent of its own card instead of on the card.
+    ///
+    /// Kimi Code puts the id of the agent that asked on its approval hooks
+    /// (PermissionRequest / PermissionResult), `main` for the conversation
+    /// itself; no other Kimi hook carries one, and its subagents report as
+    /// SubagentStart / SubagentStop under the session. A prompt waits on the
+    /// user whichever agent put it, so it belongs on the card.
     static func agentIdMarksSubagent(source: String?) -> Bool {
         switch SessionSnapshot.normalizedSupportedSource(source) {
-        case "trae", "traecn", "dsh": return false
+        case "trae", "traecn", "dsh", "kimi": return false
         default: return true
         }
     }

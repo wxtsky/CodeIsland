@@ -269,6 +269,16 @@ Hermes 桌面 App（Hermes、Hermes Light 或 Hermes Agent）里的对话会标�
 
 </details>
 
+<a name="kimi-code"></a>
+<details>
+<summary><b>Kimi Code</b></summary>
+
+<br>
+
+CodeIsland 把 hook 装在 `~/.kimi-code/config.toml`，旧版 kimi-cli 则装在 `~/.kimi/config.toml`。Kimi Code 还会报告出错失败的回合（卡片显示错误并播放错误提示音）、用 Esc 中断的回合（结束时不响完成提示音），以及它在终端里弹出的审批：卡片显示会话正在等待审批，审批要在终端里完成，因为 Kimi Code 不接受 hook 给出的答复。这些 hook 需要 Kimi Code 0.14.0 或更新版本，更早的版本遇到不认识的 hook 会拒绝加载整个配置（Kimi Code 默认会自动更新）。kimi-cli 只装它原本就支持的 hook。
+
+</details>
+
 <a name="deepseek-harness"></a>
 <details>
 <summary><b>DeepSeek Harness</b></summary>

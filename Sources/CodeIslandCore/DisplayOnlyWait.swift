@@ -7,7 +7,8 @@ import Foundation
 /// Code-tab turn ends on in its next-step box (`NextStepQuestion`), Cursor's
 /// in-IDE AskQuestion, AiWork's approval / plan confirmation / question
 /// prompts, a terminal's own permission prompt announced by a
-/// `Notification(permission_prompt)` hook, a Codex Desktop thread flagged
+/// `Notification(permission_prompt)` hook or reported by Kimi Code's
+/// PermissionRequest, a Codex Desktop thread flagged
 /// `waitingOnApproval` / `waitingOnUserInput`.
 /// Each of them only sets the session's status. Nothing is queued, so there
 /// is no card to answer: the session card says where to go, and a click takes
@@ -106,6 +107,62 @@ public enum DisplayOnlyWait {
             return question(nonEmpty(data?["message"]?.asString) ?? AiWorkStatusMapper.progressText(from: data))
         default:
             return nil
+        }
+    }
+
+    // MARK: - Prompts an agent only reports
+
+    /// Whether `source`'s PermissionRequest hook only reports an approval
+    /// prompt the agent shows in its own terminal. Kimi Code fires
+    /// PermissionRequest as the prompt opens and PermissionResult once the
+    /// user answered it, both as observers: it neither waits for the hook nor
+    /// reads what it prints (agent-core-v2 externalHooks, `fireAndForget`).
+    /// The island mirrors the wait and never answers it.
+    public static func permissionRequestOnlyReports(source: String?) -> Bool {
+        SessionSnapshot.normalizedSupportedSource(source) == "kimi"
+    }
+
+    /// Whether `event` is a PermissionRequest that only reports a prompt the
+    /// agent shows itself (`permissionRequestOnlyReports(source:)`).
+    public static func reportsPrompt(_ event: HookEvent) -> Bool {
+        EventNormalizer.normalize(event.eventName) == "PermissionRequest"
+            && permissionRequestOnlyReports(source: event.rawJSON["_source"] as? String)
+    }
+
+    /// Whether `event` reports the answer to such a prompt (Kimi Code's
+    /// PermissionResult: `decision` approved, rejected, cancelled or error).
+    public static func reportsPromptAnswered(_ event: HookEvent) -> Bool {
+        EventNormalizer.normalize(event.eventName) == "PermissionResult"
+            && permissionRequestOnlyReports(source: event.rawJSON["_source"] as? String)
+    }
+
+    /// A prompt an agent put to the user in its own terminal and only
+    /// reported (`reportsPrompt(_:)`): what the card shows while it is up.
+    public struct ReportedApproval: Equatable, Sendable {
+        /// The tool call it asks about (`tool_call_id`), else the prompt's own id.
+        public var id: String
+        public var tool: String?
+        public var detail: String?
+
+        public init(id: String, tool: String? = nil, detail: String? = nil) {
+            self.id = id
+            self.tool = tool
+            self.detail = detail
+        }
+
+        /// The prompt a PermissionRequest or PermissionResult hook is about.
+        /// Kimi Code sends the tool call's `tool_name`, `tool_input` and
+        /// `tool_call_id`, the prompt's `id` and its `action` line.
+        public init(event: HookEvent) {
+            let raw = event.rawJSON
+            self.init(
+                id: DisplayOnlyWait.nonEmpty(raw["tool_call_id"] as? String)
+                    ?? DisplayOnlyWait.nonEmpty(raw["id"] as? String)
+                    ?? "",
+                tool: event.activityLabel,
+                detail: DisplayOnlyWait.nonEmpty(event.toolDescription)
+                    ?? DisplayOnlyWait.nonEmpty(raw["action"] as? String)
+            )
         }
     }
 

@@ -826,7 +826,9 @@ struct ConfigInstaller {
                 ("errorOccurred", 5, true),
             ]
         case .kimi:
-            // Kimi Code CLI limits: max timeout 600, no PermissionRequest event
+            // The hooks Kimi Code (~/.kimi-code) and the older kimi-cli
+            // (~/.kimi) both have; Kimi's timeouts top out at 600 s. Kimi
+            // Code's own are added for its home only (`kimiEvents(for:)`).
             return [
                 ("UserPromptSubmit", 5, true),
                 ("PreToolUse", 5, false),
@@ -3022,6 +3024,37 @@ struct ConfigInstaller {
 
     // MARK: - Kimi Code CLI (TOML hooks)
 
+    /// The hooks only Kimi Code (~/.kimi-code) has: a turn that died on an
+    /// error (StopFailure), one the user interrupted (Interrupt, sent in
+    /// place of Stop), and the approval prompts it shows in its own terminal
+    /// (PermissionRequest as one opens, PermissionResult once it is
+    /// answered), all four fired without waiting for the hook. kimi-cli
+    /// (~/.kimi) keeps the table it always had. Kimi Code refuses to load a
+    /// config that names an event it does not know; it has had StopFailure
+    /// from the start, the approval hooks since 0.8.0 and Interrupt since
+    /// 0.14.0 (June 2026).
+    static let kimiCodeOnlyEvents: [(String, Int, Bool)] = [
+        ("StopFailure", 5, true),
+        ("Interrupt", 5, true),
+        ("PermissionRequest", 5, true),
+        ("PermissionResult", 5, true),
+    ]
+
+    /// The hooks to install in, and expect from, the Kimi config `cli`
+    /// points at: Kimi Code's own on top of the shared table in a Kimi Code
+    /// home.
+    static func kimiEvents(for cli: CLIConfig) -> [(String, Int, Bool)] {
+        guard isKimiCodeConfig(cli.fullPath) else { return cli.events }
+        let shared = Set(cli.events.map { $0.0 })
+        return cli.events + kimiCodeOnlyEvents.filter { !shared.contains($0.0) }
+    }
+
+    /// Whether `configPath` is a Kimi Code home's config
+    /// (`~/.kimi-code/config.toml`) rather than kimi-cli's (`~/.kimi/config.toml`).
+    static func isKimiCodeConfig(_ configPath: String) -> Bool {
+        (configPath as NSString).deletingLastPathComponent.hasSuffix("/.kimi-code")
+    }
+
     internal static func installKimiHooks(cli: CLIConfig, fm: FileManager) -> Bool {
         let path = cli.fullPath
         var contents = ""
@@ -3049,7 +3082,7 @@ struct ConfigInstaller {
         let baseCommand = "\(quotedBridge) --source \(cli.source)"
 
         var hookBlocks: [String] = []
-        for (event, timeout, _) in cli.events {
+        for (event, timeout, _) in kimiEvents(for: cli) {
             var block = "[[hooks]]\nevent = \"\(event)\"\ncommand = \"\(baseCommand)\"\ntimeout = \(timeout)"
             if event == "PreToolUse" || event == "PostToolUse" || event == "PostToolUseFailure" {
                 block += "\nmatcher = \".*\""
@@ -3119,7 +3152,7 @@ struct ConfigInstaller {
             guard fm.fileExists(atPath: path),
                   let data = fm.contents(atPath: path),
                   let contents = String(data: data, encoding: .utf8) else { return false }
-            return cli.events.allSatisfy { (event, _, _) in
+            return kimiEvents(for: cli).allSatisfy { (event, _, _) in
                 contentsContainsKimiHook(contents, event: event)
             }
         }

@@ -528,8 +528,13 @@ public struct HookIntake {
         // against its own schema for the step: an answer in the island's format is not
         // one it acts on, and on a permission step (`preToolUse` among them) an answer
         // it cannot use blocks the tool. Printing nothing leaves the call to Cursor.
-        // Nor does a hook whose edge does not wait (``Facts/edgeWaits``).
+        // Nor does a hook whose edge does not wait (``Facts/edgeWaits``), nor
+        // one that only reports a prompt its agent shows in its own terminal
+        // (Kimi Code's PermissionRequest, ``DisplayOnlyWait/permissionRequestOnlyReports(source:)``):
+        // the agent neither waits for it nor reads what it prints.
+        let onlyReportsPrompt = isPermission && DisplayOnlyWait.permissionRequestOnlyReports(source: effectiveSource)
         let waitsForAnswer = (isPermission || isQuestion) && !isCursorPayload && facts.edgeWaits != false
+            && !onlyReportsPrompt
 
         self.payload = json
         self.facts = facts

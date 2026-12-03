@@ -286,6 +286,29 @@ final class DisplayOnlyWaitPushTests: XCTestCase {
         XCTAssertNil(PushNotifier.shared.lastDecision)
     }
 
+    /// Kimi Code's prompt is only ever reported, never queued: its push goes
+    /// out as the wait begins, with the command and where to approve it.
+    func testKimiCodePromptPushesOnceWithTheCommandAndWhereToApprove() async throws {
+        let appState = makeAppState()
+        let prompt: [String: Any] = [
+            "hook_event_name": "PermissionRequest", "session_id": "push-kimi", "_source": "kimi",
+            "_term_app": "iTerm.app", "cwd": "/Users/dev/app", "agent_id": "main",
+            "tool_call_id": "c1", "tool_name": "Shell", "tool_input": ["command": "rm -rf build"],
+        ]
+        appState.handleEvent(try makeEvent(prompt))
+        XCTAssertEqual(PushNotifier.shared.lastDecision, .sent([.bark]))
+        await waitForRequests(1)
+        let body = try XCTUnwrap(sentBodies().first)
+        XCTAssertEqual(body["subtitle"] as? String, "\(L10n.shared["push_msg_permission"]): Shell")
+        XCTAssertEqual(body["body"] as? String, "rm -rf build\n\(answerIn("iTerm2"))")
+
+        PushNotifier.shared.resetForTesting()
+        var second = prompt
+        second["tool_call_id"] = "c2"
+        appState.handleEvent(try makeEvent(second))
+        XCTAssertNil(PushNotifier.shared.lastDecision, "a second prompt while one is up pushes nothing")
+    }
+
     // MARK: - Follow-up reminders
 
     private var followUpNow = Date(timeIntervalSinceReferenceDate: 120_000)

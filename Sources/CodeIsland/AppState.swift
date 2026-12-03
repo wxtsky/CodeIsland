@@ -2048,7 +2048,11 @@ final class AppState {
                 // the main thread moving on.
                 let keepsNextStepWait = sessions[sessionId]?.waitsOnNextStepQuestion == true
                     && (reduction.facts.endedTurnAsking || event.agentId != nil)
-                if !stillHasPermission && !stillHasQuestion, !keepsNextStepWait,
+                // A prompt the agent itself reports (Kimi Code) is answered by
+                // its own PermissionResult or goes with the turn; the agent's
+                // other tool calls run on beside it and say nothing about it.
+                let awaitsReportedPrompt = sessions[sessionId]?.reportedApprovals.isEmpty == false
+                if !stillHasPermission && !stillHasQuestion, !keepsNextStepWait, !awaitsReportedPrompt,
                    sessions[sessionId]?.status == .waitingApproval
                     || sessions[sessionId]?.status == .waitingQuestion {
                     // Only the session's own Stop ends its turn. A subagent's
@@ -2132,10 +2136,12 @@ final class AppState {
         }
 
         // A terminal permission prompt announced by a Notification waits
-        // display-only until the next activity event clears it.
+        // display-only until the next activity event clears it; one the agent
+        // reports with a PermissionRequest of its own (Kimi Code), until its
+        // PermissionResult or the end of the turn.
         let promptAsk = Self.displayOnlyWaitAsk(forHookEvent: event, normalizedEventName: normalizedEventName)
         let promptIsTheOnlySignal = promptAsk != nil
-            && Self.permissionPromptIsTheOnlySignal(source: sessions[sessionId]?.source)
+            && Self.promptIsTheOnlySignal(event, source: sessions[sessionId]?.source)
         noteDisplayOnlyWait(
             sessionId: sessionId,
             was: displayOnlyWaitBefore,
@@ -2143,7 +2149,8 @@ final class AppState {
             announce: promptIsTheOnlySignal
         )
         // Nothing else will ring for it: no PermissionRequest of its own
-        // follows to be queued, so the prompt rings as the request it is.
+        // follows to be queued, or the one that reported it rang nothing, so
+        // the prompt rings as the request it is.
         if promptIsTheOnlySignal,
            displayOnlyWaitBefore != .approval,
            displayOnlyWaitKind(forSession: sessionId) == .approval {

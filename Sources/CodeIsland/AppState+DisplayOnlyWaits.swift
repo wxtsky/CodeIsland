@@ -133,11 +133,25 @@ extension AppState {
             && !GrokHookForwardingPolicy.managedHookEvents.contains("PermissionRequest")
     }
 
-    /// A hook event's own account of a terminal permission prompt: the
-    /// `Notification(permission_prompt)` text ("Claude needs your permission
-    /// to use Bash"). The tool fields on the card may still describe the step
-    /// before it.
+    /// Whether the island hears of a terminal prompt only through this hook,
+    /// so the wait it opens pushes and rings as the request it is: a
+    /// PermissionRequest that only reports the prompt (Kimi Code), or a
+    /// `Notification(permission_prompt)` from a source whose approvals have
+    /// no hook of their own (`permissionPromptIsTheOnlySignal(source:)`).
+    nonisolated static func promptIsTheOnlySignal(_ event: HookEvent, source: String?) -> Bool {
+        DisplayOnlyWait.reportsPrompt(event) || permissionPromptIsTheOnlySignal(source: source)
+    }
+
+    /// A hook event's own account of a terminal permission prompt: the tool
+    /// call a PermissionRequest that only reports the prompt asks about (Kimi
+    /// Code), or the `Notification(permission_prompt)` text ("Claude needs
+    /// your permission to use Bash"), where the tool fields on the card may
+    /// still describe the step before it.
     nonisolated static func displayOnlyWaitAsk(forHookEvent event: HookEvent, normalizedEventName: String) -> PushContent? {
+        if DisplayOnlyWait.reportsPrompt(event) {
+            let approval = DisplayOnlyWait.ReportedApproval(event: event)
+            return .permission(tool: approval.tool, detail: approval.detail)
+        }
         guard normalizedEventName == "Notification",
               notificationKind(from: event) == "permission_prompt" else { return nil }
         let message = ["message", "text", "summary"].lazy

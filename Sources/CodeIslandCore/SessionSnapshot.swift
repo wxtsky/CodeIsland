@@ -152,6 +152,13 @@ public struct SessionSnapshot: Equatable, Sendable {
     public var waitsOnNextStepQuestion: Bool {
         status == .waitingQuestion && nextStepQuestion != nil
     }
+    /// Approval prompts the agent put to the user in its own terminal and
+    /// only reported (Kimi Code's PermissionRequest,
+    /// `DisplayOnlyWait.reportsPrompt`), oldest first. The session waits on
+    /// them, display-only, until each one's PermissionResult or the end of
+    /// the turn; the agent's other tool calls run on beside them. Transient,
+    /// never persisted.
+    public var reportedApprovals: [DisplayOnlyWait.ReportedApproval] = []
     /// Recent chat messages (max 3) for preview
     public var recentMessages: [ChatMessage] = []
     // Terminal info for window activation
@@ -1466,6 +1473,12 @@ private func applyHookEvent(
         }
     }
 
+    // A prompt goes with the turn that put it: one the agent reported and
+    // never heard answered is over once that turn ends or a new one starts.
+    if eventName == "UserPromptSubmit" || eventName == "Stop" || eventName == "Interrupt" {
+        sessions[sessionId]?.reportedApprovals.removeAll()
+    }
+
     // Update this session's state
     switch eventName {
     case "UserPromptSubmit":
@@ -1876,6 +1889,38 @@ private func applyHookEvent(
             sessions[sessionId]?.status = .processing
             sessions[sessionId]?.currentTool = nil
             sessions[sessionId]?.toolDescription = nil
+        }
+    case "PermissionRequest" where DisplayOnlyWait.reportsPrompt(event):
+        // A prompt the agent put to the user in its own terminal and only
+        // reports (Kimi Code): the session waits on it, display-only. Every
+        // other PermissionRequest is the island's to answer and is queued by
+        // the app; none of those gets here.
+        let approval = DisplayOnlyWait.ReportedApproval(event: event)
+        sessions[sessionId]?.reportedApprovals.removeAll { $0.id == approval.id }
+        sessions[sessionId]?.reportedApprovals.append(approval)
+        sessions[sessionId]?.status = .waitingApproval
+        sessions[sessionId]?.currentTool = approval.tool
+        sessions[sessionId]?.toolDescription = approval.detail
+    case "PermissionResult" where DisplayOnlyWait.reportsPromptAnswered(event):
+        // The user answered it where it was asked.
+        let answered = DisplayOnlyWait.ReportedApproval(event: event)
+        sessions[sessionId]?.reportedApprovals.removeAll { $0.id == answered.id }
+        if let next = sessions[sessionId]?.reportedApprovals.last {
+            // Another prompt of the turn is still up.
+            sessions[sessionId]?.status = .waitingApproval
+            sessions[sessionId]?.currentTool = next.tool
+            sessions[sessionId]?.toolDescription = next.detail
+        } else if sessions[sessionId]?.status == .waitingApproval {
+            if event.rawJSON["decision"] as? String == "approved" {
+                // The call it let through runs now.
+                sessions[sessionId]?.status = .running
+                sessions[sessionId]?.currentTool = answered.tool
+                sessions[sessionId]?.toolDescription = answered.detail
+            } else {
+                sessions[sessionId]?.status = .processing
+                sessions[sessionId]?.currentTool = nil
+                sessions[sessionId]?.toolDescription = nil
+            }
         }
     case "Interrupt":
         sessions[sessionId]?.interrupted = true

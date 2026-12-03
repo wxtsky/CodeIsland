@@ -269,6 +269,16 @@ A conversation in a Hermes desktop app (Hermes, Hermes Light or Hermes Agent) is
 
 </details>
 
+<a name="kimi-code"></a>
+<details>
+<summary><b>Kimi Code</b></summary>
+
+<br>
+
+CodeIsland installs its hooks in `~/.kimi-code/config.toml`, or in `~/.kimi/config.toml` for the older kimi-cli. Kimi Code also reports a turn that failed (the card shows the error and plays the error sound), one you stopped with Esc (it ends without the completion sound), and the approval prompts it shows in the terminal: the card says the session is waiting for approval, and you answer in the terminal, because Kimi Code takes no answer from a hook. These hooks need Kimi Code 0.14.0 or later, as an earlier one refuses a config that names a hook it doesn't know (Kimi Code updates itself unless you turned that off). kimi-cli gets only the hooks it always had.
+
+</details>
+
 <a name="deepseek-harness"></a>
 <details>
 <summary><b>DeepSeek Harness</b></summary>
