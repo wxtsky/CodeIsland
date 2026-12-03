@@ -2,8 +2,9 @@ import XCTest
 @testable import CodeIsland
 import CodeIslandCore
 
-/// Kimi Code (MoonshotAI/kimi-code): the hooks only its own home gets, and
-/// the approval prompts it shows in its terminal and reports to the island.
+/// Kimi Code (MoonshotAI/kimi-code): the hooks only its own home gets, the
+/// approval prompts it shows in its terminal and reports to the island, its
+/// npm install and its desktop app.
 @MainActor
 final class KimiCodeSupportTests: XCTestCase {
     private var played: [String] = []
@@ -228,5 +229,56 @@ final class KimiCodeSupportTests: XCTestCase {
         let contents = try String(contentsOfFile: cli.fullPath, encoding: .utf8)
         XCTAssertEqual(contents.components(separatedBy: "event = \"Interrupt\"").count, 2, "one Interrupt hook")
         XCTAssertEqual(contents.components(separatedBy: "[[hooks]]").count - 1, ConfigInstaller.kimiEvents(for: cli).count)
+    }
+
+    // MARK: - Processes and the desktop app
+
+    func testProcessDiscoveryFindsEveryInstall() {
+        let paths: [pid_t: String] = [
+            10: "/Users/u/.kimi-code/bin/kimi",
+            11: "/opt/homebrew/bin/node",
+            12: "/Users/u/.local/bin/kimi",
+            20: "/opt/homebrew/bin/node",
+            21: "/Users/u/.kimi-tools/bin/helper",
+        ]
+        let argv: [pid_t: [String]] = [
+            11: ["node", "/opt/homebrew/lib/node_modules/@moonshot-ai/kimi-code/dist/main.mjs"],
+            20: ["node", "/opt/homebrew/lib/node_modules/@moonshot-ai/kimi-sdk/dist/cli.mjs"],
+        ]
+        let found = AgentProcessFinder.findKimiPids(
+            candidatePids: paths.keys.sorted(),
+            executablePath: { paths[$0] },
+            arguments: { argv[$0] ?? paths[$0].map { [$0] } }
+        )
+        XCTAssertEqual(Set(found), [10, 11, 12])
+    }
+
+    func testDesktopAppsProcessesAreNative() {
+        for app in ["Kimi Code", "Kimi Code Preview", "Kimi Code Canary"] {
+            XCTAssertTrue(AgentProcessFinder.isNativeAppProcess(
+                1, source: "kimi", executablePath: { _ in "/Applications/\(app).app/Contents/MacOS/\(app)" }
+            ), app)
+        }
+        XCTAssertFalse(AgentProcessFinder.isNativeAppProcess(1, source: "kimi", executablePath: { _ in "/Users/u/.kimi-code/bin/kimi" }))
+    }
+
+    func testDesktopAppsSessionIsTheAppsOwn() {
+        for (bundleId, name) in [
+            ("com.kimi.code.desktop", "Kimi Code"),
+            ("com.kimi.code.desktop.preview", "Kimi Code Preview"),
+            ("com.kimi.code.desktop.canary", "Kimi Code Canary"),
+        ] {
+            var session = SessionSnapshot()
+            session.source = "kimi"
+            session.termBundleId = bundleId
+            XCTAssertTrue(session.isNativeAppMode, bundleId)
+            XCTAssertEqual(session.terminalName, name)
+            XCTAssertEqual(SessionSnapshot.sourceForAppBundleId(bundleId), "kimi")
+            XCTAssertEqual(TerminalActivator.nativeAppBundles[bundleId], name)
+        }
+        var terminal = SessionSnapshot()
+        terminal.source = "kimi"
+        terminal.termBundleId = "com.apple.Terminal"
+        XCTAssertFalse(terminal.isNativeAppMode)
     }
 }

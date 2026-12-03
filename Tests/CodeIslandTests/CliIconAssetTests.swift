@@ -36,6 +36,13 @@ final class CliIconAssetTests: XCTestCase {
         XCTAssertEqual(cliIconFiles["hermes"], "hermes")
     }
 
+    /// The Kimi Code mark (its face over a terminal prompt) instead of the
+    /// Kimi app's "K".
+    func testKimiShowsTheKimiCodeLogo() throws {
+        try assertCrispTransparentAsset("kimi")
+        XCTAssertEqual(cliIconFiles["kimi"], "kimi")
+    }
+
     /// Qwen Code's mark is now plain blue (#082DFF); the purple gradient
     /// star it replaced was 84 px.
     func testQwenLogoIsHighResolution() throws {

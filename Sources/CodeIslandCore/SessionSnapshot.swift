@@ -939,6 +939,11 @@ public struct SessionSnapshot: Equatable, Sendable {
         // OpenClaw's macOS app, which can run the Gateway that loads the
         // CodeIsland plugin; the plugin passes its __CFBundleIdentifier on.
         "ai.openclaw.mac": "OpenClaw",
+        // Kimi Code's desktop app and its Preview and Canary channels
+        // (apps/desktop/electron-builder.config.cjs).
+        "com.kimi.code.desktop": "Kimi Code",
+        "com.kimi.code.desktop.preview": "Kimi Code Preview",
+        "com.kimi.code.desktop.canary": "Kimi Code Canary",
     ]
 
     /// Maps native app bundle IDs to their expected source identifier.
@@ -1000,6 +1005,11 @@ public struct SessionSnapshot: Equatable, Sendable {
         // Qwen Code Desktop runs Qwen Code as its child, whose hooks carry
         // the app's __CFBundleIdentifier.
         "com.alibaba.qwen-code": "qwen",
+        // Kimi Code Desktop runs the agent itself and reads the same
+        // ~/.kimi-code/config.toml hooks, which inherit its bundle id.
+        "com.kimi.code.desktop": "kimi",
+        "com.kimi.code.desktop.preview": "kimi",
+        "com.kimi.code.desktop.canary": "kimi",
     ]
 
     /// Source id for the native app that owns `bundleId`, if any.

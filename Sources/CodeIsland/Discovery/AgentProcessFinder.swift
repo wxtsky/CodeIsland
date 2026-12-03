@@ -95,6 +95,7 @@ enum AgentProcessFinder {
         case "zcode":       return path.contains("/zcode.app/contents/")
         // Qwen Code Desktop runs its bundled Qwen Code (Resources/runtime).
         case "qwen":        return path.contains("/qwen code desktop.app/contents/")
+        case "kimi":        return kimiDesktopApps.contains { path.contains("/\($0)/contents/") }
         default:           return false
         }
     }
@@ -645,19 +646,35 @@ enum AgentProcessFinder {
         )
     }
 
-    static func findKimiPids(candidatePids: [pid_t]? = nil) -> [pid_t] {
+    /// Kimi Code's desktop app and its Preview and Canary channels
+    /// (MoonshotAI/kimi-code apps/desktop/electron-builder.config.cjs), which
+    /// run the agent inside the app.
+    static let kimiDesktopApps = ["kimi code.app", "kimi code preview.app", "kimi code canary.app"]
+
+    /// Kimi Code: the native installer's ~/.kimi-code/bin/kimi and npm's
+    /// `@moonshot-ai/kimi-code` (a Node script); the older kimi-cli from uv
+    /// (~/.local/bin/kimi, its uv tool directory).
+    static func findKimiPids(
+        candidatePids: [pid_t]? = nil,
+        executablePath: (pid_t) -> String? = { ProcessTable.executablePath(for: $0) },
+        arguments: (pid_t) -> [String]? = { ProcessTable.getProcessArgs($0) }
+    ) -> [pid_t] {
         findPids(
             matchingPathSubstrings: [
                 "/.kimi-code/bin/kimi",
                 "/.local/bin/kimi",
                 "/.local/share/uv/tools/kimi-cli/",
+                "/@moonshot-ai/kimi-code/",
             ],
             argSubstrings: [
                 "/kimi-cli/",
                 "kimi_cli",
                 "/.kimi-code/",
+                "/@moonshot-ai/kimi-code/",
             ],
-            candidatePids: candidatePids
+            candidatePids: candidatePids,
+            executablePath: executablePath,
+            arguments: arguments
         )
     }
 
