@@ -243,7 +243,7 @@ Codex 回合进行中、且没有工具在运行时，收起状态的刘海会�
 
 <br>
 
-OpenCode 通过一个 JS 插件直连 socket，不需要 bridge 程序。同一个插件文件同时支持 OpenCode 1.x（`server()`）和 OpenCode 2（`setup()`），OpenCode 2 会从 `~/.config/opencode/plugins/` 自动加载它。在 OpenCode 2 的共享后台服务模式下，点击跳转只能定位到终端 App、到不了具体标签页；提问通过该服务的本机 HTTP 接口回答。
+OpenCode 通过一个 JS 插件直连 socket，不需要 bridge 程序。同一个插件文件同时支持 OpenCode 1.x（`server()`）和 OpenCode 2（`setup()`），OpenCode 2 会从 `~/.config/opencode/plugins/` 自动加载它。在 OpenCode 2 的共享后台服务模式下，点击跳转只能定位到终端 App、到不了具体标签页；提问通过该服务的本机 HTTP 接口回答。CodeIsland 启动前就在运行的会话，会从 OpenCode 自己的数据库 `~/.local/share/opencode/opencode.db` 只读找回（1.x 与 2 的表都能读），桌面端的 Beta 与 Dev 版本也能识别。
 
 </details>
 

@@ -78,7 +78,7 @@ enum AgentProcessFinder {
         // Step Code's desktop app; `StepFun.app` is the old entry's guess.
         case "stepfun":    return path.contains("/stepcode.app/contents/") || path.contains("/stepfun.app/contents/")
         case "codex":      return isCodexExecutablePath(executable)
-        case "opencode":   return path.contains("/opencode.app/contents/")
+        case "opencode":   return openCodeDesktopApps.contains { path.contains("/\($0)/contents/") }
         // Xiaomi MiMo desktop runs MiMo Code inside its own main process.
         case "mimo":       return CLIProcessResolver.isMimoDesktopBundlePath(path)
         case "antigravity": return path.contains("/antigravity.app/contents/")
@@ -696,21 +696,37 @@ enum AgentProcessFinder {
         return []
     }
 
-    static func findOpenCodePids(candidatePids: [pid_t]? = nil) -> [pid_t] {
-        findPids(
-            matchingPathSubstrings: [
-                "/opencode.app/contents/macos/opencode",
-                "/opencode.app/contents/macos/opencode-cli",
+    /// The desktop app of each OpenCode channel (stable, Beta, Dev), as its
+    /// lowercased bundle name.
+    static let openCodeDesktopApps = ["opencode.app", "opencode beta.app", "opencode dev.app"]
+
+    /// OpenCode's CLI: the curl install (~/.opencode/bin), npm's `@opencode/cli`
+    /// (whose platform package, e.g. `@opencode/cli-darwin-arm64`, carries the
+    /// binary), and the CLI a desktop app runs — in Contents/MacOS for the
+    /// Tauri app, in Contents/Resources (`opencode-cli`) for the Electron one.
+    static func findOpenCodePids(
+        candidatePids: [pid_t]? = nil,
+        executablePath: (pid_t) -> String? = { ProcessTable.executablePath(for: $0) },
+        arguments: (pid_t) -> [String]? = { ProcessTable.getProcessArgs($0) }
+    ) -> [pid_t] {
+        let desktopCLIs = openCodeDesktopApps.flatMap { app in
+            ["/\(app)/contents/macos/opencode", "/\(app)/contents/resources/opencode-cli"]
+        }
+        return findPids(
+            matchingPathSubstrings: desktopCLIs + [
                 "/.opencode/bin/opencode",
+                "/node_modules/@opencode/cli",
             ],
-            candidatePids: candidatePids
+            candidatePids: candidatePids,
+            executablePath: executablePath,
+            arguments: arguments
         ).filter { pid in
             // OpenCode 2's shared background service is the same executable as
             // the TUI and inherits the first client's cwd, so a cwd match can
             // land on it. It is not a session's process: it outlives the client
             // that spawned it, and once reparented to launchd the orphan sweep
             // would SIGTERM it — every session with it (#332).
-            guard let args = ProcessTable.getProcessArgs(pid) else { return true }
+            guard let args = arguments(pid) else { return true }
             return !isOpenCodeSharedService(arguments: args)
         }
     }

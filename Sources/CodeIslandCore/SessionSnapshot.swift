@@ -898,6 +898,10 @@ public struct SessionSnapshot: Equatable, Sendable {
         "com.stepfun.stepcode": "Step Code",
         "com.openai.codex": "Codex",
         "ai.opencode.desktop": "OpenCode",
+        // OpenCode's Beta and Dev channels install beside the stable app,
+        // each with a bundle id of its own.
+        "ai.opencode.desktop.beta": "OpenCode Beta",
+        "ai.opencode.desktop.dev": "OpenCode Dev",
         // WorkBuddy (workbuddy.cn) and WorkBuddy AI (workbuddy.ai) are separate
         // installs (5.11 Info.plist); the first id here was a guess, kept.
         "com.tencent.workbuddy.mac": "WorkBuddy",
@@ -946,6 +950,8 @@ public struct SessionSnapshot: Equatable, Sendable {
         "com.stepfun.stepcode": "stepfun",
         "com.openai.codex": "codex",
         "ai.opencode.desktop": "opencode",
+        "ai.opencode.desktop.beta": "opencode",
+        "ai.opencode.desktop.dev": "opencode",
         // Both WorkBuddy editions run the agent in the app and report `workbuddy`.
         "com.tencent.workbuddy.mac": "workbuddy",
         "com.workbuddy.workbuddy-ai": "workbuddy",

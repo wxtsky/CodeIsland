@@ -243,7 +243,7 @@ While a Codex turn runs, the collapsed bar shows the agent's latest public outpu
 
 <br>
 
-A single JS plugin talks to the socket directly — no bridge binary. The same file serves OpenCode 1.x (`server()`) and OpenCode 2 (`setup()`); OpenCode 2 auto-loads it from `~/.config/opencode/plugins/`. Under OpenCode 2's shared background service, click-to-jump reaches the terminal app but not the exact tab, and questions are answered through the service's local HTTP API.
+A single JS plugin talks to the socket directly — no bridge binary. The same file serves OpenCode 1.x (`server()`) and OpenCode 2 (`setup()`); OpenCode 2 auto-loads it from `~/.config/opencode/plugins/`. Under OpenCode 2's shared background service, click-to-jump reaches the terminal app but not the exact tab, and questions are answered through the service's local HTTP API. Sessions already running when CodeIsland starts are picked up from OpenCode's own store, `~/.local/share/opencode/opencode.db` (its 1.x and 2 tables alike, read-only), and the desktop app's Beta and Dev builds are recognised too.
 
 </details>
 

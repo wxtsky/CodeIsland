@@ -106,6 +106,13 @@ enum OpenCodeDiscovery {
     /// `rootSessionsOnly` skips child sessions (`parent_id` set): MiMo Code
     /// spawns subagent sessions in the same directory, and while one runs it
     /// is the most recently updated row — but it is never the CLI's own.
+    ///
+    /// OpenCode 2 keeps its sessions in `session_v2`, with `session_message`
+    /// and `session_part` (anomalyco/opencode packages/core/src/session/sql.ts),
+    /// in the same `opencode.db` as the 1.x `session` / `message` / `part`
+    /// tables. MiMo Code and OpenCode 1.x have only the older layout. Each
+    /// layout the store has is searched, and the more recently updated row
+    /// wins.
     static func findRecentOpenCodeSession(
         in db: OpaquePointer,
         cwd: String,
@@ -113,30 +120,68 @@ enum OpenCodeDiscovery {
         rootSessionsOnly: Bool = false
     ) -> (sessionId: String, modifiedAt: Date)? {
         let rootFilter = rootSessionsOnly ? "AND parent_id IS NULL" : ""
-        let sql = """
-            SELECT id, time_updated
-            FROM session
-            WHERE time_archived IS NULL
-              \(rootFilter)
-              AND (
-                directory = ?
-                OR EXISTS (
-                    SELECT 1
-                    FROM message m
-                    WHERE m.session_id = session.id
-                      AND json_extract(m.data, '$.path.cwd') = ?
-                )
-              )
-            ORDER BY time_updated DESC
-            LIMIT 20;
-            """
+        let minUpdatedAtMs = processStart.map { Int64($0.timeIntervalSince1970 * 1000) - 10_000 }
+        let legacy = firstRecentSession(
+            in: db,
+            sql: """
+                SELECT id, time_updated
+                FROM session
+                WHERE time_archived IS NULL
+                  \(rootFilter)
+                  AND (
+                    directory = ?
+                    OR EXISTS (
+                        SELECT 1
+                        FROM message m
+                        WHERE m.session_id = session.id
+                          AND json_extract(m.data, '$.path.cwd') = ?
+                    )
+                  )
+                ORDER BY time_updated DESC
+                LIMIT 20;
+                """,
+            cwd: cwd,
+            cwdBindings: 2,
+            minUpdatedAtMs: minUpdatedAtMs
+        )
+        // OpenCode 2's messages carry no working directory; the session row's
+        // `directory` is where it runs.
+        let current = firstRecentSession(
+            in: db,
+            sql: """
+                SELECT id, time_updated
+                FROM session_v2
+                WHERE time_archived IS NULL
+                  \(rootFilter)
+                  AND directory = ?
+                ORDER BY time_updated DESC
+                LIMIT 20;
+                """,
+            cwd: cwd,
+            cwdBindings: 1,
+            minUpdatedAtMs: minUpdatedAtMs
+        )
+        guard let current else { return legacy }
+        guard let legacy, legacy.modifiedAt > current.modifiedAt else { return current }
+        return legacy
+    }
+
+    /// The first row of `sql` (`id, time_updated` in ms, newest first) not
+    /// older than `minUpdatedAtMs`. nil when the store has no such table.
+    private static func firstRecentSession(
+        in db: OpaquePointer,
+        sql: String,
+        cwd: String,
+        cwdBindings: Int32,
+        minUpdatedAtMs: Int64?
+    ) -> (sessionId: String, modifiedAt: Date)? {
         guard let statement = SQLiteReader.prepareSQLiteStatement(db: db, sql: sql) else { return nil }
         defer { sqlite3_finalize(statement) }
 
-        SQLiteReader.bindSQLiteText(cwd, to: statement, index: 1)
-        SQLiteReader.bindSQLiteText(cwd, to: statement, index: 2)
+        for index in 1...cwdBindings {
+            SQLiteReader.bindSQLiteText(cwd, to: statement, index: index)
+        }
 
-        let minUpdatedAtMs = processStart.map { Int64($0.timeIntervalSince1970 * 1000) - 10_000 }
         while sqlite3_step(statement) == SQLITE_ROW {
             guard let sessionId = SQLiteReader.sqliteColumnString(statement, index: 0) else { continue }
             let updatedAtMs = sqlite3_column_int64(statement, 1)
@@ -147,7 +192,106 @@ enum OpenCodeDiscovery {
         return nil
     }
 
-    private static func readRecentFromOpenCodeSession(
+    /// The model and the last three user/assistant texts of a store session.
+    /// An id that is an OpenCode 2 session is read from the 2.x tables; any
+    /// other — MiMo Code's, OpenCode 1.x's — from the 1.x ones.
+    static func readRecentFromOpenCodeSession(
+        db: OpaquePointer,
+        sessionId: String
+    ) -> (String?, [ChatMessage]) {
+        if let current = readRecentFromOpenCodeV2Session(db: db, sessionId: sessionId) {
+            return current
+        }
+        return readRecentFromLegacyOpenCodeSession(db: db, sessionId: sessionId)
+    }
+
+    /// An OpenCode 2 session's model and recent texts, or nil when
+    /// `sessionId` is no `session_v2` row (or the row has neither). The
+    /// session row names its model (`{id, providerID, variant?}`), as does
+    /// each assistant message. A user message keeps its text in `data.text`;
+    /// an assistant message's text is in its `session_part` rows of type
+    /// `text`, or inline in `data.content` for messages stored before
+    /// parts got a table of their own — the two places OpenCode's own search
+    /// index reads (packages/core/src/session/search-index.ts).
+    private static func readRecentFromOpenCodeV2Session(
+        db: OpaquePointer,
+        sessionId: String
+    ) -> (String?, [ChatMessage])? {
+        guard let sessionStatement = SQLiteReader.prepareSQLiteStatement(
+            db: db,
+            sql: "SELECT model FROM session_v2 WHERE id = ? LIMIT 1;"
+        ) else { return nil }
+        defer { sqlite3_finalize(sessionStatement) }
+        SQLiteReader.bindSQLiteText(sessionId, to: sessionStatement, index: 1)
+        guard sqlite3_step(sessionStatement) == SQLITE_ROW else { return nil }
+        var model = SQLiteReader.sqliteColumnString(sessionStatement, index: 0)
+            .flatMap(jsonObject)
+            .flatMap { $0["id"] as? String }
+
+        let recentMessages = """
+            SELECT id, seq, type, data
+            FROM session_message
+            WHERE session_id = ? AND type IN ('user', 'assistant')
+            ORDER BY seq DESC
+            LIMIT 40
+            """
+        // A store from before `session_part` existed keeps every assistant
+        // message's content inline.
+        guard let statement = SQLiteReader.prepareSQLiteStatement(
+            db: db,
+            sql: """
+                SELECT m.id, m.type, m.data, p.data
+                FROM (\(recentMessages)) AS m
+                LEFT JOIN session_part AS p ON p.message_id = m.id AND p.type = 'text'
+                ORDER BY m.seq DESC, p.ordinal DESC;
+                """
+        ) ?? SQLiteReader.prepareSQLiteStatement(
+            db: db,
+            sql: "SELECT id, type, data, NULL FROM (\(recentMessages)) ORDER BY seq DESC;"
+        ) else {
+            return model == nil ? nil : (model, [])
+        }
+        defer { sqlite3_finalize(statement) }
+        SQLiteReader.bindSQLiteText(sessionId, to: statement, index: 1)
+
+        var seenMessageIds: Set<String> = []
+        var newestFirst: [ChatMessage] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            guard let messageId = SQLiteReader.sqliteColumnString(statement, index: 0),
+                  !seenMessageIds.contains(messageId),
+                  let type = SQLiteReader.sqliteColumnString(statement, index: 1) else { continue }
+            let isUser = type == "user"
+            let message = SQLiteReader.sqliteColumnString(statement, index: 2).flatMap(jsonObject)
+            if model == nil, !isUser {
+                model = (message?["model"] as? [String: Any])?["id"] as? String
+            }
+            let text: String?
+            if isUser {
+                text = message?["text"] as? String
+            } else if let part = SQLiteReader.sqliteColumnString(statement, index: 3) {
+                text = jsonObject(part)?["text"] as? String
+            } else {
+                text = (message?["content"] as? [[String: Any]])?
+                    .compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }
+                    .last { !$0.isEmpty }
+            }
+            guard let text, !text.isEmpty else { continue }
+            seenMessageIds.insert(messageId)
+            newestFirst.append(ChatMessage(isUser: isUser, text: text))
+        }
+
+        guard model != nil || !newestFirst.isEmpty else { return nil }
+        return (model, Array(newestFirst.prefix(3).reversed()))
+    }
+
+    private static func jsonObject(_ text: String) -> [String: Any]? {
+        guard let data = text.data(using: .utf8) else { return nil }
+        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+    }
+
+    /// OpenCode 1.x's and MiMo Code's layout: `message.data` carries the
+    /// role and model, `part.data` the text.
+    private static func readRecentFromLegacyOpenCodeSession(
         db: OpaquePointer,
         sessionId: String
     ) -> (String?, [ChatMessage]) {
