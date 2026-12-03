@@ -363,4 +363,53 @@ final class CodexAppServerDaemonTests: XCTestCase {
         XCTAssertEqual(appState.sessions["codex-daemon-thread"]?.hooksFromAppServerDaemon, true)
         XCTAssertEqual(appState.sessions["codex-own-thread"]?.hooksFromAppServerDaemon, false)
     }
+
+    /// Each hook of a card still without its TUI looks for it again, and a
+    /// look reads the whole process table: a burst of hooks starts one, and
+    /// the next starts once that one has ended.
+    @MainActor
+    func testABurstOfHooksLooksForTheTUIOnce() async throws {
+        let scans = HeldScans()
+        defer { scans.release() }
+        let appState = AppState()
+        appState.codexThreadClientFinder = { _ in scans.run() }
+        let hook = try XCTUnwrap(HookEvent(from: JSONSerialization.data(withJSONObject: [
+            "hook_event_name": "UserPromptSubmit", "session_id": "codex-thread", "cwd": "/work/project",
+            "prompt": "<prompt>", "_source": "codex", "_ppid": 0, SessionSnapshot.appServerDaemonKey: true,
+        ] as [String: Any])))
+        for _ in 0..<5 { appState.handleEvent(hook) }
+        await waitUntil("the card never looked for its TUI") { scans.started == 1 }
+        for _ in 0..<5 { appState.handleEvent(hook) }
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertEqual(scans.started, 1)
+
+        scans.release()
+        await waitUntil("the look never ended") { appState.processScansInFlight.isEmpty }
+        appState.handleEvent(hook)
+        await waitUntil("the next hook never looked again") { scans.started == 2 }
+    }
+}
+
+/// Looks for TUIs that hold until the test lets them end.
+private final class HeldScans: @unchecked Sendable {
+    private let lock = NSLock()
+    private let gate = DispatchSemaphore(value: 0)
+    private var count = 0
+
+    var started: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return count
+    }
+
+    func run() -> [pid_t] {
+        lock.lock()
+        count += 1
+        lock.unlock()
+        gate.wait()
+        gate.signal()
+        return []
+    }
+
+    func release() { gate.signal() }
 }

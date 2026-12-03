@@ -483,6 +483,16 @@ final class AppState {
     private let processMonitor = SessionProcessMonitor()
     /// Sessions in the grace period after their process exited, with that process.
     private var exitingSessions: [String: ProcessIdentity] = [:]
+    /// Sessions whose process tryMonitorSession is looking for by folder:
+    /// one scan at a time per card, however many hooks it gets meanwhile.
+    @ObservationIgnored
+    private(set) var processScansInFlight: Set<String> = []
+    /// Finds the TUIs, in a folder, a card that Codex's app-server daemon
+    /// feeds could be bound to. Tests swap it.
+    @ObservationIgnored
+    var codexThreadClientFinder: @Sendable (String) -> [pid_t] = {
+        AgentProcessFinder.findCodexThreadClientPids(inCwd: $0)
+    }
     /// Run-local tombstones keep passive discovery from immediately restoring cards the user removed.
     @ObservationIgnored var manuallyRemovedSessions: [String: Date] = [:]
     /// The connected group recorded at removal time; real activity revives all of its members together.
@@ -1399,11 +1409,18 @@ final class AppState {
         // whose TUI just quit is ending, and a TUI found now is another's.
         let fromCodexDaemon = source == "codex" && sessions[sessionId]?.hooksFromAppServerDaemon == true
         if fromCodexDaemon, exitingSessions[sessionId] != nil { return }
+        // Every hook of a card still without a process asks again, and each
+        // look reads the whole process table: the one under way answers the
+        // hooks that come during it.
+        guard processScansInFlight.insert(sessionId).inserted else { return }
+        let findCodexThreadClients = codexThreadClientFinder
         Task.detached {
-            let tuis = fromCodexDaemon ? AgentProcessFinder.findCodexThreadClientPids(inCwd: cwd) : []
+            let tuis = fromCodexDaemon ? findCodexThreadClients(cwd) : []
             let found = fromCodexDaemon ? nil : AgentProcessFinder.findPidForCwd(cwd, source: source)
             await MainActor.run { [weak self] in
-                guard let self = self, self.sessions[sessionId] != nil else { return }
+                guard let self else { return }
+                self.processScansInFlight.remove(sessionId)
+                guard self.sessions[sessionId] != nil else { return }
                 let pid = fromCodexDaemon
                     ? (self.exitingSessions[sessionId] == nil
                         ? Self.codexDaemonCardProcess(for: sessionId, among: tuis, sessions: self.sessions)
