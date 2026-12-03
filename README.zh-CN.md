@@ -175,7 +175,7 @@ CodeIsland 启动时会自动写入以下配置，配置被改动时会自动修
 | CodeBuddy、WorkBuddy、WorkBuddy AI、Qwen Code | `~/.<工具>/settings.json`（WorkBuddy AI 为 `~/.workbuddy-ai/`；CodeBuddy CN 用的是 CodeBuddy 的 `~/.codebuddy/`） |
 | Copilot CLI | `~/.copilot/hooks/codeisland.json` |
 | Kimi Code CLI | `~/.kimi-code/config.toml`（旧版为 `~/.kimi/`） |
-| Kiro CLI | `~/.kiro/agents/codeisland.json`，需用 `kiro --agent codeisland` 启动 |
+| Kiro CLI | `~/.kiro/hooks/codeisland.json` 与 `codeisland-approvals.json`（V3）；V2 用 `~/.kiro/agents/codeisland.json`，需用 `kiro-cli --agent codeisland` 启动 |
 | Hermes | `~/.hermes/config.yaml`，[需要批准一次](#hermes) |
 | ZCode | `~/.zcode/cli/config.json` |
 | MiniMax Code | 插件 `~/.minimax/plugins/codeisland/`（支持 `$MINIMAX_DATA_DIR`） |

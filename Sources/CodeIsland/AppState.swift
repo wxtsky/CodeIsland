@@ -281,6 +281,10 @@ final class AppState {
     /// `beforeSubmitPrompt` arrives twice (#377). See ``CursorHookPayload``.
     @ObservationIgnored
     var cursorHookDeliveries = CursorHookDeliveryFilter()
+    /// Kiro CLI's V3 runs CodeIsland's hook from ~/.kiro/hooks and from the
+    /// codeisland agent alike, with one stdin. See ``KiroHookPayload``.
+    @ObservationIgnored
+    var kiroHookDeliveries = CursorHookDeliveryFilter(window: KiroHookPayload.repeatWindow)
     /// Claude Code compacting finished sessions in the background: the
     /// compaction's own hooks leave the card as it was. See
     /// ``BackgroundCompactionFilter``.
@@ -1870,11 +1874,15 @@ final class AppState {
     }
 
     func handleEvent(_ event: HookEvent) {
-        // Cursor ran both of CodeIsland's hooks for this step: the second copy
-        // is the same prompt or finished turn, not another one to chime for.
-        if let digest = event.rawJSON[CursorHookPayload.digestKey] as? String,
-           cursorHookDeliveries.isRepeat(digest: digest, now: Date()) {
-            return
+        // Cursor ran both of CodeIsland's hooks for this step, or Kiro both of
+        // its for this event: the second copy is the same prompt or finished
+        // turn, not another one to chime for.
+        if let digest = event.rawJSON[CursorHookPayload.digestKey] as? String {
+            let now = Date()
+            let isRepeat = SessionSnapshot.normalizedSupportedSource(event.rawJSON["_source"] as? String) == "kiro"
+                ? kiroHookDeliveries.isRepeat(digest: digest, now: now)
+                : cursorHookDeliveries.isRepeat(digest: digest, now: now)
+            if isRepeat { return }
         }
 
         // Skip events from subagent worktrees — tracked via parent's SubagentStart/Stop

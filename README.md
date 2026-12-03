@@ -175,7 +175,7 @@ CodeIsland writes these for you on launch (and repairs them if they drift); each
 | CodeBuddy, WorkBuddy, WorkBuddy AI, Qwen Code | `~/.<tool>/settings.json` (WorkBuddy AI: `~/.workbuddy-ai/`; CodeBuddy CN uses CodeBuddy's `~/.codebuddy/`) |
 | Copilot CLI | `~/.copilot/hooks/codeisland.json` |
 | Kimi Code CLI | `~/.kimi-code/config.toml` (or legacy `~/.kimi/`) |
-| Kiro CLI | `~/.kiro/agents/codeisland.json` — launch with `kiro --agent codeisland` |
+| Kiro CLI | `~/.kiro/hooks/codeisland.json` and `codeisland-approvals.json` (V3); `~/.kiro/agents/codeisland.json` for V2 — launch with `kiro-cli --agent codeisland` |
 | Hermes | `~/.hermes/config.yaml` — [approve the hooks once](#hermes) |
 | ZCode | `~/.zcode/cli/config.json` |
 | MiniMax Code | plugin at `~/.minimax/plugins/codeisland/` (honours `$MINIMAX_DATA_DIR`) |
