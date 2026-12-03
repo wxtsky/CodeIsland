@@ -1045,16 +1045,20 @@ enum AgentProcessFinder {
     }
 
     /// Codex's app-server daemon (`CLIProcessResolver.isCodexAppServerDaemon`).
-    /// A Codex process whose arguments can't be read counts as one: it could
-    /// be, and the daemon must never be signalled.
+    /// A Codex process whose arguments can't be read (another user's) could
+    /// be; `whenArgumentsUnreadable` is what it is taken for, by which mistake
+    /// costs more. The orphan sweep and the TUI finder take it for the daemon,
+    /// which must never be signalled; a card letting its process go doesn't,
+    /// as that process may be the card's own TUI.
     static func isCodexAppServerDaemon(
         _ pid: pid_t,
+        whenArgumentsUnreadable: Bool = true,
         executablePath: (pid_t) -> String? = { ProcessTable.executablePath(for: $0) },
         arguments: (pid_t) -> [String]? = { ProcessTable.getProcessArgs($0) }
     ) -> Bool {
         guard let path = executablePath(pid),
               CLIProcessResolver.sourceMatchesExecutablePath(path, source: "codex") else { return false }
-        guard let args = arguments(pid) else { return true }
+        guard let args = arguments(pid) else { return whenArgumentsUnreadable }
         return CLIProcessResolver.isCodexAppServerDaemon(arguments: args)
     }
 

@@ -1455,15 +1455,31 @@ final class AppState {
     }
 
     /// Clears a card's process when it is Codex's app-server daemon, and
-    /// marks the card's hooks as the daemon's. A process the card already
-    /// watches was checked before the watch began.
+    /// marks the card's hooks as the daemon's.
     private func unbindCodexAppServerDaemon(_ sessionId: String) {
         guard let pid = sessions[sessionId]?.cliPid,
-              processMonitor.watchedProcess(for: sessionId)?.pid != pid,
-              AgentProcessFinder.isCodexAppServerDaemon(pid) else { return }
+              Self.shouldUnbindCodexAppServerDaemon(
+                  pid: pid, watchedPid: processMonitor.watchedProcess(for: sessionId)?.pid
+              ) else { return }
         sessions[sessionId]?.cliPid = nil
         sessions[sessionId]?.cliStartTime = nil
         sessions[sessionId]?.hooksFromAppServerDaemon = true
+    }
+
+    /// Whether a Codex card lets its process go as the app-server daemon:
+    /// only once the process's arguments say it is one. A Codex process
+    /// whose arguments can't be read may be the card's own TUI (the orphan
+    /// sweep never signals it all the same). A process the card already
+    /// watches was checked before the watch began.
+    nonisolated static func shouldUnbindCodexAppServerDaemon(
+        pid: pid_t,
+        watchedPid: pid_t?,
+        executablePath: (pid_t) -> String? = { ProcessTable.executablePath(for: $0) },
+        arguments: (pid_t) -> [String]? = { ProcessTable.getProcessArgs($0) }
+    ) -> Bool {
+        pid != watchedPid && AgentProcessFinder.isCodexAppServerDaemon(
+            pid, whenArgumentsUnreadable: false, executablePath: executablePath, arguments: arguments
+        )
     }
 
     /// The process a card that Codex's app-server daemon feeds is bound to,

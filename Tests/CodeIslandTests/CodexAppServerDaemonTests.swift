@@ -177,6 +177,34 @@ final class CodexAppServerDaemonTests: XCTestCase {
         ))
     }
 
+    /// A card lets its process go as the daemon only once the process's
+    /// arguments say it is one: a Codex process whose arguments can't be read
+    /// may be the card's own TUI. The orphan sweep still never signals it.
+    func testACardLetsGoOnlyOfAProcessKnownToBeTheDaemon() {
+        let paths: [pid_t: String] = [1: daemon, 2: cli, 3: daemon, 4: cli]
+        // 3 and 4: their arguments can't be read.
+        let argv: [pid_t: [String]] = [1: daemonArgv, 2: [cli]]
+        func unbinds(_ pid: pid_t, watching watched: pid_t? = nil) -> Bool {
+            AppState.shouldUnbindCodexAppServerDaemon(
+                pid: pid, watchedPid: watched, executablePath: { paths[$0] }, arguments: { argv[$0] }
+            )
+        }
+        XCTAssertTrue(unbinds(1))
+        XCTAssertTrue(unbinds(1, watching: 2))
+        // Watched already: checked before the watch began.
+        XCTAssertFalse(unbinds(1, watching: 1))
+        for pid: pid_t in [2, 3, 4, 5] {
+            XCTAssertFalse(unbinds(pid), "pid \(pid)")
+        }
+        var session = SessionSnapshot()
+        session.source = "codex"
+        for pid: pid_t in [3, 4] {
+            XCTAssertFalse(AppState.shouldTerminateOrphanedProcess(
+                session: session, pid: pid, executablePath: { paths[$0] }, arguments: { argv[$0] }
+            ), "pid \(pid)")
+        }
+    }
+
     /// ChatGPT's bundled binary run as a daemon is not one session's process
     /// to discovery either; that binary's TUI, and another app's app-server
     /// on stdio, still are.
