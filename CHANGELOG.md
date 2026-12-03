@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [v1.0.43] - 2026-12-03
 
 ### English
 - **CodeIsland no longer quits now and then while it looks up a Codex session's model.** To find the file a Codex session's model is in (and Qoder's), CodeIsland searched its folders, then searched them again to read what it had found, taking for granted that the second search would find the same thing. When Codex wrote or rotated a session file in between, the second search came back empty and the app crashed; it happened twice in one day with several Codex sessions running. Each search now runs once (#425, thanks @franksde)

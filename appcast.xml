@@ -8,6 +8,19 @@
     <description>Most recent CodeIsland updates</description>
     <language>en</language>
     <item>
+      <title>Version 1.0.43</title>
+      <link>https://github.com/wxtsky/CodeIsland/releases/tag/v1.0.43</link>
+      <sparkle:version>1.0.43</sparkle:version>
+      <sparkle:shortVersionString>1.0.43</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <pubDate>Thu, 03 Dec 2026 09:05:31 +0000</pubDate>
+      <enclosure
+        url="https://github.com/wxtsky/CodeIsland/releases/download/v1.0.43/CodeIsland.dmg"
+        sparkle:edSignature="rTl6/KOaDOFKzgw8w8SfSb5NypjOmGNcJ8tUBr7AnVee10ElY0avAWYc2ApPIjzQpJ5omaJc5k4HcoSV0kHgDQ=="
+        length="16999391"
+        type="application/octet-stream" />
+    </item>
+    <item>
       <title>Version 1.0.42</title>
       <link>https://github.com/wxtsky/CodeIsland/releases/tag/v1.0.42</link>
       <sparkle:version>1.0.42</sparkle:version>
