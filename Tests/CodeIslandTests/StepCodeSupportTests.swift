@@ -23,6 +23,15 @@ final class StepCodeSupportTests: XCTestCase {
         XCTAssertEqual(session.sourceLabel, "Step Code")
     }
 
+    /// The id the old "StepFun" entry guessed stays an alias of Step Code's
+    /// app, and a session under it is named for Step Code too.
+    func testTheOldGuessedAppIdIsNamedStepCode() {
+        var session = SessionSnapshot()
+        session.source = "stepfun"
+        session.termBundleId = "com.stepfun.app"
+        XCTAssertEqual(session.terminalName, "Step Code")
+    }
+
     func testADesktopSessionIsANativeStepCodeSession() {
         XCTAssertEqual(SessionSnapshot.sourceForAppBundleId("com.stepfun.stepcode"), "stepfun")
         for bundle in ["com.stepfun.stepcode", "com.stepfun.app"] {

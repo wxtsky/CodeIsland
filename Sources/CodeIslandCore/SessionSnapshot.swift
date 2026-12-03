@@ -937,9 +937,10 @@ public struct SessionSnapshot: Equatable, Sendable {
         // this map first guessed stays as an alias.
         "com.tencent.codebuddycn": "CodeBuddy CN",
         "com.tencent.codebuddy.cn": "CodeBuddy CN",
-        "com.stepfun.app": "StepFun",
-        // Step Code's desktop app (`StepCode.app`, 1.0.2 Info.plist).
+        // Step Code's desktop app (`StepCode.app`, 1.0.2 Info.plist); the id
+        // the old "StepFun" entry guessed stays as an alias.
         "com.stepfun.stepcode": "Step Code",
+        "com.stepfun.app": "Step Code",
         // Codex's desktop app has been the ChatGPT app since 2026-07-09, still
         // com.openai.codex. The ChatGPT app before it is now ChatGPT Classic
         // (com.openai.chat), which runs no Codex and stays unmapped.
