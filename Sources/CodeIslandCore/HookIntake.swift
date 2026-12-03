@@ -299,11 +299,12 @@ public struct HookIntake {
         let isGrokRuntime = GrokHookForwardingPolicy.isGrokRuntime(environment: env)
         // Grok runs a step's hooks from Claude Code's and Cursor's configs
         // alike, so where CodeIsland is wired into both, a step without
-        // CodeIsland's own Grok hook arrives once per config. The copies read
-        // the same stdin; its digest lets the island keep one.
+        // CodeIsland's own Grok hook arrives once per config. The copies carry
+        // the same event, but not necessarily the same time: the digest of
+        // the rest lets the island keep one.
         if GrokHookForwardingPolicy.isImportedHook(source: facts.sourceTag, environment: env),
            json[CursorHookPayload.digestKey] == nil,
-           let digest = facts.stdinDigest() {
+           let digest = GrokHookForwardingPolicy.importedCopyDigest(of: json) {
             json[CursorHookPayload.digestKey] = digest
         }
         // Kiro CLI's V3 runs CodeIsland's hook from ~/.kiro/hooks and, for a

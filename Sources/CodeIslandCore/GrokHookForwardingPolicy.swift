@@ -65,6 +65,27 @@ public enum GrokHookForwardingPolicy {
         isGrokRuntime(environment: environment) && source != "grok"
     }
 
+    /// Fields of Grok's hook payload that Grok may stamp on each hook run
+    /// rather than on the step, so the copies of one step it hands Claude
+    /// Code's and Cursor's configs can differ in them: `timestamp`. Every
+    /// event carries it (Grok Build 2.0.9's hook docs: `hookEventName`,
+    /// `sessionId`, `cwd`, `workspaceRoot`, `timestamp`, `permissionMode`,
+    /// `promptId`, plus a tool event's `toolUseId`).
+    public static let perRunFields: Set<String> = ["timestamp"]
+
+    /// What tells the copies of one step from two steps: the payload without
+    /// its per-run fields, keys sorted, so neither their time nor how Grok
+    /// wrote each copy out tells them apart. A step's `promptId` or
+    /// `toolUseId` still does. Nil when the payload can't be written as JSON.
+    public static func importedCopyDigest(of payload: [String: Any]) -> String? {
+        let stable = payload.filter { !perRunFields.contains($0.key) }
+        guard JSONSerialization.isValidJSONObject(stable),
+              let data = try? JSONSerialization.data(withJSONObject: stable, options: [.sortedKeys]) else {
+            return nil
+        }
+        return CursorHookPayload.deliveryDigest(of: data)
+    }
+
     /// CodeIsland's own Grok hook file for the Grok a hook runs in:
     /// `$GROK_HOME/hooks/codeisland.json`, `~/.grok/hooks/codeisland.json`
     /// when `GROK_HOME` is unset. Grok hands its hooks its own environment.

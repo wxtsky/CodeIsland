@@ -160,7 +160,7 @@ final class GrokHookForwardingPolicyTests: XCTestCase {
     }
 
     /// An imported copy that gets through is Grok's event, not Claude's or
-    /// Cursor's, and carries its stdin's digest so the island keeps one copy
+    /// Cursor's, and carries its event's digest so the island keeps one copy
     /// when Grok ran the step from both configs.
     func testForwardedImportedHookIsGrokEventWithDigest() throws {
         let stdin: [String: Any] = [
@@ -176,7 +176,10 @@ final class GrokHookForwardingPolicyTests: XCTestCase {
             XCTAssertEqual(intake.source, "grok", source ?? "nil")
             XCTAssertEqual(intake.payload["_source"] as? String, "grok")
             XCTAssertNil(intake.payload["_via_plugin"])
-            XCTAssertEqual(intake.payload[CursorHookPayload.digestKey] as? String, "digest-1")
+            XCTAssertEqual(
+                intake.payload[CursorHookPayload.digestKey] as? String,
+                GrokHookForwardingPolicy.importedCopyDigest(of: stdin)
+            )
         }
 
         let managed = try XCTUnwrap(HookIntake(
@@ -201,5 +204,31 @@ final class GrokHookForwardingPolicyTests: XCTestCase {
         let now = Date()
         XCTAssertFalse(filter.isRepeat(digest: "digest-1", now: now))
         XCTAssertTrue(filter.isRepeat(digest: "digest-1", now: now.addingTimeInterval(0.2)))
+    }
+
+    /// Grok stamps a `timestamp` on every event, and may on each hook run:
+    /// the copies of one step still share a digest, written out in any key
+    /// order, while another step's `toolUseId` or `promptId` tells it apart.
+    func testCopiesOfOneStepShareADigestWhateverTheirTime() throws {
+        func digest(_ stdin: String, source: String?) throws -> String? {
+            let object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(stdin.utf8)) as? [String: Any])
+            let intake = try XCTUnwrap(HookIntake(
+                stdin: object,
+                facts: HookIntake.Facts(sourceTag: source, environment: grokEnvironment, stdinDigest: { "raw-\(stdin.count)" })
+            ))
+            return intake.payload[CursorHookPayload.digestKey] as? String
+        }
+        let claudeCopy = #"{"hookEventName":"post_tool_use","hook_event_name":"PostToolUse","sessionId":"s-1","cwd":"/p","workspaceRoot":"/p","permissionMode":"default","toolName":"run_terminal_cmd","toolInput":{"command":"npm test"},"toolUseId":"call-1","timestamp":"2026-12-03T05:00:00.120Z"}"#
+        let cursorCopy = #"{"timestamp":"2026-12-03T05:00:01.004Z","toolUseId":"call-1","toolInput":{"command":"npm test"},"toolName":"run_terminal_cmd","permissionMode":"default","workspaceRoot":"/p","cwd":"/p","sessionId":"s-1","hook_event_name":"PostToolUse","hookEventName":"post_tool_use"}"#
+        let nextCall = claudeCopy.replacingOccurrences(of: "call-1", with: "call-2")
+
+        let first = try XCTUnwrap(try digest(claudeCopy, source: nil))
+        XCTAssertEqual(try digest(cursorCopy, source: "cursor"), first)
+        XCTAssertNotEqual(try digest(nextCall, source: nil), first)
+
+        var filter = CursorHookDeliveryFilter()
+        let now = Date()
+        XCTAssertFalse(filter.isRepeat(digest: first, now: now))
+        XCTAssertTrue(filter.isRepeat(digest: try XCTUnwrap(try digest(cursorCopy, source: "cursor")), now: now.addingTimeInterval(0.9)))
     }
 }
