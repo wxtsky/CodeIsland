@@ -291,7 +291,8 @@ public enum PushEventClassifier {
             let detail = text(raw["last_assistant_message"]) ?? text(raw["error_details"])
                 ?? text(raw["error_message"]) ?? text(raw["message"])
             return PushSessionError(type: type, detail: detail)
-        case "errorOccurred", "ErrorOccurred":
+        // Copilot's errorOccurred and Cline's TaskError: { error: { name, message } }.
+        case "errorOccurred", "ErrorOccurred", "TaskError":
             if raw["recoverable"] as? Bool == true { return nil }
             let error = raw["error"] as? [String: Any]
             let type = text(error?["name"])

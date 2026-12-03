@@ -591,9 +591,13 @@ public struct HookEvent {
     /// itself; no other Kimi hook carries one, and its subagents report as
     /// SubagentStart / SubagentStop under the session. A prompt waits on the
     /// user whichever agent put it, so it belongs on the card.
+    /// So does Cline's SDK (the `cline` CLI, the desktop app): every hook
+    /// carries the running agent's `agent_id`, the session's own agent's too;
+    /// a subagent is the one with a `parent_agent_id`, and HookIntake gives it
+    /// a card of its own under the session's (`ClineHookPayload`).
     static func agentIdMarksSubagent(source: String?) -> Bool {
         switch SessionSnapshot.normalizedSupportedSource(source) {
-        case "trae", "traecn", "dsh", "kimi": return false
+        case "trae", "traecn", "dsh", "kimi", "cline": return false
         default: return true
         }
     }

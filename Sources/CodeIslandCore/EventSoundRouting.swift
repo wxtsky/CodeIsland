@@ -10,8 +10,9 @@ import Foundation
 /// should mean "this turn died and needs you".
 public enum EventSoundRouting {
     /// Sound event for a turn that ended on an error rather than a reply:
-    /// Claude Code / Grok `StopFailure` (rate limit, overload, auth, billing…)
-    /// and AiWork's `stream.failed`. The name follows Claude Code's hook.
+    /// Claude Code / Grok `StopFailure` (rate limit, overload, auth, billing…),
+    /// Cline's `TaskError` and AiWork's `stream.failed`. The name follows
+    /// Claude Code's hook.
     public static let turnFailed = "StopFailure"
 
     /// The sound event for a hook, or nil when it should stay silent.
@@ -25,7 +26,9 @@ public enum EventSoundRouting {
         // The launch chime's cue is the app's own: a hook event that happens
         // to carry its name rings nothing.
         if normalizedEventName == SoundCue.launch { return nil }
-        if rawEventName == "StopFailure" || rawEventName == "stop_failure" { return turnFailed }
+        if rawEventName == "StopFailure" || rawEventName == "stop_failure" || rawEventName == "TaskError" {
+            return turnFailed
+        }
         return normalizedEventName
     }
 }

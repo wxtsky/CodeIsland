@@ -638,7 +638,11 @@ struct ConfigInstaller {
             format: .kiroAgent,
             events: defaultEvents(for: .kiroAgent)
         ),
-        // Cline — file-based hooks in ~/Documents/Cline/Hooks/<EventName>
+        // Cline — file-based hooks in ~/Documents/Cline/Hooks/<EventName>. The VS
+        // Code extension and Cline's SDK (the CLI, the desktop app) both run them;
+        // the SDK also looks in ~/.cline/hooks, so they go in this one place only,
+        // or each event would reach the island twice. The SDK runs TaskError and
+        // SessionShutdown; the extension, in v4, neither of them.
         CLIConfig(
             name: "Cline", source: "cline",
             configPath: "Documents/Cline/Hooks",
@@ -652,6 +656,8 @@ struct ConfigInstaller {
                 ("TaskResume",       5, true),
                 ("TaskCancel",       5, true),
                 ("TaskComplete",     5, true),
+                ("TaskError",        5, true),
+                ("SessionShutdown",  5, true),
                 ("PreCompact",       5, true),
             ]
         ),

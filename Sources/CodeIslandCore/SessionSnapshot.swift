@@ -215,7 +215,8 @@ public struct SessionSnapshot: Equatable, Sendable {
     /// until the next prompt. Set when AppState announces the turn's
     /// completion (`AttentionDecision.completion`). Transient.
     public var lastTurnFailed: Bool = false
-    /// Cline-specific: true after TaskComplete/TaskCancel until the next TaskStart/TaskResume.
+    /// Cline-specific: true after a task round ends (TaskComplete, TaskCancel, TaskError,
+    /// SessionShutdown) until the next TaskStart/TaskResume or prompt.
     /// Cline runs hooks asynchronously (background bridge), so events from prior tools can
     /// arrive after a TaskCancel and revive the session. This flag drops those stale events.
     public var taskRoundEnded: Bool = false
@@ -1424,9 +1425,9 @@ private func applyHookEvent(
 
     // Cline ships hooks via shell scripts that spawn the bridge in the background,
     // so events for the same session can arrive out of order. Once a task round
-    // ends (TaskComplete/TaskCancel), drop any in-flight tool events that race in
+    // ends (TaskRoundComplete), drop any in-flight tool events that race in
     // afterwards — they would otherwise revive the session into .processing/.running.
-    // The next TaskStart (SessionStart) or TaskResume (UserPromptSubmit) clears the flag.
+    // The next TaskStart, TaskResume or prompt (all UserPromptSubmit) clears the flag.
     if sessions[sessionId]?.source == "cline",
        sessions[sessionId]?.taskRoundEnded == true,
        eventName != "SessionStart",
@@ -1677,7 +1678,8 @@ private func applyHookEvent(
             sessions[sessionId]?.status = .processing
         }
     case "TaskRoundComplete":
-        sessions[sessionId]?.interrupted = (event.eventName == "TaskCancel")
+        // Cline's SessionShutdown follows a run the user stopped (with its TaskCancel).
+        sessions[sessionId]?.interrupted = (event.eventName == "TaskCancel" || event.eventName == "SessionShutdown")
         sessions[sessionId]?.status = .processing
         sessions[sessionId]?.currentTool = nil
         sessions[sessionId]?.toolDescription = nil

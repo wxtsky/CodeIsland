@@ -407,13 +407,32 @@ public struct HookIntake {
             }
         }
 
-        // Cline adaptation: sends hookName and taskId instead of hook_event_name and session_id.
+        // Cline adaptation: sends hookName and taskId instead of hook_event_name
+        // and session_id, in the extension's shape or the SDK's (ClineHookPayload).
         if sourceTag == "cline" {
             if Self.namesNoEvent(json), let name = Self.nonEmptyString(json["hookName"]) {
-                json["hook_event_name"] = name
+                json["hook_event_name"] = ClineHookPayload.eventName(forHookName: name)
             }
-            if json["session_id"] == nil, let taskId = Self.nonEmptyString(json["taskId"]) {
-                json["session_id"] = taskId
+            if json["session_id"] == nil {
+                let taskId = Self.nonEmptyString(json["taskId"])
+                if let session = ClineHookPayload.sessionId(in: json) {
+                    if ClineHookPayload.parentAgentId(in: json) == nil {
+                        // The session's own agent: one card for the session,
+                        // whatever task it is on.
+                        json["session_id"] = session
+                    } else {
+                        // A subagent: its conversation's card, filed under the
+                        // session's. As the session's own events, its end would
+                        // end the session's turn while the session still works.
+                        let child = taskId ?? Self.nonEmptyString(json["agent_id"]) ?? session
+                        json["session_id"] = child
+                        if child != session {
+                            json[DeclaredSubsession.parentKey] = session
+                        }
+                    }
+                } else if let taskId {
+                    json["session_id"] = taskId
+                }
             }
             // Cline structures tool info as flat fields inside preToolUse/postToolUse objects:
             // PreToolUse:  { preToolUse:  { toolName: "execute_command", parameters: { ... } } }
@@ -429,6 +448,21 @@ public struct HookIntake {
                           let toolName = Self.nonEmptyString(postToolUse["toolName"] as? String) {
                     json["tool_name"] = toolName
                 }
+            }
+            // UserPromptSubmit: { userPromptSubmit: { prompt: "…", attachments: [] } }
+            if json["prompt"] == nil,
+               let submit = json["userPromptSubmit"] as? [String: Any],
+               let prompt = Self.nonEmptyString(submit["prompt"]) {
+                let text = ClineHookPayload.displayPrompt(prompt)
+                if !text.isEmpty {
+                    json["prompt"] = text
+                }
+            }
+            // The SDK's finished run: { turn: { outputText: "…", status: "completed" } }
+            if json["last_assistant_message"] == nil,
+               let turn = json["turn"] as? [String: Any],
+               let reply = Self.nonEmptyString(turn["outputText"]) {
+                json["last_assistant_message"] = reply
             }
         }
 
@@ -489,10 +523,13 @@ public struct HookIntake {
             if resolvedTrackedPID != immediateParentPID {
                 json["_hook_ppid"] = immediateParentPID
             }
-            // Cline hooks are shell scripts spawned by a VSCode extension — the immediate
+            // Cline hooks are shell scripts that background the bridge — the immediate
             // parent is a transient shell, not a persistent agent process. Tracking this
             // short-lived PID as cliPid causes cleanupIdleSessions to detect it as dead
-            // within seconds and remove the session. Clear it so no PID is tracked.
+            // within seconds and remove the session. Clear it so no PID is tracked. Nor
+            // is anything above it the session's: the VS Code extension runs in VS Code,
+            // and the CLI's and desktop app's sessions run in Cline's Hub daemon, one
+            // process for all of them that outlives every client.
             if effectiveSource == "cline" {
                 json["_ppid"] = 0
             }

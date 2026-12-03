@@ -67,11 +67,18 @@ public enum EventNormalizer {
         // id of the session that ended (hermes_cli/lifecycle.py).
         case "on_session_finalize":   return "SessionEnd"
         case "on_session_reset":      return "SessionEnd"
-        // Cline (VSCode extension)
-        case "TaskStart":             return "SessionStart"
+        // Cline (its hook files' names; HookIntake maps the SDK's onto them).
+        // TaskStart runs before every run of a task, a follow-up's too (the
+        // extension from v4, the CLI): a new turn, not a new session. As
+        // SessionStart it rebuilt the card each turn, dropping what it showed.
+        case "TaskStart":             return "UserPromptSubmit"
         case "TaskResume":            return "UserPromptSubmit"
         case "TaskComplete":          return "TaskRoundComplete"
         case "TaskCancel":            return "TaskRoundComplete"
+        // A run that failed. The CLI runs SessionShutdown right after
+        // TaskCancel when the user stops a run.
+        case "TaskError":             return "TaskRoundComplete"
+        case "SessionShutdown":       return "TaskRoundComplete"
         default:                      return name
         }
     }
