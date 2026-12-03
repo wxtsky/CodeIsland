@@ -6209,7 +6209,7 @@ private struct Line: Shape {
 
 // MARK: - Shared Helpers
 
-private let cliIconFiles: [String: String] = [
+let cliIconFiles: [String: String] = [
     "claude": "claude",
     "codex": "codex",
     "gemini": "gemini",
