@@ -336,17 +336,28 @@ enum AgentProcessFinder {
         )
     }
 
-    static func findCodeBuddyPids(candidatePids: [pid_t]? = nil) -> [pid_t] {
+    /// CodeBuddy's IDE, and CodeBuddy Code: the npm package runs any of its
+    /// `bin/` launchers (`codebuddy`, `cbc`) under Node, and its `rust` build
+    /// runs a native binary from `@tencent-ai/codebuddy-rust-<platform>`.
+    static func findCodeBuddyPids(
+        candidatePids: [pid_t]? = nil,
+        executablePath: (pid_t) -> String? = { ProcessTable.executablePath(for: $0) },
+        arguments: (pid_t) -> [String]? = { ProcessTable.getProcessArgs($0) }
+    ) -> [pid_t] {
         findPids(
             matchingPathSubstrings: [
                 "/codebuddy.app/contents/macos/electron",
                 "/codebuddy.app/contents/frameworks/codebuddy helper",
+                "/@tencent-ai/codebuddy-rust",
             ],
             argSubstrings: [
-                "/@tencent-ai/codebuddy-code/bin/codebuddy",
+                "/@tencent-ai/codebuddy-code/bin/",
+                "/@tencent-ai/codebuddy-rust",
                 "/opt/homebrew/bin/codebuddy",
             ],
-            candidatePids: candidatePids
+            candidatePids: candidatePids,
+            executablePath: executablePath,
+            arguments: arguments
         )
     }
 
