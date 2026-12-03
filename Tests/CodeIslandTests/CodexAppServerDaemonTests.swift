@@ -211,6 +211,11 @@ final class CodexAppServerDaemonTests: XCTestCase {
             (cli, [cli, "review"]),
             // npm on a Node with process.execve, and an older Node's child.
             (npm, [npm, "--yolo"]),
+            // A server's name in a prompt, or as a folder.
+            (brew, ["codex", "fix the app-server crash"]),
+            (brew, ["codex", "--", "app-server"]),
+            (brew, ["codex", "-C", "app-server"]),
+            (brew, ["codex", "--cd", "mcp-server", "-m", "o3"]),
         ]
         for (path, argv) in clients {
             XCTAssertTrue(CLIProcessResolver.isCodexThreadClient(executablePath: path, arguments: argv),
@@ -226,6 +231,11 @@ final class CodexAppServerDaemonTests: XCTestCase {
             (brew, ["codex", "queue", "--session", "abc", "and then this"]),
             (brew, ["codex", "remote-control", "start"]),
             (brew, ["codex", "mcp-server"]),
+            // A server behind options other than `-c` pairs.
+            (brew, ["codex", "--profile", "work", "app-server", "--listen", "ws://127.0.0.1:4500"]),
+            (brew, ["codex", "-m", "o3", "mcp-server"]),
+            (brew, ["codex", "--config=model=\"o3\"", "exec-server"]),
+            (brew, ["codex", "-C", "/work/project", "--strict-config", "app-server"]),
             (brew, ["codex", "update"]),
             (brew, ["apply_patch", "*** Begin Patch"]),
             (brew, [brew, "--codex-run-as-apply-patch", "*** Begin Patch"]),
@@ -294,6 +304,8 @@ final class CodexAppServerDaemonTests: XCTestCase {
             70: Running(path: brew, argv: ["codex", "-C", project], cwd: "/Users/u", parent: 9),
             71: Running(path: brew, argv: ["codex", "--cd", "/work/other"], cwd: project, parent: 9),
             72: Running(path: brew, argv: ["codex", "--worktree"], cwd: project, parent: 9),
+            // An app-server an IDE started with a profile.
+            73: Running(path: brew, argv: ["codex", "--profile", "work", "app-server"], cwd: project, parent: 9),
         ]
         let found = AgentProcessFinder.findCodexThreadClientPids(
             inCwd: project,

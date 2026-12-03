@@ -620,8 +620,28 @@ public enum CLIProcessResolver {
               let program = arguments.first,
               (program as NSString).lastPathComponent == "codex" else { return false }
         if arguments.count > 1, arguments[1].hasPrefix("--codex-run-as-") { return false }
+        if runsCodexServer(arguments) { return false }
         guard let subcommand = codexSubcommand(arguments) else { return true }
         return !codexNonClientSubcommands.contains(subcommand)
+    }
+
+    /// The servers a `codex` can run, each never a thread's terminal side.
+    static let codexServerSubcommands: Set<String> = ["app-server", "mcp-server", "exec-server"]
+
+    /// Whether a `codex` runs one of ``codexServerSubcommands``, named
+    /// anywhere before `--`. ``codexSubcommand(_:)`` reads past `-c` pairs
+    /// only, so any other option in front hides it: `--profile p
+    /// app-server`, `-m o3 mcp-server`, `--config=k=v exec-server`. Telling
+    /// an option's value from a subcommand needs Codex's whole option table;
+    /// only `-C`/`--cd`'s, a folder that can bear such a name, is read past.
+    static func runsCodexServer(_ arguments: [String]) -> Bool {
+        var index = 1
+        while index < arguments.count, arguments[index] != "--" {
+            let argument = arguments[index]
+            if codexServerSubcommands.contains(argument) { return true }
+            index += argument == "-C" || argument == "--cd" ? 2 : 1
+        }
+        return false
     }
 
     /// The folder a `codex` launched in `launchFolder` runs its thread in,
