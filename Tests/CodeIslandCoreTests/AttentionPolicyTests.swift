@@ -26,7 +26,8 @@ final class AttentionPolicyTests: XCTestCase {
         heldElsewhere: Bool = false,
         error: PushSessionError? = nil,
         subagentTurn: Bool = false,
-        asking: Bool = false
+        asking: Bool = false,
+        waitingOnBackgroundWork: Bool = false
     ) -> AttentionMoment {
         .hookEvent(HookEventFacts(
             rawEventName: rawEventName,
@@ -35,7 +36,8 @@ final class AttentionPolicyTests: XCTestCase {
             heldElsewhere: heldElsewhere,
             turnError: error,
             subagentTurn: subagentTurn,
-            endedTurnAsking: asking
+            endedTurnAsking: asking,
+            waitingOnBackgroundWork: waitingOnBackgroundWork
         ))
     }
 
@@ -123,6 +125,11 @@ final class AttentionPolicyTests: XCTestCase {
             rule: "a Stop while folded subagents still work rings, but completes nothing",
             moment: hook("Stop"),
             expected: AttentionIntents(sound: "Stop")
+        ),
+        IntentRow(
+            rule: "a Stop waiting on background work emits no sound, completion, push, or follow-up",
+            moment: hook("Stop", waitingOnBackgroundWork: true),
+            expected: AttentionIntents()
         ),
         IntentRow(
             rule: "an IDE's final response completes the turn (its own cue has no sound)",

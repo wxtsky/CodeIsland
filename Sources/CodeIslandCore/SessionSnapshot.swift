@@ -1756,19 +1756,24 @@ private func applyHookEvent(
             effects.append(.removeSession(sessionId: sessionId))
             return effects
         }
-        // Detect ESC/Ctrl+C interruption
+        // Detect ESC/Ctrl+C or explicit Antigravity cancellation interruption
         let stopReason = event.rawJSON["stop_reason"] as? String ?? ""
         let wasInterrupted = (stopReason == "user" || stopReason == "interrupted")
             || HermesHookPayload.endsInterruptedTurn(event)
+            || AntigravityHookContract.stopWasInterrupted(event)
+        let waitingOnBackgroundWork = !wasInterrupted
+            && facts.turnError == nil
+            && AntigravityHookContract.stopWaitsOnBackgroundWork(event)
         let hasActiveSubagents = sessions[sessionId]?.subagents.values.contains {
             $0.status != .idle
         } == true
+        let keepsTurnActive = hasActiveSubagents || waitingOnBackgroundWork
         // Separate-mode Cursor Tasks have no agent_id, so merge later must see
         // this id as closed — otherwise a still-live IDE `_ppid` resuscitates them.
         // Only self-tombstone foldable Task cards (transcript parent ≠ session id),
         // never the parent chat — that would suppress late Permission UI and wipe
         // the IDE `_ppid` monitor after a normal turn Stop.
-        if !hasActiveSubagents,
+        if !keepsTurnActive,
            let source = sessions[sessionId]?.source,
            source == "cursor" || source == "cursor-cli",
            CursorSessionFolding.foldTarget(
@@ -1801,7 +1806,8 @@ private func applyHookEvent(
             if !alreadyShown {
                 sessions[sessionId]?.addRecentMessage(ChatMessage(isUser: false, text: msg))
             }
-        } else if sessions[sessionId]?.lastAssistantMessage == nil,
+        } else if !keepsTurnActive,
+                  sessions[sessionId]?.lastAssistantMessage == nil,
                   sessions[sessionId]?.recentMessages.last?.isUser == true {
             // No reply content from hook (e.g. CodeBuddy) -- add placeholder
             sessions[sessionId]?.addRecentMessage(ChatMessage(isUser: false, text: replyCompletePlaceholder))
@@ -1815,13 +1821,18 @@ private func applyHookEvent(
             }
         }
 
-        // Parent chat Stop while folded Tasks are still working — keep the card
-        // active and do not pop a premature completion (same as AfterAgentResponse).
-        if hasActiveSubagents {
+        // Parent chat Stop while folded Tasks or background commands are still
+        // working — keep the card active and do not pop a premature completion.
+        if keepsTurnActive {
+            if waitingOnBackgroundWork {
+                facts.waitingOnBackgroundWork = true
+            }
             if !isWaiting {
                 sessions[sessionId]?.status = .running
                 if sessions[sessionId]?.currentTool == nil {
-                    sessions[sessionId]?.currentTool = "Agent"
+                    sessions[sessionId]?.currentTool = hasActiveSubagents
+                        ? "Agent"
+                        : AntigravityHookContract.backgroundTaskLabel
                 }
             }
             // Do not latch `interrupted` onto a still-active parent+Task card.

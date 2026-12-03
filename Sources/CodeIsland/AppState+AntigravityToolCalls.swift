@@ -35,7 +35,12 @@ extension AppState {
     nonisolated static let antigravityToolCallSettleTime: TimeInterval = 3
 
     /// Keep the calls `PreToolUse` opened until a hook closes them.
-    func noteAntigravityToolCall(_ event: HookEvent, normalizedEventName: String, sessionId: String) {
+    func noteAntigravityToolCall(
+        _ event: HookEvent,
+        normalizedEventName: String,
+        sessionId: String,
+        endedTurn: Bool = true
+    ) {
         switch normalizedEventName {
         case "PreToolUse":
             guard let step = Self.antigravityStepIndex(of: event),
@@ -55,8 +60,20 @@ extension AppState {
             if antigravityPromptSteps[sessionId] == step {
                 antigravityPromptSteps.removeValue(forKey: sessionId)
             }
-        case "Stop", "SessionStart", "SessionEnd", "UserPromptSubmit":
+        case "SessionStart", "SessionEnd", "UserPromptSubmit":
             forgetAntigravityToolCalls(sessionId)
+        case "Stop":
+            if endedTurn {
+                forgetAntigravityToolCalls(sessionId)
+            } else if sessions[sessionId]?.status == .running,
+                      sessions[sessionId]?.currentTool == nil
+                          || sessions[sessionId]?.currentTool == AntigravityHookContract.backgroundTaskLabel,
+                      let openCall = antigravityOpenToolCalls[sessionId]?
+                          .sorted(by: { $0.key > $1.key })
+                          .first(where: { $0.value.tool != nil })?.value {
+                sessions[sessionId]?.currentTool = openCall.tool
+                sessions[sessionId]?.toolDescription = openCall.description
+            }
         default:
             break
         }
@@ -73,6 +90,8 @@ extension AppState {
         case "PreToolUse", "PostToolUse", "PostToolUseFailure":
             guard let step = Self.antigravityStepIndex(of: event) else { return false }
             return step != prompt
+        case "Stop":
+            return AntigravityHookContract.stopWaitsOnBackgroundWork(event)
         default:
             return false
         }

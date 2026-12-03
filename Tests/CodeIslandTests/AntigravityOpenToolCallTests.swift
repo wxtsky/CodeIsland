@@ -229,29 +229,66 @@ final class AntigravityOpenToolCallTests: XCTestCase {
         XCTAssertEqual(appState.antigravityPromptSteps[sessionId], 4)
     }
 
-    func testATurnsStopClosesItsCalls() async throws {
+    func testABackgroundCommandStopKeepsCallsOpenAndResumesToolLabel() async throws {
         let appState = appStateReadingNothing()
         let probe = StepReadProbe()
         appState.storeReaders.antigravitySteps = { path, steps in
             probe.record(path: path, steps: steps)
             return .init(statuses: [9: 2], lastStepIndex: 11)
         }
-        // A command sent to the background: the turn ends while it runs.
+        // A command sent to the background: the turn pauses while it runs.
         try openQuietToolCall(in: appState, step: 9)
-        appState.handleEvent(try agyEvent("Stop", step: nil, extra: ["fullyIdle": false]))
+        appState.handleEvent(try agyEvent("Stop", step: nil, extra: [
+            "fullyIdle": false,
+            "terminationReason": "NO_TOOL_CALL",
+            "error": "",
+        ]))
+        XCTAssertNotNil(appState.antigravityOpenToolCalls[sessionId]?[9])
+        XCTAssertEqual(appState.sessions[sessionId]?.status, .running)
+        XCTAssertEqual(appState.sessions[sessionId]?.currentTool, "run_command")
+
+        // An unrelated tool check runs and completes while the command keeps running.
+        appState.handleEvent(try agyEvent("PreToolUse", step: 10, tool: "manage_task", args: [:]))
+        appState.handleEvent(try agyEvent("PostToolUse", step: 10, tool: "manage_task", args: [:]))
+        appState.handleEvent(try agyEvent("Stop", step: nil, extra: [
+            "fullyIdle": false,
+            "terminationReason": "NO_TOOL_CALL",
+            "error": "",
+        ]))
+        XCTAssertEqual(appState.sessions[sessionId]?.status, .running)
+        XCTAssertEqual(appState.sessions[sessionId]?.currentTool, "run_command")
+        XCTAssertEqual(appState.sessions[sessionId]?.toolDescription, "touch /tmp/outside.txt")
+
+        // The background command stays monitored through cleanup ticks while running.
         appState.sessions[sessionId]?.lastActivity = Date().addingTimeInterval(-10)
-
         appState.checkAntigravityOpenToolCalls()
-        XCTAssertFalse(appState.antigravityStepReadsInFlight.contains(sessionId), "no read was started")
-        XCTAssertNil(appState.antigravityOpenToolCalls[sessionId])
-        XCTAssertEqual(appState.sessions[sessionId]?.status, .idle)
+        await waitUntil("the background command store read never landed") {
+            probe.calls == 1 && !appState.antigravityStepReadsInFlight.contains(self.sessionId)
+        }
+        XCTAssertEqual(appState.sessions[sessionId]?.status, .running)
 
-        // The command finishes: its PostToolUse, the model's word on it, Stop.
+        // The command finishes: its PostToolUse, the model's word on it, final Stop.
         appState.handleEvent(try agyEvent("PostToolUse", step: 9))
-        appState.handleEvent(try agyEvent("Stop", step: nil, extra: ["fullyIdle": true]))
+        appState.handleEvent(try agyEvent("Stop", step: nil, extra: [
+            "fullyIdle": true,
+            "terminationReason": "NO_TOOL_CALL",
+            "error": "",
+        ]))
         XCTAssertNil(appState.antigravityOpenToolCalls[sessionId])
         XCTAssertEqual(appState.sessions[sessionId]?.status, .idle)
-        XCTAssertEqual(probe.calls, 0)
+    }
+
+    func testACanceledStopClosesOpenCalls() throws {
+        let appState = appStateReadingNothing()
+        try openQuietToolCall(in: appState, step: 9)
+        appState.handleEvent(try agyEvent("Stop", step: nil, extra: [
+            "fullyIdle": false,
+            "terminationReason": "USER_CANCELED",
+            "error": "",
+        ]))
+        XCTAssertNil(appState.antigravityOpenToolCalls[sessionId])
+        XCTAssertEqual(appState.sessions[sessionId]?.status, .idle)
+        XCTAssertTrue(appState.sessions[sessionId]?.interrupted == true)
     }
 
     func testAHookThatLandsWhileTheStoreIsReadWins() async throws {
