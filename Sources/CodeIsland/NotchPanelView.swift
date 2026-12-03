@@ -6223,6 +6223,7 @@ private let cliIconFiles: [String: String] = [
     "copilot": "copilot",
     "qoder": "qoder",
     "qoder-cli": "qoder",
+    "qoder-cn": "qoder",
     "qoderwork": "qoder",
     "droid": "factory",
     "codebuddy": "codebuddy",

@@ -98,7 +98,7 @@ enum RemoteInstaller {
             return RemoteInstallResult(ok: false, message: "Install failed: \(configure.stderrSummary)")
         }
 
-        let summary = configure.stdoutSummary.isEmpty ? "Claude/Qoder/Codex/CodeBuddy/TRAE CLI/OpenCode remote hooks installed" : configure.stdoutSummary
+        let summary = configure.stdoutSummary.isEmpty ? "Claude/Qoder/Qoder CN/Codex/CodeBuddy/TRAE CLI/OpenCode remote hooks installed" : configure.stdoutSummary
         return RemoteInstallResult(ok: true, message: summary)
     }
 
@@ -966,17 +966,16 @@ def install_claude():
     # reached the non-interactive login shell this script runs in.
     return "Claude ok (" + _display_path(claude_root) + ")"
 
-def install_qoder():
-    qoder_root = home / ".qoder"
-    if not qoder_root.exists() and shutil.which("qodercli") is None and shutil.which("qoder") is None:
-        return "Qoder skipped"
+def install_qoder_hooks(qoder_root, cli_names, source, label):
+    if not qoder_root.exists() and all(shutil.which(name) is None for name in cli_names):
+        return label + " skipped"
 
     settings_path = qoder_root / "settings.json"
     data = ensure_json(settings_path)
     hooks = data.get("hooks") or {}
     remove_our_hooks(hooks)
 
-    cmd = command_for("qoder")
+    cmd = command_for(source)
     without_matcher = [{"hooks": [{"type": "command", "command": cmd, "timeout": 60}]}]
     with_matcher = [{"matcher": "*", "hooks": [{"type": "command", "command": cmd, "timeout": 60}]}]
     with_long_timeout = [{"matcher": "*", "hooks": [{"type": "command", "command": cmd, "timeout": 86400}]}]
@@ -993,7 +992,16 @@ def install_qoder():
     append_our_hooks(hooks, "PreCompact", precompact)
     data["hooks"] = hooks
     write_json(settings_path, data)
-    return "Qoder ok"
+    return label + " ok"
+
+def install_qoder():
+    return install_qoder_hooks(home / ".qoder", ("qodercli", "qoder"), "qoder", "Qoder")
+
+# Qoder CN: its CLI keeps its own root, ~/.qoder-cn, with the same hooks; they
+# report the shared `qoder-cli` source, as on this Mac (#289). Its documented
+# command is `qodercn`; npm installs `qoderclicn` next to it (1.1.17+).
+def install_qoder_cn():
+    return install_qoder_hooks(home / ".qoder-cn", ("qodercn", "qoderclicn"), "qoder-cli", "Qoder CN")
 
 # Hermes (Nous Research) is NOT a Claude Code fork. It reads shell hooks from
 # ~/.hermes/config.yaml under a `hooks:` MAP keyed by snake_case event names whose
@@ -1677,7 +1685,7 @@ def install_custom():
         results.append(name + " skipped (template not supported remotely)")
     return results
 
-parts = [install_claude(), install_qoder(), install_hermes(), install_codex(), install_codebuddy(), install_traecli(), install_opencode()] + install_custom()
+parts = [install_claude(), install_qoder(), install_qoder_cn(), install_hermes(), install_codex(), install_codebuddy(), install_traecli(), install_opencode()] + install_custom()
 print(" · ".join(parts))
 """
     }

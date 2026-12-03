@@ -114,6 +114,7 @@ struct TerminalActivator {
         "com.qoder.ide": "Qoder IDE",
         "com.qoder.app": "Qoder",
         "com.qodercn.app": "Qoder CN",
+        "com.aliyun.lingma.ide": "Qoder CN IDE",
         "com.factory.app": "Factory",
         "com.tencent.codebuddy": "CodeBuddy",
         "com.tencent.codebuddycn": "CodeBuddy CN",

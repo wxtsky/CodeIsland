@@ -792,7 +792,14 @@ public struct SessionSnapshot: Equatable, Sendable {
         case "traecn": return "TRAE CN"
         case "traecli": return "TRAE CLI"
         case "qoder": return termBundleId == "com.qoder.ide" ? "Qoder IDE" : "Qoder"
-        case "qoder-cli": return "Qoder CLI"
+        // Qoder CN's desktop app and IDE report the CLI's source, as their
+        // hooks share its ~/.qoder-cn root; the bundle id says which it is.
+        case "qoder-cli":
+            switch termBundleId {
+            case "com.aliyun.lingma.ide": return "Qoder CN IDE"
+            case "com.qodercn.app": return "Qoder CN"
+            default: return "Qoder CLI"
+            }
         case "qoderwork": return "QoderWork"
         case "droid": return "Factory"
         case "codebuddy": return "CodeBuddy"
@@ -870,6 +877,8 @@ public struct SessionSnapshot: Equatable, Sendable {
         // Qoder 国行 desktop is a separate install (`Qoder CN.app`) with its
         // own bundle id; its hooks live under ~/.qoder-cn.
         "com.qodercn.app": "Qoder CN",
+        // Qoder CN IDE (`Qoder CN IDE.app`, main binary `Qoder CN`, 1.42.2).
+        "com.aliyun.lingma.ide": "Qoder CN IDE",
         "com.factory.app": "Factory",
         "com.tencent.codebuddy": "CodeBuddy",
         // CodeBuddy CN (`CodeBuddy CN.app`, 4.12.4 Info.plist); the old id
@@ -913,6 +922,9 @@ public struct SessionSnapshot: Equatable, Sendable {
         // Qoder CN desktop hooks share the `qoder-cli` source with the
         // `qoderclicn` CLI (#289), matching their ~/.qoder-cn config root.
         "com.qodercn.app": "qoder-cli",
+        // Qoder CN IDE: its hooks are the ~/.qoder-cn ones too (product.json
+        // `dataFolderName` .qoder-cn).
+        "com.aliyun.lingma.ide": "qoder-cli",
         "com.factory.app": "droid",
         "com.tencent.codebuddy": "codebuddy",
         // CodeBuddy CN's agent fires the same ~/.codebuddy hooks as CodeBuddy;

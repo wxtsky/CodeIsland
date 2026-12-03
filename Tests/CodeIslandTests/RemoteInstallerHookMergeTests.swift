@@ -731,4 +731,50 @@ final class RemoteInstallerHookMergeTests: XCTestCase {
         process.waitUntilExit()
         return try JSONSerialization.jsonObject(with: out)
     }
+
+    /// Qoder CN's `qoderclicn` keeps its own root, ~/.qoder-cn, with the same
+    /// hooks as Qoder; the remote script only knew ~/.qoder. Its hooks report
+    /// `qoder-cli`, the source the Mac's own ~/.qoder-cn hooks use (#289).
+    func testQoderCNInstallsIntoItsOwnRootAndKeepsUserHooks() throws {
+        let userEntry: [String: Any] = [
+            "hooks": [["type": "command", "command": "echo qoder-cn-user-hook", "timeout": 5]],
+        ]
+        try writeJSON(["hooks": ["SessionStart": [userEntry]]], to: ".qoder-cn/settings.json")
+
+        let status = try runConfigureScript()
+        XCTAssertTrue(status.contains("Qoder CN ok"), status)
+
+        let hooks = try XCTUnwrap(try readJSON(".qoder-cn/settings.json")["hooks"] as? [String: Any])
+        let cmds = commands(in: try XCTUnwrap(hooks["SessionStart"] as? [[String: Any]]))
+        XCTAssertTrue(cmds.contains { $0.contains("qoder-cn-user-hook") }, "user hook was wiped: \(cmds)")
+        XCTAssertEqual(cmds.filter { $0.contains("CODEISLAND_SOURCE=qoder-cli") }.count, 1, "\(cmds)")
+        let permission = try XCTUnwrap(hooks["PermissionRequest"] as? [[String: Any]])
+        XCTAssertEqual((permission.first?["hooks"] as? [[String: Any]])?.first?["timeout"] as? Int, 86400)
+        // International Qoder is left alone.
+        XCTAssertFalse(fileExists(".qoder"))
+
+        // A reconnect replaces ours instead of adding another.
+        try runConfigureScript()
+        let again = try XCTUnwrap(try readJSON(".qoder-cn/settings.json")["hooks"] as? [String: Any])
+        let againCmds = commands(in: try XCTUnwrap(again["SessionStart"] as? [[String: Any]]))
+        XCTAssertEqual(againCmds.filter { $0.contains("CODEISLAND_SOURCE=qoder-cli") }.count, 1, "\(againCmds)")
+    }
+
+    /// `qodercn` is the command Qoder CLI CN documents; its npm package
+    /// (@qodercn-ai/qoderclicn 1.1.104) installs `qoderclicn` next to it.
+    func testQoderCNIsFoundByEitherCommandAndSkippedWithoutOne() throws {
+        let skipped = try runConfigureScript()
+        XCTAssertTrue(skipped.contains("Qoder CN skipped"), skipped)
+        XCTAssertFalse(fileExists(".qoder-cn"))
+
+        for command in ["qodercn", "qoderclicn"] {
+            try installFakeBinary(command)
+            let installed = try runConfigureScript()
+            XCTAssertTrue(installed.contains("Qoder CN ok"), "\(command): \(installed)")
+            XCTAssertTrue(fileExists(".qoder-cn/settings.json"), command)
+            try FileManager.default.removeItem(at: sandboxBin.appendingPathComponent(command))
+            try FileManager.default.removeItem(at: sandboxHome.appendingPathComponent(".qoder-cn"))
+        }
+    }
+
 }

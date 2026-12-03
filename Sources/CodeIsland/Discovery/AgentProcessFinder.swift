@@ -25,6 +25,15 @@ enum AgentProcessFinder {
         "/qoder ide.app/contents/",
     ]
 
+    /// Qoder CN's own apps, lowercased: the IDE (`Qoder CN IDE.app`, main
+    /// binary `Qoder CN`, com.aliyun.lingma.ide, 1.42.2) and the desktop app
+    /// (`Qoder CN.app`, com.qodercn.app, #403). Qoder CN's docs give
+    /// `Qoder CN.app/Contents/MacOS/Electron` as the IDE's path before the rename.
+    static let qoderCNAppBundlePrefixes = [
+        "/qoder cn ide.app/contents/",
+        "/qoder cn.app/contents/",
+    ]
+
     /// Is `executablePath` inside a Qoder IDE bundle, under either name?
     static func isQoderIDEBundlePath(_ executablePath: String) -> Bool {
         let path = executablePath.lowercased()
@@ -52,6 +61,10 @@ enum AgentProcessFinder {
         case "trae":       return path.contains("/trae.app/contents/")
         case "traecn":     return isTraeCNIDEBundlePath(path)
         case "qoder":      return isQoderIDEBundlePath(path)
+        // Qoder CN's desktop app and IDE report the CLI's `qoder-cli` source
+        // (their hooks share ~/.qoder-cn). Matched here only, never by the
+        // bridge's ancestry rule: a CLI in the IDE's terminal is not Qoder's.
+        case "qoder-cli":  return qoderCNAppBundlePrefixes.contains { path.contains($0) }
         // QoderWork desktop app (#249) — bundle id undocumented; the standard
         // /Applications/QoderWork.app layout is assumed, pending real-install
         // verification.
@@ -293,13 +306,18 @@ enum AgentProcessFinder {
     /// Both Qoder CLI builds: the international `qodercli` under ~/.qoder and the
     /// China build `qoderclicn` under ~/.qoder-cn. Same hook contract, one source
     /// (#289) — the CN binary is a separate build, so its own paths are needed.
-    private static func findQoderCliPids(candidatePids: [pid_t]? = nil) -> [pid_t] {
+    /// The China build's npm package is `@qodercn-ai/qoderclicn`.
+    static func findQoderCliPids(
+        candidatePids: [pid_t]? = nil,
+        executablePath: (pid_t) -> String? = { ProcessTable.executablePath(for: $0) },
+        arguments: (pid_t) -> [String]? = { ProcessTable.getProcessArgs($0) }
+    ) -> [pid_t] {
         findPids(
             matchingPathSubstrings: [
                 "/.qoder/bin/qodercli/",
                 "/@qoder-ai/qodercli",
                 "/.qoder-cn/bin/qoderclicn/",
-                "/@qoder-ai/qoderclicn",
+                "/@qodercn-ai/qoderclicn",
             ],
             argSubstrings: [
                 "/opt/homebrew/bin/qodercli",
@@ -308,8 +326,11 @@ enum AgentProcessFinder {
                 "/opt/homebrew/bin/qoderclicn",
                 "/usr/local/bin/qoderclicn",
                 "/.local/bin/qoderclicn",
+                "/@qodercn-ai/qoderclicn",
             ],
-            candidatePids: candidatePids
+            candidatePids: candidatePids,
+            executablePath: executablePath,
+            arguments: arguments
         )
     }
 
