@@ -930,7 +930,10 @@ public struct SessionSnapshot: Equatable, Sendable {
         "com.stepfun.app": "StepFun",
         // Step Code's desktop app (`StepCode.app`, 1.0.2 Info.plist).
         "com.stepfun.stepcode": "Step Code",
-        "com.openai.codex": "Codex",
+        // Codex's desktop app has been the ChatGPT app since 2026-07-09, still
+        // com.openai.codex. The ChatGPT app before it is now ChatGPT Classic
+        // (com.openai.chat), which runs no Codex and stays unmapped.
+        "com.openai.codex": "ChatGPT",
         "ai.opencode.desktop": "OpenCode",
         // OpenCode's Beta and Dev channels install beside the stable app,
         // each with a bundle id of its own.

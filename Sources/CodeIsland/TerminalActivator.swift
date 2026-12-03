@@ -120,7 +120,8 @@ struct TerminalActivator {
     /// When termBundleId matches, bring that app to front;
     /// otherwise fall through to terminal tab-matching.
     static let nativeAppBundles: [String: String] = [
-        "com.openai.codex": "Codex",
+        // Codex's desktop app, named ChatGPT since 2026-07-09.
+        "com.openai.codex": "ChatGPT",
         GeminiDesktop.bundleID: "Gemini",
         // Google Antigravity's agent app and, since Antigravity 2.0, its editor.
         "com.google.antigravity": "Antigravity",

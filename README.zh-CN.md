@@ -231,9 +231,9 @@ companion 源码就在本仓库的 `ios/CodeIslandCompanion` 和 `apple-companio
 
 Codex 不会执行没审核过的 hook。安装后启动 Codex，它会提示 `1 hook needs review before it can run.`，运行 `/hooks`，审核并信任 CodeIsland 的条目即可。审核之前 Codex 会静默忽略这些 hook，不报任何错，看起来就像 CodeIsland 不支持 Codex。Codex 会在 `~/.codex/config.toml` 的 `[hooks.state]` 里为每个已信任的 hook 记录内容哈希，所以 CodeIsland 更新后如果改写了 `~/.codex/hooks.json`，需要再审核一次。
 
-Codex 自动审查（Auto Review）仍由 Codex 处理。某一轮使用自动审查时，CodeIsland 会把它的权限请求交还给 Codex，不代替它批准或拒绝。审查方取自本地 rollout 中该轮的 `turn_context`，因此在 Codex 桌面端权限菜单里的选择同样生效；读不到时再看 `config.toml` 里的 `approvals_reviewer`。设为人工审批的轮次和提问仍在刘海里处理。
+Codex 自动审查（Auto Review）仍由 Codex 处理。某一轮使用自动审查时，CodeIsland 会把它的权限请求交还给 Codex，不代替它批准或拒绝。审查方取自本地 rollout 中该轮的 `turn_context`，因此在 ChatGPT 应用（Codex 的桌面端）权限菜单里的选择同样生效；读不到时再看 `config.toml` 里的 `approvals_reviewer`。设为人工审批的轮次和提问仍在刘海里处理。
 
-Codex 桌面端计划模式的提问走的是它自己的连接，刘海接不进去。想在刘海里回答，需要让桌面端改用 Codex 的本机共享 app-server：给两个应用都设置 `CODEX_APP_SERVER_USE_LOCAL_DAEMON=1`（比如运行 `launchctl setenv CODEX_APP_SERVER_USE_LOCAL_DAEMON 1`，注销前一直有效，`launchctl unsetenv` 可撤销），两边用同一个 `CODEX_HOME`，然后退出并重新打开 Codex 桌面端和 CodeIsland。这是 Codex 桌面端自己的开关，不是公开的设置项，Codex 更新后可能会变。重开之后发起的回合，提问会同时出现在两边，先在哪边回答就以哪边为准。
+ChatGPT 应用（Codex 的桌面端，2026 年 7 月前叫 Codex Desktop）计划模式的提问走的是它自己的连接，刘海接不进去。想在刘海里回答，需要让它改用 Codex 的本机共享 app-server：给两个应用都设置 `CODEX_APP_SERVER_USE_LOCAL_DAEMON=1`（比如运行 `launchctl setenv CODEX_APP_SERVER_USE_LOCAL_DAEMON 1`，注销前一直有效，`launchctl unsetenv` 可撤销），两边用同一个 `CODEX_HOME`，然后退出并重新打开 ChatGPT 和 CodeIsland。这是该应用自己的开关，不是公开的设置项，应用更新后可能会变。重开之后发起的回合，提问会同时出现在两边，先在哪边回答就以哪边为准。
 
 Codex 回合进行中、且没有工具在运行时，收起状态的刘海会显示 Agent 最新的公开输出。隐藏推理、加密内容、工具结果和内部子 Agent 消息永远不会显示。
 
