@@ -660,8 +660,10 @@ final class L10n: ObservableObject {
         "open_path": "Open",
         "copy_session_id": "Copy session ID",
 
-        // Cursor external question wait (#265)
-        "cursor_question_answer_hint": "Answer in Cursor to continue",
+        // A question Cursor asked in its own UI (#265): Cursor's app, Grok
+        // Build's since 2026-11-30, or Cursor CLI in its terminal
+        "cursor_question_answer_hint": "Answer in Grok Build (Cursor) to continue",
+        "cursor_cli_question_answer_hint": "Answer in Cursor CLI to continue",
         "next_step_answer_hint": "Answer in Claude Desktop to continue",
 
         // Session grouping
@@ -1298,8 +1300,10 @@ final class L10n: ObservableObject {
         "open_path": "Öffnen",
         "copy_session_id": "Sitzungs-ID kopieren",
 
-        // Cursor external question wait (#265)
-        "cursor_question_answer_hint": "Zum Fortfahren in Cursor antworten",
+        // A question Cursor asked in its own UI (#265): Cursor's app, Grok
+        // Build's since 2026-11-30, or Cursor CLI in its terminal
+        "cursor_question_answer_hint": "Zum Fortfahren in Grok Build (Cursor) antworten",
+        "cursor_cli_question_answer_hint": "Zum Fortfahren in Cursor CLI antworten",
         "next_step_answer_hint": "Zum Fortfahren in Claude Desktop antworten",
 
         // Session grouping
@@ -1936,8 +1940,10 @@ final class L10n: ObservableObject {
         "open_path": "打开",
         "copy_session_id": "复制会话 ID",
 
-        // Cursor external question wait (#265)
-        "cursor_question_answer_hint": "请在 Cursor 中回答后继续",
+        // A question Cursor asked in its own UI (#265): Cursor's app, Grok
+        // Build's since 2026-11-30, or Cursor CLI in its terminal
+        "cursor_question_answer_hint": "请在 Grok Build (Cursor) 中回答后继续",
+        "cursor_cli_question_answer_hint": "请在 Cursor CLI 中回答后继续",
         "next_step_answer_hint": "请在 Claude Desktop 中回答后继续",
 
         // Session grouping
@@ -2574,8 +2580,10 @@ final class L10n: ObservableObject {
         "open_path": "開啟",
         "copy_session_id": "複製會話 ID",
 
-        // Cursor external question wait (#265)
-        "cursor_question_answer_hint": "請在 Cursor 中回答後繼續",
+        // A question Cursor asked in its own UI (#265): Cursor's app, Grok
+        // Build's since 2026-11-30, or Cursor CLI in its terminal
+        "cursor_question_answer_hint": "請在 Grok Build (Cursor) 中回答後繼續",
+        "cursor_cli_question_answer_hint": "請在 Cursor CLI 中回答後繼續",
         "next_step_answer_hint": "請在 Claude Desktop 中回答後繼續",
 
         // Session grouping
@@ -3212,8 +3220,10 @@ final class L10n: ObservableObject {
         "open_path": "開く",
         "copy_session_id": "セッション ID をコピー",
 
-        // Cursor external question wait (#265)
-        "cursor_question_answer_hint": "続行するには Cursor で回答してください",
+        // A question Cursor asked in its own UI (#265): Cursor's app, Grok
+        // Build's since 2026-11-30, or Cursor CLI in its terminal
+        "cursor_question_answer_hint": "続行するには Grok Build (Cursor) で回答してください",
+        "cursor_cli_question_answer_hint": "続行するには Cursor CLI で回答してください",
         "next_step_answer_hint": "続行するには Claude Desktop で回答してください",
 
         // Session grouping
@@ -3850,8 +3860,10 @@ final class L10n: ObservableObject {
         "open_path": "열기",
         "copy_session_id": "세션 ID 복사",
 
-        // Cursor external question wait (#265)
-        "cursor_question_answer_hint": "계속하려면 Cursor에서 답변하세요",
+        // A question Cursor asked in its own UI (#265): Cursor's app, Grok
+        // Build's since 2026-11-30, or Cursor CLI in its terminal
+        "cursor_question_answer_hint": "계속하려면 Grok Build (Cursor)에서 답변하세요",
+        "cursor_cli_question_answer_hint": "계속하려면 Cursor CLI에서 답변하세요",
         "next_step_answer_hint": "계속하려면 Claude Desktop에서 답변하세요",
 
         // Session grouping
@@ -4488,8 +4500,10 @@ final class L10n: ObservableObject {
         "open_path": "Aç",
         "copy_session_id": "Oturum ID Kopyala",
 
-        // Cursor external question wait (#265)
-        "cursor_question_answer_hint": "Devam etmek için Cursor'da yanıtlayın",
+        // A question Cursor asked in its own UI (#265): Cursor's app, Grok
+        // Build's since 2026-11-30, or Cursor CLI in its terminal
+        "cursor_question_answer_hint": "Devam etmek için Grok Build (Cursor) uygulamasında yanıtlayın",
+        "cursor_cli_question_answer_hint": "Devam etmek için Cursor CLI'da yanıtlayın",
         "next_step_answer_hint": "Devam etmek için Claude Desktop'ta yanıtlayın",
 
         // Session grouping

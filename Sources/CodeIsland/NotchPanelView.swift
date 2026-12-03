@@ -5300,7 +5300,8 @@ private struct SessionCard: View, Equatable {
 
     /// Cursor asked a question in its own UI (#265). There is no hook
     /// channel to answer from here, so show the question plus a hint
-    /// instead of an endless "thinking" indicator.
+    /// instead of an endless "thinking" indicator. The hint names where to
+    /// answer: Grok Build (Cursor)'s app, or Cursor CLI.
     private var cursorQuestionBlock: some View {
         VStack(alignment: .leading, spacing: 3) {
             if let question = session.cursorPendingQuestion, !question.isEmpty {
@@ -5315,7 +5316,7 @@ private struct SessionCard: View, Equatable {
                         .truncationMode(.tail)
                 }
             }
-            Text(L10n.shared["cursor_question_answer_hint"])
+            Text(L10n.shared[CursorQuestionHint.l10nKey(forSource: session.source)])
                 .font(.system(size: max(10, fontSize - 1), design: .monospaced))
                 .foregroundStyle(SessionCardStatus.needsYou.color.opacity(0.85))
         }
