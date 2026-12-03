@@ -418,6 +418,12 @@ public struct SessionSnapshot: Equatable, Sendable {
             "codebuddy cn": "codybuddycn",
             "step-fun": "stepfun",
             "step fun": "stepfun",
+            // Step Code (stepfun-ai/Step-Code), StepFun's coding agent: its
+            // sessions keep the `stepfun` source. Not a bare "step".
+            "stepcode": "stepfun",
+            "step-code": "stepfun",
+            "step_code": "stepfun",
+            "step code": "stepfun",
             "trae-cn": "traecn",
             "trae_cn": "traecn",
             "trae cn": "traecn",
@@ -562,7 +568,7 @@ public struct SessionSnapshot: Equatable, Sendable {
     static let agentMetadataDirNames: Set<String> = [
         ".claude", ".cursor", ".codex", ".gemini", ".qoder", ".qoder-cn", ".qoderwork",
         ".trae", ".trae-cn", ".kiro", ".copilot", ".factory", ".codebuddy",
-        ".codybuddycn", ".codebuddycn", ".stepfun", ".workbuddy", ".workbuddy-ai", ".hermes", ".kimi", ".kimi-code",
+        ".codybuddycn", ".codebuddycn", ".stepfun", ".stepcode", ".workbuddy", ".workbuddy-ai", ".hermes", ".kimi", ".kimi-code",
         ".grok", ".pi", ".omp", ".qwen", ".zcode", ".openclaw", ".codeisland",
     ]
 
@@ -804,7 +810,7 @@ public struct SessionSnapshot: Equatable, Sendable {
         case "droid": return "Factory"
         case "codebuddy": return "CodeBuddy"
         case "codybuddycn": return "CodeBuddy CN"
-        case "stepfun": return "StepFun"
+        case "stepfun": return "Step Code"
         case "opencode": return "OpenCode"
         case "mimo": return "MiMo"
         case "antigravity": return "AntiGravity"
@@ -888,6 +894,8 @@ public struct SessionSnapshot: Equatable, Sendable {
         "com.tencent.codebuddycn": "CodeBuddy CN",
         "com.tencent.codebuddy.cn": "CodeBuddy CN",
         "com.stepfun.app": "StepFun",
+        // Step Code's desktop app (`StepCode.app`, 1.0.2 Info.plist).
+        "com.stepfun.stepcode": "Step Code",
         "com.openai.codex": "Codex",
         "ai.opencode.desktop": "OpenCode",
         // WorkBuddy (workbuddy.cn) and WorkBuddy AI (workbuddy.ai) are separate
@@ -935,6 +943,7 @@ public struct SessionSnapshot: Equatable, Sendable {
         "com.tencent.codebuddycn": "codybuddycn",
         "com.tencent.codebuddy.cn": "codybuddycn",
         "com.stepfun.app": "stepfun",
+        "com.stepfun.stepcode": "stepfun",
         "com.openai.codex": "codex",
         "ai.opencode.desktop": "opencode",
         // Both WorkBuddy editions run the agent in the app and report `workbuddy`.

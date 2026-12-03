@@ -6002,7 +6002,7 @@ private struct TerminalBadge: View {
         "droid": "com.factory.app",
         "codebuddy": "com.tencent.codebuddy",
         "codybuddycn": "com.tencent.codebuddycn",
-        "stepfun": "com.stepfun.app",
+        "stepfun": "com.stepfun.stepcode",
         "codex": "com.openai.codex",
         "opencode": "ai.opencode.desktop",
         "aiwork": "com.alipay.dtcoder.ide",

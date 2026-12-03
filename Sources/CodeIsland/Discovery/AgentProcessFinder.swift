@@ -75,7 +75,8 @@ enum AgentProcessFinder {
         // Only CodeBuddy CN's own bundle: the international `CodeBuddy.app`
         // kept CN sessions alive and was matched as their process.
         case "codybuddycn": return isCodeBuddyCNBundlePath(path)
-        case "stepfun":    return path.contains("/stepfun.app/contents/")
+        // Step Code's desktop app; `StepFun.app` is the old entry's guess.
+        case "stepfun":    return path.contains("/stepcode.app/contents/") || path.contains("/stepfun.app/contents/")
         case "codex":      return isCodexExecutablePath(executable)
         case "opencode":   return path.contains("/opencode.app/contents/")
         // Xiaomi MiMo desktop runs MiMo Code inside its own main process.
@@ -416,17 +417,29 @@ enum AgentProcessFinder {
         )
     }
 
-    private static func findStepFunPids(candidatePids: [pid_t]? = nil) -> [pid_t] {
+    /// Step Code: the CLI, one binary at `~/.stepcode/bin/step` (install.sh),
+    /// and the desktop app (`StepCode.app`, main binary `StepCode`). Not the
+    /// rest of ~/.stepcode: its agent/bin holds the rg and fd the agent runs.
+    /// The StepFun paths are the old entry's.
+    static func findStepFunPids(
+        candidatePids: [pid_t]? = nil,
+        executablePath: (pid_t) -> String? = { ProcessTable.executablePath(for: $0) },
+        arguments: (pid_t) -> [String]? = { ProcessTable.getProcessArgs($0) }
+    ) -> [pid_t] {
         findPids(
             matchingPathSubstrings: [
+                "/stepcode.app/contents/macos/stepcode",
                 "/stepfun.app/contents/macos/stepfun",
                 "/.stepfun/",
             ],
+            pathSuffixes: ["/.stepcode/bin/step"],
             argSubstrings: [
                 "/opt/homebrew/bin/stepfun",
                 "/.stepfun/",
             ],
-            candidatePids: candidatePids
+            candidatePids: candidatePids,
+            executablePath: executablePath,
+            arguments: arguments
         )
     }
 

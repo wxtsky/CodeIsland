@@ -86,7 +86,9 @@ struct TerminalActivator {
         "droid": "com.factory.app",
         "codebuddy": "com.tencent.codebuddy",
         "codybuddycn": "com.tencent.codebuddycn",
-        "stepfun": "com.stepfun.app",
+        // Step Code is left out, as Codex is: its `step` CLI runs in
+        // terminals, and a running StepCode.app must not take their jumps.
+        // Its desktop sessions carry the app's bundle id (nativeAppBundles).
         "opencode": "ai.opencode.desktop",
         "workbuddy": "com.tencent.workbuddy.mac",
         // AiWork GUI only. `aiwork-cli` is deliberately absent: a TUI session runs
@@ -96,11 +98,13 @@ struct TerminalActivator {
     ]
 
     /// The source's desktop app for a caller with no session to route, such as
-    /// Buddy's focus button when no card of that agent exists. Codex is kept
-    /// out of the map above so a running Codex.app can't steal a CLI session's
-    /// jump; with no session there is no jump to steal.
+    /// Buddy's focus button when no card of that agent exists. Codex and Step
+    /// Code are kept out of the map above so a running Codex.app or
+    /// StepCode.app can't steal a CLI session's jump; with no session there is
+    /// no jump to steal.
     static func desktopAppBundleId(forSource source: String) -> String? {
         if source == "dsh" { return deepSeekHarnessBundleId }
+        if source == "stepfun" { return "com.stepfun.stepcode" }
         return sourceToNativeAppBundleId[source] ?? (source == "codex" ? AppState.codexAppBundleId : nil)
     }
 
@@ -123,6 +127,7 @@ struct TerminalActivator {
         "com.tencent.codebuddycn": "CodeBuddy CN",
         "com.tencent.codebuddy.cn": "CodeBuddy CN",
         "com.stepfun.app": "StepFun",
+        "com.stepfun.stepcode": "Step Code",
         "ai.opencode.desktop": "OpenCode",
         "com.tencent.workbuddy.mac": "WorkBuddy",
         "com.workbuddy.workbuddy-ai": "WorkBuddy AI",

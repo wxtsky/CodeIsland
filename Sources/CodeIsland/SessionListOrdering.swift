@@ -252,7 +252,7 @@ enum SessionListGrouping {
         ("droid", "Factory"),
         ("codebuddy", "CodeBuddy"),
         ("codybuddycn", "CodeBuddy CN"),
-        ("stepfun", "StepFun"),
+        ("stepfun", "Step Code"),
         ("workbuddy", "WorkBuddy"),
         ("hermes", "Hermes"),
         ("openclaw", "OpenClaw"),

@@ -1786,7 +1786,7 @@ private struct MascotsPage: View {
         ("Droid", "droid", "Factory", Color(red: 0.835, green: 0.416, blue: 0.149)),
         ("Buddy", "codebuddy", "CodeBuddy", Color(red: 0.424, green: 0.302, blue: 1.0)),
         ("BuddyCN", "codybuddycn", "CodeBuddy CN", Color(red: 0.424, green: 0.302, blue: 1.0)),
-        ("StepFun", "stepfun", "StepFun", Color(red: 0.424, green: 0.302, blue: 1.0)),
+        ("StepFun", "stepfun", "Step Code", Color(red: 0.424, green: 0.302, blue: 1.0)),
         ("AntiGravity", "antigravity", "AntiGravity", Color(red: 0.424, green: 0.302, blue: 1.0)),
         ("WorkBuddy", "workbuddy", "WorkBuddy", Color(red: 0.004, green: 0.784, blue: 0.525)),
         ("Hermes", "hermes", "Hermes", Color(red: 0.424, green: 0.302, blue: 1.0)),

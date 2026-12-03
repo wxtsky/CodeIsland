@@ -152,6 +152,15 @@ public enum CLIProcessResolver {
                 || lowercasedPath.contains("/@minimax-ai/code/")
         case "mimo":
             return isMimoCLIPath(lowercasedPath)
+        case "stepfun":
+            // Step Code: the CLI is `~/.stepcode/bin/step` (its install.sh),
+            // the desktop app `StepCode.app`. Not the rest of ~/.stepcode:
+            // its agent/bin holds the rg and fd the agent runs. The generic
+            // `/stepfun` rule is the old StepFun entry's.
+            return lowercasedPath.contains("/stepcode.app/contents/")
+                || lowercasedPath.hasSuffix("/.stepcode/bin/step")
+                || lowercasedPath.contains("/.stepcode/bin/step ")
+                || lowercasedPath.contains("/stepfun")
         case "pi":
             // pi and Oh My Pi by name: as a substring, "/pi" is also pinentry,
             // pip, pico, and every program under a home folder like /Users/pierre.
