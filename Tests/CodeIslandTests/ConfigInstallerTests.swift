@@ -533,6 +533,64 @@ final class ConfigInstallerTests: XCTestCase {
         XCTAssertTrue(cleaned.contains("default_model"))
     }
 
+    /// Our table ends at its last key = value line: a note the user wrote
+    /// after it is theirs and stays, with the spacing around it.
+    func testRemoveKimiHooksKeepsTheUsersNoteAfterOurTable() {
+        let toml = """
+        default_model = "kimi-k2-5"
+
+        [[hooks]]
+        event = "Stop"
+        command = "/Users/test/.codeisland/codeisland-bridge --source kimi"
+        timeout = 5
+
+        # The MCP server below needs the VPN.
+        [[mcpServers]]
+        name = "test"
+
+        [[hooks]]
+        event = "SessionEnd"
+        command = "/Users/test/.codeisland/codeisland-bridge --source kimi"
+        timeout = 5
+        # Last edited by hand.
+        """
+
+        XCTAssertEqual(ConfigInstaller.removeKimiHooks(from: toml), """
+        default_model = "kimi-k2-5"
+
+        # The MCP server below needs the VPN.
+        [[mcpServers]]
+        name = "test"
+        # Last edited by hand.
+        """)
+    }
+
+    /// Installing again leaves the user's lines as they were, ours once.
+    func testReinstallingKimiHooksKeepsTheUsersLines() throws {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("kimi-note-\(UUID().uuidString)")
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+        let path = dir.appendingPathComponent("config.toml").path
+        let mine = "default_model = \"kimi-k2-5\"\n\n[[mcpServers]]\nname = \"test\"\n"
+        fm.createFile(atPath: path, contents: Data(mine.utf8))
+        let cli = CLIConfig(
+            name: "Kimi Code CLI", source: "kimi", configPath: path, configKey: "hooks",
+            format: .kimi, events: ConfigInstaller.defaultEvents(for: .kimi)
+        )
+        XCTAssertTrue(ConfigInstaller.installKimiHooks(cli: cli, fm: fm))
+        let note = "\n# Last edited by hand.\n"
+        try (String(contentsOfFile: path, encoding: .utf8) + note).write(toFile: path, atomically: true, encoding: .utf8)
+        XCTAssertTrue(ConfigInstaller.installKimiHooks(cli: cli, fm: fm))
+        XCTAssertTrue(ConfigInstaller.installKimiHooks(cli: cli, fm: fm))
+
+        let contents = try String(contentsOfFile: path, encoding: .utf8)
+        XCTAssertTrue(contents.hasPrefix(mine + "\n# Last edited by hand.\n\n[[hooks]]"), contents)
+        XCTAssertEqual(contents.components(separatedBy: "[[hooks]]").count - 1, ConfigInstaller.kimiEvents(for: cli).count)
+        ConfigInstaller.uninstallHooks(cli: cli, fm: fm)
+        XCTAssertEqual(try String(contentsOfFile: path, encoding: .utf8), mine + "\n# Last edited by hand.")
+    }
+
     func testContentsContainsKimiHookDetectsInstalledEvent() {
         let toml = """
         [[hooks]]

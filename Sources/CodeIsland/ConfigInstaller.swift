@@ -3256,33 +3256,39 @@ struct ConfigInstaller {
         return fm.createFile(atPath: path, contents: contents.data(using: .utf8))
     }
 
+    /// `contents` without CodeIsland's `[[hooks]]` tables. A table runs from
+    /// its header to its last `key = value` line: a comment or blank line
+    /// after that is the user's and stays (it used to go with our table, on
+    /// every install and repair pass). The blank line install puts before
+    /// each of our tables goes with it.
     static func removeKimiHooks(from contents: String) -> String {
         let lines = contents.components(separatedBy: "\n")
         var result: [String] = []
         var i = 0
         while i < lines.count {
             let line = lines[i]
-            if line.trimmingCharacters(in: .whitespaces) == "[[hooks]]" {
-                var blockLines: [String] = [line]
-                var j = i + 1
-                while j < lines.count {
-                    let nextLine = lines[j]
-                    let trimmed = nextLine.trimmingCharacters(in: .whitespaces)
-                    if trimmed.hasPrefix("[[") || trimmed.hasPrefix("[") {
-                        break
-                    }
-                    blockLines.append(nextLine)
-                    j += 1
-                }
-                let blockText = blockLines.joined(separator: "\n")
-                if !blockText.contains("codeisland-bridge") {
-                    result.append(contentsOf: blockLines)
-                }
-                i = j
-            } else {
+            guard line.trimmingCharacters(in: .whitespaces) == "[[hooks]]" else {
                 result.append(line)
                 i += 1
+                continue
             }
+            var end = i
+            var j = i + 1
+            while j < lines.count {
+                let trimmed = lines[j].trimmingCharacters(in: .whitespaces)
+                if trimmed.hasPrefix("[") { break }
+                if !trimmed.isEmpty && !trimmed.hasPrefix("#") { end = j }
+                j += 1
+            }
+            let table = lines[i...end]
+            if table.contains(where: { $0.contains("codeisland-bridge") }) {
+                if let last = result.last, last.trimmingCharacters(in: .whitespaces).isEmpty {
+                    result.removeLast()
+                }
+            } else {
+                result.append(contentsOf: table)
+            }
+            i = end + 1
         }
         // Trim trailing blank lines
         while let last = result.last, last.trimmingCharacters(in: .whitespaces).isEmpty {
