@@ -17,6 +17,14 @@ enum NotchHeightMode: String, CaseIterable {
     case custom = "custom"
 }
 
+enum DockEdge: String, CaseIterable, Equatable {
+    case top = "top"
+    case right = "right"
+    case left = "left"
+
+    var isSide: Bool { self != .top }
+}
+
 enum SettingsKey {
     // Language
     static let appLanguage = "appLanguage"                 // "system", "en", "zh", "zh-Hant", "de", "ja", "ko", "tr"
@@ -24,6 +32,10 @@ enum SettingsKey {
     // General - System
     static let launchAtLogin = "launchAtLogin"
     static let displayChoice = "displayChoice"             // "auto", "display:<UUID>" (DisplayChoice)
+    static let dockEdge = "dockEdge"                       // "top", "right", "left" (DockEdge)
+    static let sideVerticalPosition = "sideVerticalPosition" // 0.0 (top) ... 1.0 (bottom)
+    static let sidePanelWidth = "sidePanelWidth"
+    static let sidePanelHeight = "sidePanelHeight"
     static let allowHorizontalDrag = "allowHorizontalDrag"
     static let avoidMenuBarIcons = "avoidMenuBarIcons"
     static let panelHorizontalOffset = "panelHorizontalOffset"
@@ -182,6 +194,10 @@ enum SettingsKey {
 
 struct SettingsDefaults {
     static let displayChoice = "auto"
+    static let dockEdge = DockEdge.top.rawValue
+    static let sideVerticalPosition = 0.25
+    static let sidePanelWidth = 300.0
+    static let sidePanelHeight = 420.0
     static let allowHorizontalDrag = false
     static let avoidMenuBarIcons = true  // #219: dodge Bartender & friends on external screens
     static let panelHorizontalOffset = 0.0
@@ -297,6 +313,10 @@ class SettingsManager {
     private init() {
         defaults.register(defaults: [
             SettingsKey.displayChoice: SettingsDefaults.displayChoice,
+            SettingsKey.dockEdge: SettingsDefaults.dockEdge,
+            SettingsKey.sideVerticalPosition: SettingsDefaults.sideVerticalPosition,
+            SettingsKey.sidePanelWidth: SettingsDefaults.sidePanelWidth,
+            SettingsKey.sidePanelHeight: SettingsDefaults.sidePanelHeight,
             SettingsKey.allowHorizontalDrag: SettingsDefaults.allowHorizontalDrag,
             SettingsKey.avoidMenuBarIcons: SettingsDefaults.avoidMenuBarIcons,
             SettingsKey.panelHorizontalOffset: SettingsDefaults.panelHorizontalOffset,
@@ -409,6 +429,51 @@ class SettingsManager {
     var displayChoice: String {
         get { defaults.string(forKey: SettingsKey.displayChoice) ?? SettingsDefaults.displayChoice }
         set { defaults.set(newValue, forKey: SettingsKey.displayChoice) }
+    }
+
+    var dockEdge: DockEdge {
+        get { DockEdge(rawValue: defaults.string(forKey: SettingsKey.dockEdge) ?? SettingsDefaults.dockEdge) ?? .top }
+        set { defaults.set(newValue.rawValue, forKey: SettingsKey.dockEdge) }
+    }
+
+    var sideVerticalPosition: Double {
+        get {
+            let raw = defaults.object(forKey: SettingsKey.sideVerticalPosition) as? Double ?? SettingsDefaults.sideVerticalPosition
+            guard raw.isFinite else { return SettingsDefaults.sideVerticalPosition }
+            return min(max(raw, 0.0), 1.0)
+        }
+        set {
+            let clamped = newValue.isFinite ? min(max(newValue, 0.0), 1.0) : SettingsDefaults.sideVerticalPosition
+            defaults.set(clamped, forKey: SettingsKey.sideVerticalPosition)
+        }
+    }
+
+    var sidePanelWidth: Double {
+        get {
+            let raw = defaults.object(forKey: SettingsKey.sidePanelWidth) as? Double ?? SettingsDefaults.sidePanelWidth
+            guard raw.isFinite else { return SettingsDefaults.sidePanelWidth }
+            return min(max(raw, Double(SideDockLayout.sideExpandedMinWidth)), Double(SideDockLayout.sideExpandedMaxWidth))
+        }
+        set {
+            let clamped = newValue.isFinite
+                ? min(max(newValue, Double(SideDockLayout.sideExpandedMinWidth)), Double(SideDockLayout.sideExpandedMaxWidth))
+                : SettingsDefaults.sidePanelWidth
+            defaults.set(clamped, forKey: SettingsKey.sidePanelWidth)
+        }
+    }
+
+    var sidePanelHeight: Double {
+        get {
+            let raw = defaults.object(forKey: SettingsKey.sidePanelHeight) as? Double ?? SettingsDefaults.sidePanelHeight
+            guard raw.isFinite else { return SettingsDefaults.sidePanelHeight }
+            return min(max(raw, Double(SideDockLayout.sideExpandedMinHeight)), Double(SideDockLayout.sideExpandedMaxHeight))
+        }
+        set {
+            let clamped = newValue.isFinite
+                ? min(max(newValue, Double(SideDockLayout.sideExpandedMinHeight)), Double(SideDockLayout.sideExpandedMaxHeight))
+                : SettingsDefaults.sidePanelHeight
+            defaults.set(clamped, forKey: SettingsKey.sidePanelHeight)
+        }
     }
 
     var allowHorizontalDrag: Bool {

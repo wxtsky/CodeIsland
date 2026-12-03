@@ -287,7 +287,15 @@ class PanelWindowController: NSObject, NSWindowDelegate {
         // a redraw, which looked like "invisible after ~2s, reappears on hover" (#304).
         // The content is top-anchored and the session list scrolls internally, so the
         // window never needs to be taller than the visible screen.
-        let maxH = min(desiredH, screen.visibleFrame.height)
+        let maxH: CGFloat
+        if SettingsManager.shared.dockEdge.isSide {
+            maxH = max(
+                SideDockLayout.sideExpandedMinHeight,
+                screen.visibleFrame.height - SideDockLayout.verticalEdgeMargin * 2
+            )
+        } else {
+            maxH = min(desiredH, screen.visibleFrame.height)
+        }
         let screenW = screen.frame.width
         let width = min(620, screenW - 40)
         return NSSize(width: width, height: maxH)
@@ -308,9 +316,12 @@ class PanelWindowController: NSObject, NSWindowDelegate {
     private var isAnimatingScreenHop = false
     private var dragStartMouseX: CGFloat?
     private var dragStartPanelX: CGFloat?
+    private var dragStartMouseY: CGFloat?
+    private var dragStartVerticalPosition: Double?
     private var isDraggingPanel = false
     private var localDragMonitor: Any?
     private var lastDisplayChoice = ""
+    private var lastDockEdge = SettingsDefaults.dockEdge
     private var lastNotchHeightMode = SettingsDefaults.notchHeightMode
     private var lastCustomNotchHeight = SettingsDefaults.customNotchHeight
 
@@ -462,10 +473,14 @@ class PanelWindowController: NSObject, NSWindowDelegate {
                 case .approvalCard, .questionCard: return
                 default: break
                 }
-                // Don't collapse if click is within the panel frame (event leaked on external display)
+                // Don't collapse if click is within the visible island/card
                 if let panelFrame = self.panel?.frame {
                     let clickLocation = NSEvent.mouseLocation
-                    if panelFrame.contains(clickLocation) { return }
+                    if panelFrame.contains(clickLocation) {
+                        if !SettingsManager.shared.dockEdge.isSide || self.appState.followUps.pointerOverIsland {
+                            return
+                        }
+                    }
                 }
                 withAnimation(NotchAnimation.close) {
                     self.appState.surface = .collapsed
@@ -479,13 +494,17 @@ class PanelWindowController: NSObject, NSWindowDelegate {
         let hasNotch = ScreenDetector.screenHasNotch(screen)
         let notchHeight = ScreenDetector.topBarHeight(for: screen)
         let notchW = ScreenDetector.notchWidth(for: screen)
+        let size = panelSize(for: screen)
 
         let rootView = NotchPanelView(
             appState: appState,
             hasNotch: hasNotch,
             notchHeight: notchHeight,
             notchW: notchW,
-            screenWidth: screen.frame.width
+            screenWidth: screen.frame.width,
+            screenFrame: screen.frame,
+            visibleFrame: screen.visibleFrame,
+            panelWindowHeight: size.height
         )
         let contentView = NotchHostingView(rootView: rootView)
         contentView.sizingOptions = []
@@ -590,6 +609,7 @@ class PanelWindowController: NSObject, NSWindowDelegate {
 
     private func observeSettingsChanges() {
         lastDisplayChoice = SettingsManager.shared.displayChoice
+        lastDockEdge = SettingsManager.shared.dockEdge.rawValue
         lastNotchHeightMode = SettingsManager.shared.notchHeightMode.rawValue
         lastCustomNotchHeight = SettingsManager.shared.customNotchHeight
         let observer = NotificationCenter.default.addObserver(
@@ -598,14 +618,18 @@ class PanelWindowController: NSObject, NSWindowDelegate {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor in
-                guard let self = self else { return }
+                guard let self = self, !self.isDraggingPanel else { return }
                 let newChoice = SettingsManager.shared.displayChoice
+                let newDockEdge = SettingsManager.shared.dockEdge.rawValue
                 let newHeightMode = SettingsManager.shared.notchHeightMode.rawValue
                 let newCustomHeight = SettingsManager.shared.customNotchHeight
                 if newChoice != self.lastDisplayChoice {
                     self.lastDisplayChoice = newChoice
                     self.refreshCurrentScreen(forceRebuild: true)
                     self.configureAutoScreenPolling()
+                } else if newDockEdge != self.lastDockEdge {
+                    self.lastDockEdge = newDockEdge
+                    self.refreshCurrentScreen(forceRebuild: true)
                 } else if newHeightMode != self.lastNotchHeightMode
                     || abs(newCustomHeight - self.lastCustomNotchHeight) > 0.001 {
                     self.lastNotchHeightMode = newHeightMode
@@ -652,6 +676,16 @@ class PanelWindowController: NSObject, NSWindowDelegate {
 
     private func panelFrame(for screen: NSScreen) -> NSRect {
         let size = panelSize(for: screen)
+        let edge = SettingsManager.shared.dockEdge
+        if edge.isSide {
+            return SideDockLayout.panelPlacement(
+                edge: edge,
+                panelSize: size,
+                screenFrame: screen.frame,
+                visibleFrame: screen.visibleFrame,
+                verticalPosition: SettingsManager.shared.sideVerticalPosition
+            ).windowFrame
+        }
         let screenFrame = screen.frame
         let centeredX = centeredX(for: size, screen: screen)
         let dragOffset = SettingsManager.shared.allowHorizontalDrag
@@ -693,8 +727,64 @@ class PanelWindowController: NSObject, NSWindowDelegate {
         let dragThreshold: CGFloat = 5
 
         localDragMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp]) { [weak self] event in
-            guard let self, let panel = self.panel,
-                  SettingsManager.shared.allowHorizontalDrag else { return event }
+            guard let self, let panel = self.panel else { return event }
+            let edge = SettingsManager.shared.dockEdge
+
+            if edge.isSide {
+                switch event.type {
+                case .leftMouseDown:
+                    if event.window === panel, !self.appState.surface.isExpanded {
+                        self.dragStartMouseY = NSEvent.mouseLocation.y
+                        self.dragStartVerticalPosition = SettingsManager.shared.sideVerticalPosition
+                        self.isDraggingPanel = false
+                    }
+                case .leftMouseDragged:
+                    if let startMouseY = self.dragStartMouseY,
+                       let startPos = self.dragStartVerticalPosition {
+                        let deltaY = NSEvent.mouseLocation.y - startMouseY
+                        if !self.isDraggingPanel {
+                            guard abs(deltaY) > dragThreshold else { return event }
+                            self.isDraggingPanel = true
+                        }
+                        let screen = self.chosenScreen()
+                        let size = panel.frame.size
+                        let basePlacement = SideDockLayout.panelPlacement(
+                            edge: edge,
+                            panelSize: size,
+                            screenFrame: screen.frame,
+                            visibleFrame: screen.visibleFrame,
+                            verticalPosition: startPos
+                        )
+                        let newRatio = SideDockLayout.draggedVerticalPosition(
+                            startPosition: startPos,
+                            deltaY: deltaY,
+                            verticalTravel: basePlacement.verticalTravel
+                        )
+                        SettingsManager.shared.sideVerticalPosition = newRatio
+                        let updatedPlacement = SideDockLayout.panelPlacement(
+                            edge: edge,
+                            panelSize: size,
+                            screenFrame: screen.frame,
+                            visibleFrame: screen.visibleFrame,
+                            verticalPosition: newRatio
+                        )
+                        panel.setFrame(updatedPlacement.windowFrame, display: true)
+                    }
+                case .leftMouseUp:
+                    let wasDragging = self.isDraggingPanel
+                    self.dragStartMouseY = nil
+                    self.dragStartVerticalPosition = nil
+                    self.isDraggingPanel = false
+                    if wasDragging {
+                        return nil
+                    }
+                default:
+                    break
+                }
+                return event
+            }
+
+            guard SettingsManager.shared.allowHorizontalDrag else { return event }
 
             switch event.type {
             case .leftMouseDown:
@@ -911,13 +1001,14 @@ class PanelWindowController: NSObject, NSWindowDelegate {
     }
 
     func windowDidMove(_ notification: Notification) {
-        // Horizontal drag (setupHorizontalDragMonitor) only ever changes x, and the
-        // screen-hop animation runs under isAnimatingScreenHop. A y drifted off the
-        // top edge therefore means the system re-placed the panel — e.g. a display
-        // reconfigure clamping it below the menu bar (#263) — so snap it back.
+        // Horizontal/vertical drag only changes the intended axis, and the
+        // screen-hop animation runs under isAnimatingScreenHop. Any unexpected
+        // origin drift means the system re-placed the panel — e.g. a display
+        // reconfigure clamping it (#263) — so snap it back.
         guard !isDraggingPanel, !isAnimatingScreenHop, let panel = panel else { return }
-        let expectedY = chosenScreen().frame.maxY - panel.frame.height
-        guard abs(panel.frame.origin.y - expectedY) > 0.5 else { return }
+        let expectedOrigin = panelFrame(for: chosenScreen()).origin
+        guard abs(panel.frame.origin.y - expectedOrigin.y) > 0.5
+            || abs(panel.frame.origin.x - expectedOrigin.x) > 0.5 else { return }
         DispatchQueue.main.async { [weak self] in
             guard let self, !self.isDraggingPanel, !self.isAnimatingScreenHop else { return }
             self.updatePosition()
