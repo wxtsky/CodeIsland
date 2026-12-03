@@ -1058,6 +1058,63 @@ enum AgentProcessFinder {
         return CLIProcessResolver.isCodexAppServerDaemon(arguments: args)
     }
 
+    /// The processes in `cwd` that can be the terminal side of a thread
+    /// Codex's app-server daemon runs (`CLIProcessResolver.isCodexThreadClient`):
+    /// what a card whose hooks come from the daemon (`_ppid` 0) watches.
+    /// Homebrew's cask, the standalone package, cargo, and npm on a Node with
+    /// `process.execve` all run the native binary, which `findCodexProcesses`
+    /// doesn't match; an older Node's launcher runs it as a child, found here
+    /// instead of the launcher, so each TUI is one process. Never Desktop's
+    /// binary, a process ChatGPT's bundled binary runs for Desktop, or one
+    /// the daemon runs (a tool call, a nested `codex exec`): no TUI runs
+    /// below the daemon. Discovery doesn't use this.
+    static func findCodexThreadClientPids(
+        inCwd cwd: String,
+        candidatePids: [pid_t]? = nil,
+        executablePath: (pid_t) -> String? = { ProcessTable.executablePath(for: $0) },
+        arguments: (pid_t) -> [String]? = { ProcessTable.getProcessArgs($0) },
+        workingDirectory: (pid_t) -> String? = { ProcessTable.getCwd(for: $0) },
+        parentPid: (pid_t) -> pid_t? = { ProcessTable.parentPid(of: $0) }
+    ) -> [pid_t] {
+        (candidatePids ?? ProcessTable.allProcessIds()).filter { pid in
+            guard let path = executablePath(pid),
+                  CLIProcessResolver.sourceMatchesExecutablePath(path, source: "codex"),
+                  !isCodexExecutablePath(path),
+                  workingDirectory(pid) == cwd,
+                  let args = arguments(pid),
+                  CLIProcessResolver.isCodexThreadClient(executablePath: path, arguments: args) else {
+                return false
+            }
+            if isBundledCodexCLIPath(path),
+               bundledCodexProcessRole(
+                   pid: pid, executablePath: path, parentPid: parentPid,
+                   parentExecutablePath: executablePath, arguments: arguments
+               ) != .session {
+                return false
+            }
+            return !runsUnderCodexAppServerDaemon(
+                pid, executablePath: executablePath, arguments: arguments, parentPid: parentPid
+            )
+        }
+    }
+
+    /// Whether an ancestor of `pid` is Codex's app-server daemon.
+    private static func runsUnderCodexAppServerDaemon(
+        _ pid: pid_t,
+        executablePath: (pid_t) -> String?,
+        arguments: (pid_t) -> [String]?,
+        parentPid: (pid_t) -> pid_t?
+    ) -> Bool {
+        var current = pid
+        var seen: Set<pid_t> = [pid]
+        for _ in 0..<32 {
+            guard let parent = parentPid(current), parent > 1, seen.insert(parent).inserted else { return false }
+            if isCodexAppServerDaemon(parent, executablePath: executablePath, arguments: arguments) { return true }
+            current = parent
+        }
+        return false
+    }
+
     static func bundledCodexProcessRole(
         pid: pid_t,
         executablePath path: String,

@@ -1386,8 +1386,13 @@ final class AppState {
         // Fallback: scan for matching processes by CWD (source-aware)
         guard let cwd = sessions[sessionId]?.cwd else { return }
         let source = sessions[sessionId]?.source
+        // Hooks from Codex's app-server daemon name no process (`_ppid` 0):
+        // the card's own is its thread's TUI, in the card's folder.
+        let fromCodexDaemon = source == "codex" && sessions[sessionId]?.hooksFromAppServerDaemon == true
         Task.detached {
-            let pid = AgentProcessFinder.findPidForCwd(cwd, source: source)
+            let pid = fromCodexDaemon
+                ? AgentProcessFinder.findCodexThreadClientPids(inCwd: cwd).first
+                : AgentProcessFinder.findPidForCwd(cwd, source: source)
             await MainActor.run { [weak self] in
                 guard let self = self, let pid = pid,
                       self.sessions[sessionId] != nil else { return }

@@ -594,6 +594,36 @@ public enum CLIProcessResolver {
         return .session
     }
 
+    /// What a `codex` that is never a thread's terminal side runs, besides
+    /// ``codexNonSessionSubcommands``: every app-server (the daemon, and the
+    /// one on stdio an IDE starts in the same folder), and the rest of Codex
+    /// 0.173's commands that run no thread of their own (`Subcommand` in
+    /// codex-rs/cli/src/main.rs; `a` and `cloud-tasks` are aliases,
+    /// `mcp-server` an older release's).
+    static let codexNonClientSubcommands: Set<String> = codexNonSessionSubcommands.union([
+        "app-server", "a", "app", "archive", "cloud-tasks", "delete", "doctor",
+        "execpolicy", "git-credential", "mcp-server", "migrate-nfs-db",
+        "migrate-rollouts", "plugin", "queue", "remote-control", "tcp-tunnel",
+        "unarchive", "update",
+    ])
+
+    /// A `codex` that can be the terminal side of a thread the app-server
+    /// daemon runs (``isCodexAppServerDaemon(arguments:)``): the TUI
+    /// (`codex`, `codex "a prompt"`, `resume`, `fork`, `agents`), `exec`
+    /// or `review`. The daemon's hooks name no process, so this is what a
+    /// card of theirs looks for in its folder. Run as `codex`: for tool
+    /// calls, in the thread's folder, Codex runs its own binary as
+    /// `apply_patch` (argv[0]) and as `--codex-run-as-…` helpers (argv[1];
+    /// codex-rs/arg0, rust-v0.173.0).
+    public static func isCodexThreadClient(executablePath: String, arguments: [String]) -> Bool {
+        guard sourceMatchesExecutablePath(executablePath, source: "codex"),
+              let program = arguments.first,
+              (program as NSString).lastPathComponent == "codex" else { return false }
+        if arguments.count > 1, arguments[1].hasPrefix("--codex-run-as-") { return false }
+        guard let subcommand = codexSubcommand(arguments) else { return true }
+        return !codexNonClientSubcommands.contains(subcommand)
+    }
+
     /// Walk the process ancestry and return the first known CLI source whose binary
     /// appears along the chain. Used when a hook event reaches the bridge without a
     /// `--source` tag (e.g. omo plugin firing Claude hooks from inside OpenCode), so

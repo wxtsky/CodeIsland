@@ -194,6 +194,88 @@ final class CodexAppServerDaemonTests: XCTestCase {
         XCTAssertEqual(role(["codex", "app-server"]), .session)
     }
 
+    /// What a card the daemon's hooks feed watches: its thread's terminal
+    /// side, run as `codex` from any install. Not an app-server of any kind,
+    /// a command that runs no thread, or a helper Codex runs its own binary
+    /// as for a tool call.
+    func testATUIIsItsThreadsClientButNoServerOrToolCallIs() {
+        let brew = "/opt/homebrew/Caskroom/codex/0.173.0/bin/codex"
+        let npm = "/opt/homebrew/lib/node_modules/@openai/codex/node_modules/@openai/codex-darwin-arm64/vendor/aarch64-apple-darwin/bin/codex"
+        let clients: [(String, [String])] = [
+            (brew, ["codex"]),
+            (brew, ["codex", "fix the failing tests"]),
+            (brew, ["codex", "-m", "gpt-5.5", "resume", "--last"]),
+            (brew, ["codex", "-c", "model=\"o3\"", "fork"]),
+            (brew, ["codex", "agents"]),
+            (brew, ["codex", "e", "run the tests"]),
+            (cli, [cli, "review"]),
+            // npm on a Node with process.execve, and an older Node's child.
+            (npm, [npm, "--yolo"]),
+        ]
+        for (path, argv) in clients {
+            XCTAssertTrue(CLIProcessResolver.isCodexThreadClient(executablePath: path, arguments: argv),
+                          argv.joined(separator: " "))
+        }
+        let notClients: [(String, [String])] = [
+            (daemon, daemonArgv),
+            (brew, ["codex", "app-server"]),
+            (brew, ["codex", "app-server", "--listen", "stdio://"]),
+            (brew, ["codex", "login"]),
+            (brew, ["codex", "doctor"]),
+            (brew, ["codex", "git-credential", "get"]),
+            (brew, ["codex", "queue", "--session", "abc", "and then this"]),
+            (brew, ["codex", "remote-control", "start"]),
+            (brew, ["codex", "mcp-server"]),
+            (brew, ["codex", "update"]),
+            (brew, ["apply_patch", "*** Begin Patch"]),
+            (brew, [brew, "--codex-run-as-apply-patch", "*** Begin Patch"]),
+            (brew, [brew, "--codex-run-as-arg0-exec-helper", "/bin/zsh"]),
+            (brew, [brew, "--codex-run-as-fs-helper"]),
+            ("/opt/homebrew/bin/node", ["node", "/opt/homebrew/bin/codex"]),
+            (brew, []),
+        ]
+        for (path, argv) in notClients {
+            XCTAssertFalse(CLIProcessResolver.isCodexThreadClient(executablePath: path, arguments: argv),
+                           argv.joined(separator: " "))
+        }
+    }
+
+    /// In a card's folder, the finder sees a native TUI, and an older Node's
+    /// launcher's `codex` child in place of the launcher. It passes over the
+    /// daemon, an IDE's app-server, `login`, and every `codex` the daemon
+    /// runs: a tool call's `codex exec` and the helpers.
+    func testTheTUIFinderSkipsServersAndWhatTheDaemonRuns() {
+        let brew = "/opt/homebrew/Caskroom/codex/0.173.0/bin/codex"
+        let npm = "/opt/homebrew/lib/node_modules/@openai/codex/node_modules/@openai/codex-darwin-arm64/vendor/aarch64-apple-darwin/bin/codex"
+        let ide = "/Users/u/.vscode/extensions/openai.chatgpt-26.1120.0-darwin-arm64/bin/macos-aarch64/codex"
+        let project = "/work/project"
+        struct Running { let path: String; let argv: [String]; let cwd: String; let parent: pid_t }
+        let table: [pid_t: Running] = [
+            9: Running(path: "/bin/zsh", argv: ["-zsh"], cwd: project, parent: 8),
+            10: Running(path: brew, argv: ["codex"], cwd: project, parent: 9),
+            20: Running(path: daemon, argv: daemonArgv, cwd: "/", parent: 10),
+            21: Running(path: "/bin/zsh", argv: ["/bin/zsh", "-lc", "codex exec review"], cwd: project, parent: 20),
+            22: Running(path: brew, argv: ["codex", "exec", "review"], cwd: project, parent: 21),
+            23: Running(path: brew, argv: ["apply_patch", "*** Begin Patch"], cwd: project, parent: 20),
+            24: Running(path: brew, argv: [brew, "--codex-run-as-apply-patch", "*** Begin Patch"], cwd: project, parent: 20),
+            30: Running(path: ide, argv: [ide, "app-server", "--analytics-default-enabled"], cwd: project, parent: 29),
+            40: Running(path: "/opt/homebrew/bin/node",
+                        argv: ["node", "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js"], cwd: project, parent: 9),
+            41: Running(path: npm, argv: [npm], cwd: project, parent: 40),
+            50: Running(path: brew, argv: ["codex", "resume", "--last"], cwd: "/work/other", parent: 9),
+            60: Running(path: brew, argv: ["codex", "login"], cwd: project, parent: 9),
+        ]
+        let found = AgentProcessFinder.findCodexThreadClientPids(
+            inCwd: project,
+            candidatePids: table.keys.sorted(),
+            executablePath: { table[$0]?.path },
+            arguments: { table[$0]?.argv },
+            workingDirectory: { table[$0]?.cwd },
+            parentPid: { table[$0]?.parent }
+        )
+        XCTAssertEqual(found, [10, 41])
+    }
+
     /// Relaunching CodeIsland keeps it known, so the jump does not fall back
     /// to the daemon's pane before the card's next hook.
     @MainActor
