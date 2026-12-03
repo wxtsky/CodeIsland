@@ -95,4 +95,22 @@ extension SessionDiscovery {
     static func codexStateRoots() -> [String] {
         ExtraConfigDirs.roots(primary: defaultCodexRoot, extras: ConfigInstaller.codexHomes())
     }
+
+    /// The state database of the Codex root `root`: in the folder
+    /// `sqlite_home` in the root's config.toml names, once Codex has made it
+    /// there, else in the root itself (`CodexStateDatabase`).
+    static func codexStatePath(forRoot root: String, fileManager: FileManager = .default) -> String {
+        let inRoot = "\(root)/\(CodexStateDatabase.fileName)"
+        guard let data = fileManager.contents(atPath: "\(root)/config.toml"),
+              let config = String(data: data, encoding: .utf8),
+              let folder = CodexStateDatabase.configuredFolder(
+                  config: config,
+                  root: root,
+                  home: fileManager.homeDirectoryForCurrentUser.path
+              ) else {
+            return inRoot
+        }
+        let moved = "\(folder)/\(CodexStateDatabase.fileName)"
+        return fileManager.fileExists(atPath: moved) ? moved : inRoot
+    }
 }

@@ -49,8 +49,10 @@ struct CodexDesktopThreadRecord: Sendable {
 
 /// Codex sessions: CLI processes matched to rollouts under each Codex root's
 /// `sessions/`, Codex Desktop threads from the state database
-/// (`state_5.sqlite`), the subagent relations rollouts and spawn edges
-/// record, and the rollout readers (recent messages, turn status, model).
+/// (`state_5.sqlite`, wherever config.toml's `sqlite_home` puts it:
+/// `SessionDiscovery.codexStatePath(forRoot:)`), the subagent relations
+/// rollouts and spawn edges record, and the rollout readers (recent
+/// messages, turn status, model).
 enum CodexDiscovery {
     static func readModelFromCodexStore(
         cwd: String?,
@@ -101,7 +103,7 @@ enum CodexDiscovery {
         // The thread may belong to any Codex root (CODEX_HOME / account).
         let roots = SessionDiscovery.codexStateRoots()
         for root in roots {
-            let statePath = "\(root)/state_5.sqlite"
+            let statePath = SessionDiscovery.codexStatePath(forRoot: root)
 
             if let path: String = SQLiteReader.withSQLiteDatabase(at: statePath, body: { db in
                 guard let statement = SQLiteReader.prepareSQLiteStatement(
@@ -329,8 +331,8 @@ enum CodexDiscovery {
         completionSettleWindow: TimeInterval = 30,
         fileManager: FileManager = .default
     ) -> [CodexDesktopThreadRecord] {
-        let statePath = overrideStatePath ?? FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".codex/state_5.sqlite").path
+        let statePath = overrideStatePath
+            ?? SessionDiscovery.codexStatePath(forRoot: SessionDiscovery.defaultCodexRoot)
         // `has_user_event` is not a reliable visibility bit for Desktop threads:
         // current ChatGPT/Codex builds may keep it at 0 while a user turn is
         // actively writing to the rollout. Pull a slightly wider DB candidate
@@ -462,7 +464,7 @@ enum CodexDiscovery {
                 discoverCodexSessions(
                     processes: group,
                     sessionsBase: "\(root)/sessions",
-                    statePath: "\(root)/state_5.sqlite"
+                    statePath: SessionDiscovery.codexStatePath(forRoot: root)
                 )
             },
             sessionId: \.sessionId,
@@ -626,8 +628,8 @@ enum CodexDiscovery {
         now: Date = Date(),
         fileManager: FileManager = .default
     ) -> [DiscoveredSession] {
-        let resolvedStatePath = statePath ?? FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".codex/state_5.sqlite").path
+        let resolvedStatePath = statePath
+            ?? SessionDiscovery.codexStatePath(forRoot: SessionDiscovery.defaultCodexRoot)
 
         return recentCodexDesktopThreadRecords(
             statePath: resolvedStatePath,
@@ -751,7 +753,10 @@ enum CodexDiscovery {
             for root in SessionDiscovery.codexStateRoots() {
                 let unresolved = threadIds.subtracting(merged.keys)
                 guard !unresolved.isEmpty else { break }
-                let found = codexSpawnEdgeRecords(threadIds: unresolved, statePath: "\(root)/state_5.sqlite")
+                let found = codexSpawnEdgeRecords(
+                    threadIds: unresolved,
+                    statePath: SessionDiscovery.codexStatePath(forRoot: root)
+                )
                 merged.merge(found) { current, _ in current }
             }
             return merged
