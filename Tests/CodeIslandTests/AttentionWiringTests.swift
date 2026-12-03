@@ -153,9 +153,35 @@ final class AttentionWiringTests: XCTestCase {
         XCTAssertEqual(played, [])
     }
 
-    func testOnlyGroksPromptIsItsOnlySignal() {
+    /// Copilot CLI's hooks have no permissionRequest either: its terminal
+    /// prompt rings once, and the turn's end lets the card go.
+    func testACopilotPermissionPromptRingsTheApprovalSound() throws {
+        let appState = AppState()
+        appState.handleEvent(try hook([
+            "hookEventName": "PreToolUse", "sessionId": "copilot-1", "toolName": "bash",
+            "toolInput": ["command": "rm -rf build"], "_source": "copilot",
+        ]))
+        played = []
+
+        appState.handleEvent(try permissionPrompt("copilot-1", source: "copilot"))
+        XCTAssertEqual(appState.sessions["copilot-1"]?.status, .waitingApproval)
+        XCTAssertEqual(played, ["8bit_approval"])
+
+        // Approved in the terminal: the tool ran.
+        appState.handleEvent(try hook([
+            "hookEventName": "PostToolUse", "sessionId": "copilot-1", "toolName": "bash", "_source": "copilot",
+        ]))
+        XCTAssertEqual(appState.sessions["copilot-1"]?.status, .processing)
+
+        appState.handleEvent(try permissionPrompt("copilot-1", source: "copilot"))
+        appState.handleEvent(try hook(["hookEventName": "agentStop", "sessionId": "copilot-1", "_source": "copilot"]))
+        XCTAssertEqual(appState.sessions["copilot-1"]?.status, .idle)
+    }
+
+    func testOnlyGroksAndCopilotsPromptIsTheirOnlySignal() {
         XCTAssertTrue(AppState.permissionPromptIsTheOnlySignal(source: "grok"))
         XCTAssertTrue(AppState.permissionPromptIsTheOnlySignal(source: "grok-cli"))
+        XCTAssertTrue(AppState.permissionPromptIsTheOnlySignal(source: "copilot"))
         for source in [nil, "claude", "codebuddy", "qoder", "cursor", "codex"] {
             XCTAssertFalse(AppState.permissionPromptIsTheOnlySignal(source: source), source ?? "nil")
         }

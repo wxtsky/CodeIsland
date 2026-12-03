@@ -127,10 +127,15 @@ extension AppState {
     /// source's approvals: its hooks have no PermissionRequest, so nothing
     /// queues the request or rings for it, and the prompt's
     /// `Notification(permission_prompt)` races nothing. Grok CLI, whose
-    /// hooks CodeIsland installs without one (GrokHookForwardingPolicy).
+    /// hooks CodeIsland installs without one (GrokHookForwardingPolicy), and
+    /// Copilot CLI, whose `permissionRequest` it doesn't install
+    /// (ConfigInstaller's Copilot entry says why).
     nonisolated static func permissionPromptIsTheOnlySignal(source: String?) -> Bool {
-        SessionSnapshot.normalizedSupportedSource(source) == "grok"
-            && !GrokHookForwardingPolicy.managedHookEvents.contains("PermissionRequest")
+        switch SessionSnapshot.normalizedSupportedSource(source) {
+        case "grok": return !GrokHookForwardingPolicy.managedHookEvents.contains("PermissionRequest")
+        case "copilot": return true
+        default: return false
+        }
     }
 
     /// Whether the island hears of a terminal prompt only through this hook,

@@ -606,19 +606,16 @@ struct ConfigInstaller {
                 ("PreCompact", 5000, true),
             ]
         ),
-        // GitHub Copilot CLI
+        // GitHub Copilot CLI. agentStop ends the turn; notification brings the
+        // terminal's permission prompt (`permission_prompt`), shown display-only.
+        // No permissionRequest: it runs before Copilot's own rules and session
+        // approvals, for tools the CLI then runs unasked, and nothing answers it
+        // from the island yet.
         CLIConfig(
             name: "Copilot", source: "copilot",
             configPath: ".copilot/hooks/codeisland.json", configKey: "hooks",
             format: .copilot,
-            events: [
-                ("sessionStart", 5, false),
-                ("sessionEnd", 5, true),
-                ("userPromptSubmitted", 5, false),
-                ("preToolUse", 5, false),
-                ("postToolUse", 5, true),
-                ("errorOccurred", 5, true),
-            ]
+            events: defaultEvents(for: .copilot)
         ),
         // Kimi Code CLI — TOML hooks in ~/.kimi-code/config.toml (legacy: ~/.kimi).
         // See https://www.kimi.com/code/docs/kimi-code-cli/customization/hooks.html
@@ -817,12 +814,16 @@ struct ConfigInstaller {
                 ("post_compact", 5, true),
             ]
         case .copilot:
+            // agentStop since Copilot CLI 0.0.401, notification since 1.0.18
+            // (github/copilot-cli changelog.md).
             return [
                 ("sessionStart", 5, false),
                 ("sessionEnd", 5, true),
                 ("userPromptSubmitted", 5, false),
                 ("preToolUse", 5, false),
                 ("postToolUse", 5, true),
+                ("agentStop", 5, true),
+                ("notification", 5, true),
                 ("errorOccurred", 5, true),
             ]
         case .kimi:
@@ -1502,7 +1503,7 @@ struct ConfigInstaller {
             guard isEnabled(source: cli.source) else { continue }
             let dirExists: Bool
             if cli.format == .copilot {
-                dirExists = fm.fileExists(atPath: NSHomeDirectory() + "/.copilot")
+                dirExists = fm.fileExists(atPath: (cli.dirPath as NSString).deletingLastPathComponent)
             } else if cli.source == "grok" {
                 // The hooks directory does not exist on a fresh Grok install;
                 // its parent $GROK_HOME is the installation marker.
@@ -1884,7 +1885,7 @@ struct ConfigInstaller {
 
         if cli.format == .copilot {
             // Copilot: check root ~/.copilot exists, create hooks subdir if needed
-            let rootDir = NSHomeDirectory() + "/.copilot"
+            let rootDir = (cli.dirPath as NSString).deletingLastPathComponent
             guard fm.fileExists(atPath: rootDir) else { return true }
             if !fm.fileExists(atPath: cli.dirPath) {
                 try? fm.createDirectory(atPath: cli.dirPath, withIntermediateDirectories: true)
@@ -1972,7 +1973,10 @@ struct ConfigInstaller {
                 // Treat like flat for custom JSON hook configs; built-in TraeCli uses YAML install path.
                 entry = ["command": "\(baseCommand) --event \(event)"]
             case .copilot:
-                // Copilot CLI stdin lacks session_id/hook_event_name — pass event name via flag
+                // Hooks named in camelCase get camelCase stdin, which names no
+                // event (notification's aside) — pass it via flag. PascalCase
+                // names would bring snake_case stdin with hook_event_name and
+                // session_id, but only from Copilot CLI 1.0.21.
                 let copilotCommand = "\(baseCommand) --event \(event)"
                 entry = ["type": "command", "bash": copilotCommand, "timeoutSec": timeout]
             case .kimi:

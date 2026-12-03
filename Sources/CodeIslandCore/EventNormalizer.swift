@@ -26,6 +26,7 @@ public enum EventNormalizer {
         case "userPromptSubmitted":   return "UserPromptSubmit"
         case "preToolUse":            return "PreToolUse"
         case "postToolUse":           return "PostToolUse"
+        case "agentStop":             return "Stop"
         case "errorOccurred":         return "Notification"
         // Kiro CLI (camelCase, agent-scoped)
         case "agentSpawn":            return "SessionStart"

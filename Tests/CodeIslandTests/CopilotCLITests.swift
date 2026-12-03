@@ -1,0 +1,73 @@
+import XCTest
+@testable import CodeIsland
+import CodeIslandCore
+
+/// GitHub Copilot CLI: the hooks CodeIsland installs. Temp dirs only.
+final class CopilotCLITests: XCTestCase {
+    private let fm = FileManager.default
+    private var root = ""
+
+    override func setUpWithError() throws {
+        root = fm.temporaryDirectory.appendingPathComponent("codeisland-copilot-\(UUID().uuidString)").path
+        try fm.createDirectory(atPath: root, withIntermediateDirectories: true)
+    }
+
+    override func tearDownWithError() throws {
+        try? fm.removeItem(atPath: root)
+    }
+
+    private func copilotCLI() throws -> CLIConfig {
+        var cli = try XCTUnwrap(ConfigInstaller.allCLIs.first { $0.source == "copilot" })
+        let root = self.root
+        cli.rootOverride = { root }
+        return cli
+    }
+
+    private func installedHooks(_ cli: CLIConfig) throws -> [String: Any] {
+        let data = try Data(contentsOf: URL(fileURLWithPath: cli.fullPath))
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        return try XCTUnwrap(json["hooks"] as? [String: Any])
+    }
+
+    /// agentStop ends a turn and notification brings the terminal's permission
+    /// prompt; permissionRequest stays out (ConfigInstaller says why), so the
+    /// prompt is the only signal of an approval and rings as one.
+    func testTheTurnEndAndNotificationsAreInstalledButNoPermissionRequest() throws {
+        let cli = try copilotCLI()
+        XCTAssertEqual(cli.fullPath, root + "/.copilot/hooks/codeisland.json")
+        XCTAssertTrue(ConfigInstaller.installExternalHooks(cli: cli, fm: fm))
+        XCTAssertFalse(fm.fileExists(atPath: cli.fullPath), "no ~/.copilot, no hooks")
+
+        try fm.createDirectory(atPath: root + "/.copilot", withIntermediateDirectories: true)
+        XCTAssertTrue(ConfigInstaller.installExternalHooks(cli: cli, fm: fm))
+        let hooks = try installedHooks(cli)
+        for event in ["agentStop", "notification"] {
+            let command = try XCTUnwrap((hooks[event] as? [[String: Any]])?.first?["bash"] as? String, event)
+            XCTAssertTrue(command.hasSuffix("--source copilot --event \(event)") || command.contains("--event \(event)"), command)
+        }
+        XCTAssertNil(hooks["permissionRequest"])
+        XCTAssertNil(hooks["PermissionRequest"])
+        XCTAssertTrue(ConfigInstaller.isHooksInstalled(for: cli, fm: fm))
+        XCTAssertTrue(AppState.permissionPromptIsTheOnlySignal(source: "copilot"))
+    }
+
+    /// An install from before them reads as incomplete, so the next pass adds
+    /// the two events and leaves the user's own hooks as they are.
+    func testAnEarlierInstallGainsTheNewEvents() throws {
+        let cli = try copilotCLI()
+        try fm.createDirectory(atPath: root + "/.copilot/hooks", withIntermediateDirectories: true)
+        XCTAssertTrue(ConfigInstaller.installExternalHooks(cli: cli, fm: fm))
+        var hooks = try installedHooks(cli)
+        hooks["agentStop"] = nil
+        hooks["notification"] = nil
+        hooks["sessionEnd"] = ((hooks["sessionEnd"] as? [[String: Any]]) ?? []) + [["type": "command", "bash": "say done", "timeoutSec": 5]]
+        try JSONSerialization.data(withJSONObject: ["version": 1, "hooks": hooks]).write(to: URL(fileURLWithPath: cli.fullPath))
+        XCTAssertFalse(ConfigInstaller.isHooksInstalled(for: cli, fm: fm))
+
+        XCTAssertTrue(ConfigInstaller.installExternalHooks(cli: cli, fm: fm))
+        XCTAssertTrue(ConfigInstaller.isHooksInstalled(for: cli, fm: fm))
+        let upgraded = try installedHooks(cli)
+        XCTAssertNotNil(upgraded["agentStop"])
+        XCTAssertTrue(((upgraded["sessionEnd"] as? [[String: Any]]) ?? []).contains { $0["bash"] as? String == "say done" })
+    }
+}
