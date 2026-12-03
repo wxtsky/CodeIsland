@@ -428,23 +428,73 @@ public final class AiWorkWatchClient: @unchecked Sendable {
 
     /// Ready daemons under each of `stateDirs`, in order. A daemon is known by
     /// its agent name alone, the one its session ids carry
-    /// (`acp:coder:<uuid>`), so a name already found under an earlier
-    /// directory hides the same name under a later one: one AiWork
-    /// distribution is installed at a time (installing one takes the others'
-    /// commands off PATH), and the other's directory only keeps what it left.
+    /// (`acp:coder:<uuid>`). One AiWork distribution is installed at a time,
+    /// but another's daemon may still run under its own directory, or the
+    /// files a stopped one left may still be there, under the same name. A
+    /// name found more than once goes to the daemon whose socket takes a
+    /// connection, then to the one that became ready last (its
+    /// `agent.ready`, written as it starts); on a tie, the earlier directory.
     public static func discoverReadyDaemons(
         stateDirs: [String],
-        fileManager: FileManager = .default
+        fileManager: FileManager = .default,
+        isListening: (String) -> Bool = socketAcceptsConnections
     ) -> [(agentId: String, socketPath: String)] {
-        var results: [(agentId: String, socketPath: String)] = []
-        var seen = Set<String>()
+        var names: [String] = []
+        var found: [String: [String]] = [:]
         for root in stateDirs {
-            for daemon in readyDaemons(inStateDir: root, fileManager: fileManager)
-            where seen.insert(daemon.agentId).inserted {
-                results.append(daemon)
+            for daemon in readyDaemons(inStateDir: root, fileManager: fileManager) {
+                if found[daemon.agentId] == nil { names.append(daemon.agentId) }
+                found[daemon.agentId, default: []].append(daemon.socketPath)
             }
         }
-        return results
+        return names.compactMap { name in
+            guard let sockets = found[name], let first = sockets.first else { return nil }
+            guard sockets.count > 1 else { return (agentId: name, socketPath: first) }
+            let listening = sockets.filter(isListening)
+            let pool = listening.isEmpty ? sockets : listening
+            func readyAt(_ socket: String) -> Date {
+                let ready = (socket as NSString).deletingLastPathComponent + "/agent.ready"
+                return (try? fileManager.attributesOfItem(atPath: ready)[.modificationDate] as? Date) ?? .distantPast
+            }
+            var chosen = pool[0]
+            var chosenAt = readyAt(chosen)
+            for socket in pool.dropFirst() {
+                let at = readyAt(socket)
+                if at > chosenAt {
+                    chosen = socket
+                    chosenAt = at
+                }
+            }
+            return (agentId: name, socketPath: chosen)
+        }
+    }
+
+    /// Whether a daemon listens on the Unix socket at `path`: it takes a
+    /// connection, closed again at once. The socket file a stopped daemon
+    /// left behind refuses one.
+    public static func socketAcceptsConnections(_ path: String) -> Bool {
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0 else { return false }
+        defer { close(fd) }
+        var noSigPipe: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
+        var addr = sockaddr_un()
+        addr.sun_family = sa_family_t(AF_UNIX)
+        let pathBytes = path.utf8CString
+        guard pathBytes.count <= MemoryLayout.size(ofValue: addr.sun_path) else { return false }
+        withUnsafeMutablePointer(to: &addr.sun_path) { ptr in
+            ptr.withMemoryRebound(to: CChar.self, capacity: pathBytes.count) { dest in
+                for (i, b) in pathBytes.enumerated() {
+                    dest[i] = b
+                }
+            }
+        }
+        let result = withUnsafePointer(to: &addr) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
+                Darwin.connect(fd, sockPtr, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        return result == 0
     }
 
     private static func readyDaemons(
