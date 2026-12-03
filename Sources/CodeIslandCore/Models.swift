@@ -71,10 +71,19 @@ public enum CLIProcessResolver {
             // idle or drop the card as soon as each hook returns.
             return isTraeCNBundlePath(lowercasedPath)
         case "traecli":
+            // TRAE CLI 1.0 is `~/.local/share/trae-cli/trae-cli` (install.sh);
+            // TRAE CLI 2.0 runs `traex` from ~/.local/share/traecli/releases/<v>/
+            // (install_v2.sh). Both link `traecli` / `coco` to it, and the
+            // process carries the file's own name, not the link's. Matched by
+            // name, not by directory: 2.0 keeps its `rg` under the same root.
             return lowercasedPath.hasSuffix("/coco")
                 || lowercasedPath.hasSuffix("/traecli")
+                || lowercasedPath.hasSuffix("/trae-cli")
+                || lowercasedPath.hasSuffix("/traex")
                 || lowercasedPath.contains("/coco ")
                 || lowercasedPath.contains("/traecli ")
+                || lowercasedPath.contains("/trae-cli ")
+                || lowercasedPath.contains("/traex ")
         case "codex":
             return lowercasedPath.hasSuffix("/codex") || lowercasedPath.contains("/codex ")
         case "claude":

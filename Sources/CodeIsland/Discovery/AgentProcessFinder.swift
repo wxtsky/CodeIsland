@@ -410,7 +410,16 @@ enum AgentProcessFinder {
         )
     }
 
-    private static func findTraeCliPids(candidatePids: [pid_t]? = nil) -> [pid_t] {
+    /// TRAE CLI: 1.0 runs `~/.local/share/trae-cli/trae-cli`, 2.0 runs
+    /// `traex` from ~/.local/share/traecli/releases/<version>/, each behind
+    /// `traecli` / `coco` links. A process carries the linked file's own
+    /// name, so those are matched as whole names; `traex-code-mode-host` and
+    /// the `rg` 2.0 keeps next to it are not TRAE CLI.
+    static func findTraeCliPids(
+        candidatePids: [pid_t]? = nil,
+        executablePath: (pid_t) -> String? = { ProcessTable.executablePath(for: $0) },
+        arguments: (pid_t) -> [String]? = { ProcessTable.getProcessArgs($0) }
+    ) -> [pid_t] {
         findPids(
             matchingPathSubstrings: [
                 "/opt/homebrew/bin/coco",
@@ -420,6 +429,7 @@ enum AgentProcessFinder {
                 "/.local/bin/coco",
                 "/.local/bin/traecli",
             ],
+            pathSuffixes: ["/traex", "/trae-cli"],
             argSubstrings: [
                 "/opt/homebrew/bin/coco",
                 "/opt/homebrew/bin/traecli",
@@ -428,7 +438,9 @@ enum AgentProcessFinder {
                 "/.local/bin/coco",
                 "/.local/bin/traecli",
             ],
-            candidatePids: candidatePids
+            candidatePids: candidatePids,
+            executablePath: executablePath,
+            arguments: arguments
         )
     }
 
