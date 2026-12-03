@@ -81,6 +81,22 @@ final class GrokBackgroundServiceTests: XCTestCase {
         XCTAssertEqual(trackedPID(payload), 0)
     }
 
+    /// Grok 2.0.9 can run the service on another interpreter
+    /// (GROK_AGENT_HOST_DENO, GROK_AGENT_HOST_BACKEND) and from outside its
+    /// runtime folder: it is still the service, by its script, and the TUI
+    /// that started it is still not the session of every hook it runs.
+    func testTheServiceOnAnotherInterpreterIsKnownByItsScript() throws {
+        for interpreter in ["/opt/homebrew/Cellar/deno/2.5.6/bin/deno", "/Users/u/.bun/bin/bun"] {
+            let payload = try intake(parent: 700, ancestry: [
+                ancestor(700, interpreter, [interpreter, "run", "-A", "/opt/grok-host/host-dist/bin/xai-grok-agent-host.cjs"]),
+                ancestor(600, binary, ["grok"]),
+                ancestor(500, "/bin/zsh", ["-zsh"]),
+            ])
+            XCTAssertEqual(trackedPID(payload), 0, interpreter)
+            XCTAssertNil(payload["_hook_ppid"], interpreter)
+        }
+    }
+
     /// Grok before 2.0 runs its hooks from the TUI itself: that is still the
     /// session's process, also for a hook Grok imported from Claude Code.
     func testATUIThatRunsItsHooksIsTheSessionsProcess() throws {

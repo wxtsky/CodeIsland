@@ -233,8 +233,8 @@ public enum CLIProcessResolver {
         "agent-host", "host-server", "host", "leader", "workspace", "worker", "cursor-worker",
     ]
 
-    /// Grok Build 2.0's background service runs on node, unpacked with its
-    /// scripts under the Grok home's `runtime/` folder
+    /// Grok Build 2.0's background service runs on node by default, unpacked
+    /// with its scripts under the Grok home's `runtime/` folder
     /// (`~/.grok/runtime/…/node/bin/node`).
     public static func isGrokRuntimePath(_ path: String) -> Bool {
         let components = path.lowercased().split(separator: "/")
@@ -245,7 +245,9 @@ public enum CLIProcessResolver {
     }
 
     /// The service's own script, wherever its runtime was unpacked
-    /// (`…/host-dist/bin/xai-grok-agent-host.cjs`).
+    /// (`…/host-dist/bin/xai-grok-agent-host.cjs`) and whatever runs it:
+    /// node by default, but Grok 2.0.9 also reads GROK_AGENT_HOST_DENO and
+    /// GROK_AGENT_HOST_BACKEND.
     public static func isGrokServiceArguments(_ arguments: [String]) -> Bool {
         arguments.contains { $0.lowercased().contains("xai-grok-agent-host") }
     }
@@ -253,7 +255,8 @@ public enum CLIProcessResolver {
     /// The Grok session's process for a hook, from its ancestry (nearest
     /// first): a Grok TUI that runs its hooks itself, as Grok did before 2.0.
     /// Nil when the hook ran in Grok Build 2.0's background service, which
-    /// runs every session's agent and hooks — its node process, or a Grok
+    /// runs every session's agent and hooks — a process under its runtime
+    /// folder or running its script, on whichever interpreter, or a Grok
     /// binary in a background role (`isGrokBackgroundInvocation`) — or when
     /// no Grok process is above it. The service is no session's process: it
     /// serves them all and outlives the TUI that started it, and above it is
@@ -265,10 +268,7 @@ public enum CLIProcessResolver {
             if sourceMatchesExecutablePath(path, source: "grok") {
                 return isGrokBackgroundInvocation(ancestor.arguments()) ? nil : ancestor.pid
             }
-            if (path as NSString).lastPathComponent.lowercased() == "node",
-               isGrokServiceArguments(ancestor.arguments()) {
-                return nil
-            }
+            if isGrokServiceArguments(ancestor.arguments()) { return nil }
         }
         return nil
     }
