@@ -814,6 +814,66 @@ final class AppStateQuestionFlowTests: XCTestCase {
         XCTAssertEqual(answers["Pick one"] as? String, "A")
     }
 
+    // MARK: - Step Code (pi's extension, reporting `stepfun`)
+
+    /// Step Code runs CodeIsland's pi extension, which answers a questionnaire
+    /// from the structured picks; reported as `stepfun`, they were left out.
+    func testStepCodeAnswersCarryTheStructuredPicks() async throws {
+        let appState = AppState()
+        var multiQuestion = question(header: "Pick", text: "Which ones?", options: ["Alpha, Beta", "Gamma"])
+        multiQuestion["multiSelect"] = true
+        let event = try makeAskUserQuestionEvent(
+            sessionId: "s-stepcode-structured",
+            questions: [multiQuestion],
+            source: "stepfun",
+            piToolCallId: "stepcode-structured"
+        )
+
+        let responseTask = await startHookRequest { appState.handleAskUserQuestion(event, continuation: $0) }
+        appState.answerQuestionMulti([
+            AskUserQuestionAnswer(
+                question: "Which ones?",
+                answer: "Alpha, Beta, Gamma",
+                selectedOptions: ["Alpha, Beta", "Gamma"],
+                customInput: nil
+            ),
+        ])
+
+        let updatedInput = try extractUpdatedInput(from: try await awaitValue(of: responseTask))
+        let details = try XCTUnwrap(updatedInput["_codeislandAnswerDetails"] as? [String: Any])
+        let picks = try XCTUnwrap(details["Which ones?"] as? [String: Any])
+        XCTAssertEqual(picks["selectedOptions"] as? [String], ["Alpha, Beta", "Gamma"])
+    }
+
+    /// Its questionnaire races its terminal dialog as pi's does, so Smart
+    /// Suppress keeps the card folded while that terminal is in front.
+    func testStepCodeQuestionRacingItsTerminalDialogFollowsSmartSuppress() async throws {
+        UserDefaults.standard.set(true, forKey: SettingsKey.smartSuppress)
+        let appState = AppState()
+        appState.questionTerminalFrontmostDetector = { _ in true }
+        let sessionId = "s-smart-stepcode-question"
+        var session = SessionSnapshot()
+        session.source = "stepfun"
+        session.termApp = "Ghostty"
+        session.termBundleId = "com.mitchellh.ghostty"
+        appState.sessions[sessionId] = session
+
+        let event = try makeAskUserQuestionEvent(
+            sessionId: sessionId,
+            questions: [question(header: "Go on", text: "Continue?", options: ["Yes", "No"])],
+            source: "stepfun",
+            piToolCallId: "stepcode-smart-suppressed",
+            nativeAskRacing: true
+        )
+
+        let responseTask = await startHookRequest { appState.handleAskUserQuestion(event, continuation: $0) }
+        let surfaceAfterRequest = appState.surface
+        appState.skipQuestion()
+        _ = try await awaitValue(of: responseTask)
+
+        XCTAssertEqual(surfaceAfterRequest, .collapsed)
+    }
+
     // MARK: - Helpers
 
     private func makeAskUserQuestionEvent(
@@ -835,7 +895,8 @@ final class AppStateQuestionFlowTests: XCTestCase {
             payload["_source"] = source
         }
         if let piToolCallId {
-            payload["_source"] = "pi"
+            // pi's extension, or Step Code's copy of it.
+            payload["_source"] = source ?? "pi"
             payload["_pi_tool_call_id"] = piToolCallId
         }
         if nativeAskRacing {

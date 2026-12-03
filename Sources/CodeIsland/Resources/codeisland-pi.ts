@@ -75,6 +75,9 @@
  *
  * Installation:
  *   Drop this file in ~/.pi/agent/extensions/ — it is auto-discovered.
+ *   Step Code, StepFun's agent built on pi, loads it from
+ *   ~/.stepcode/agent/extensions/; CodeIsland writes that copy with SOURCE
+ *   set to "stepfun".
  *
  * Requirements:
  *   - CodeIsland.app running on the same machine
@@ -87,6 +90,13 @@ import { homedir } from "node:os";
 import { getuid } from "node:process";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+
+/**
+ * The source CodeIsland files these sessions under. CodeIsland installs this
+ * file for Step Code with this one line rewritten to "stepfun"
+ * (ConfigInstaller.stepCodeExtensionSource), so it must stay a single line.
+ */
+const SOURCE = "pi";
 
 // ── Socket / bridge constants ─────────────────────────────────────────────────
 
@@ -614,7 +624,7 @@ function base(
   const env = collectEnv();
   return {
     session_id: `pi-${sessionId}`,
-    _source: "pi",
+    _source: SOURCE,
     _ppid: process.pid,
     _env: env,
     ...herdrMetadata(env),

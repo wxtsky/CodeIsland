@@ -1628,8 +1628,9 @@ final class AppState {
         let nativeAskIsRacing = event.rawJSON["_codeisland_native_ask_racing"] as? Bool == true
         // Marker-enabled OMP explicitly guarantees that its native ask dialog
         // races CodeIsland. Pi and legacy OMP block here, so hiding their card deadlocks.
+        // Step Code runs pi's extension, so its questions race the same way.
         if event.toolName == "AskUserQuestion",
-           (source != "pi" || !nativeAskIsRacing) {
+           ((source != "pi" && source != "stepfun") || !nativeAskIsRacing) {
             return true
         }
         return shouldAutoOpenPendingSurface(
@@ -3224,10 +3225,11 @@ final class AppState {
         // and OpenCode, whose multi-select answers are `string[]` (v1) or a
         // multiselect form field (v2) — a ", "-joined display string can't be
         // split back when a label itself contains ", " (#332). MiMo Code runs
-        // the same plugin against OpenCode 1.x's question API.
+        // the same plugin against OpenCode 1.x's question API, and Step Code
+        // pi's extension.
         let detailsSource = SessionSnapshot.normalizedSupportedSource(event.rawJSON["_source"] as? String)
         if !answerDetails.isEmpty,
-           (detailsSource == "pi" && event.toolUseId != nil)
+           ((detailsSource == "pi" || detailsSource == "stepfun") && event.toolUseId != nil)
             || detailsSource == "opencode" || detailsSource == "mimo" {
             updatedInput["_codeislandAnswerDetails"] = answerDetails
         }

@@ -171,7 +171,7 @@ CodeIsland 启动时会自动写入以下配置，配置被改动时会自动修
 | Qoder（IDE 与 Qoder App）/ Qoder CN / QoderWork | `~/.qoder/`、`~/.qoder-cn/`、`~/.qoderwork/` 下的 `settings.json` |
 | TRAE / TRAE CN | `~/.trae/hooks.json`、`~/.trae-cn/hooks.json`（需在 TRAE 里打开全局 Hook；若再在 TRAE 里导入 Claude Code 的 Hook，每个事件会到两次） |
 | TRAE CLI 1.0 / 2.0 | `~/.trae/traecli.yaml`、`~/.trae/cli/hooks.json`——2.0 会请你信任一次这些 Hook |
-| Factory、CodeBuddy、StepFun、WorkBuddy、WorkBuddy AI、Qwen Code | `~/.<工具>/settings.json`（WorkBuddy AI 为 `~/.workbuddy-ai/`） |
+| Factory、CodeBuddy、WorkBuddy、WorkBuddy AI、Qwen Code | `~/.<工具>/settings.json`（WorkBuddy AI 为 `~/.workbuddy-ai/`） |
 | Copilot CLI | `~/.copilot/hooks/codeisland.json` |
 | Kimi Code CLI | `~/.kimi-code/config.toml`（旧版为 `~/.kimi/`） |
 | Kiro CLI | `~/.kiro/agents/codeisland.json`，需用 `kiro --agent codeisland` 启动 |
@@ -182,6 +182,7 @@ CodeIsland 启动时会自动写入以下配置，配置被改动时会自动修
 | OpenCode | 插件 `~/.config/opencode/plugins/codeisland.js` |
 | MiMo Code / Xiaomi MiMo | 插件 `~/.config/mimocode/plugins/codeisland.js`，见[下文](#mimo) |
 | Pi / Oh My Pi | 扩展 `~/.pi/agent/extensions/codeisland.ts` / `~/.omp/agent/extensions/codeisland.ts` |
+| Step Code | Pi 的扩展 `~/.stepcode/agent/extensions/codeisland.ts`（CLI 与桌面端） |
 | OpenClaw | 插件 `~/.openclaw/codeisland-plugin/` |
 | DeepSeek Harness | [dsh-island](https://github.com/cdxiaodong/dsh-island) 插件，需[配置到 CodeIsland](#deepseek-harness) |
 | AiWork | 无需安装，直接读取 AiWork 本机守护进程 |

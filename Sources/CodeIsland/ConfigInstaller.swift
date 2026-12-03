@@ -186,6 +186,10 @@ struct ConfigInstaller {
     private static let ompAgentDir = NSHomeDirectory() + "/.omp/agent"
     private static let ompExtensionDir = NSHomeDirectory() + "/.omp/agent/extensions"
     private static let ompExtensionPath = NSHomeDirectory() + "/.omp/agent/extensions/codeisland.ts"
+    // Step Code (StepFun) is built on pi and loads pi extensions from its own agent dir.
+    private static let stepCodeAgentDir = NSHomeDirectory() + "/.stepcode/agent"
+    private static let stepCodeExtensionDir = NSHomeDirectory() + "/.stepcode/agent/extensions"
+    private static let stepCodeExtensionPath = NSHomeDirectory() + "/.stepcode/agent/extensions/codeisland.ts"
     // OpenClaw (openclaw.ai) — Gateway daemon. We install a local plugin pack
     // directory and register it in ~/.openclaw/openclaw.json via
     // plugins.load.paths + plugins.entries.codeisland.enabled.
@@ -521,12 +525,15 @@ struct ConfigInstaller {
         // CodeBuddy CN has no row of its own: its IDE's agent runs the hooks
         // above, and the bridge tells its events apart by the IDE's bundle id.
         // The ~/.codybuddycn file once written here is in retiredHookFiles.
-        // StepFun — Claude Code fork
+        // Step Code (StepFun's agent, built on pi): CodeIsland's pi extension,
+        // labelled for Step Code, auto-discovered from ~/.stepcode/agent/extensions.
+        // The `stepfun` source is the old "StepFun" entry's; the hooks it wrote
+        // to ~/.stepfun/settings.json were read by nothing (retiredHookFiles).
         CLIConfig(
-            name: "StepFun", source: "stepfun",
-            configPath: ".stepfun/settings.json", configKey: "hooks",
-            format: .claude,
-            events: defaultEvents(for: .claude)
+            name: "Step Code", source: "stepfun",
+            configPath: ".stepcode/agent/extensions/codeisland.ts", configKey: "",
+            format: .none,
+            events: []
         ),
         // AntiGravity — Claude Code fork
         CLIConfig(
@@ -1102,7 +1109,8 @@ struct ConfigInstaller {
                 if !installHermesHooks(fm: fm) { ok = false }
             } else if cli.format == .zcode {
                 if !installZcodeHooks(fm: fm) { ok = false }
-            } else if cli.source == "pi" || cli.source == "omp" || cli.source == "openclaw" || cli.source == "dsh" {
+            } else if cli.source == "pi" || cli.source == "omp" || cli.source == "stepfun"
+                        || cli.source == "openclaw" || cli.source == "dsh" {
                 continue
             } else {
                 if !installExternalHooks(cli: cli, fm: fm) { ok = false }
@@ -1143,6 +1151,11 @@ struct ConfigInstaller {
             if !installOmpExtension(fm: fm) { ok = false }
         }
 
+        // Install Step Code's copy of the pi extension
+        if isEnabled(source: "stepfun") {
+            if !installStepCodeExtension(fm: fm) { ok = false }
+        }
+
         // Install OpenClaw plugin
         if isEnabled(source: "openclaw") {
             if !installOpenclawPlugin(fm: fm) { ok = false }
@@ -1172,6 +1185,8 @@ struct ConfigInstaller {
                 uninstallPiExtension(fm: fm)
             } else if cli.source == "omp" {
                 uninstallOmpExtension(fm: fm)
+            } else if cli.source == "stepfun" {
+                uninstallStepCodeExtension(fm: fm)
             } else if cli.source == "openclaw" {
                 uninstallOpenclawPlugin(fm: fm)
             } else if cli.source == "dsh" {
@@ -1208,6 +1223,7 @@ struct ConfigInstaller {
         if source == "mimo" { return isMimoPluginInstalled(fm: FileManager.default) }
         if source == "pi" { return isPiExtensionInstalled(fm: FileManager.default) }
         if source == "omp" { return isOmpExtensionInstalled(fm: FileManager.default) }
+        if source == "stepfun" { return isStepCodeExtensionInstalled(fm: FileManager.default) }
         if source == "openclaw" { return isOpenclawPluginInstalled(fm: FileManager.default) }
         if source == "dsh" { return isDshInstalled() }
         if source == "traecli" { return isTraecliHooksInstalled(fm: FileManager.default) }
@@ -1229,6 +1245,7 @@ struct ConfigInstaller {
         if source == "mimo" { return mimoPresenceDetected() }
         if source == "pi" { return FileManager.default.fileExists(atPath: piAgentDir) }
         if source == "omp" { return FileManager.default.fileExists(atPath: ompAgentDir) }
+        if source == "stepfun" { return FileManager.default.fileExists(atPath: stepCodeAgentDir) }
         if source == "openclaw" { return FileManager.default.fileExists(atPath: openclawDir) }
         if source == "dsh" {
             // DSH harness home defaults to ~/.dsh (override with $DSH_HOME).
@@ -1369,6 +1386,9 @@ struct ConfigInstaller {
             if source == "omp" {
                 return installOmpExtension(fm: fm)
             }
+            if source == "stepfun" {
+                return installStepCodeExtension(fm: fm)
+            }
             guard let cli = allCLIs.first(where: { $0.source == source }) else { return false }
             if cli.source == "claude" {
                 return installClaudeHooks(cli: cli, fm: fm)
@@ -1393,6 +1413,8 @@ struct ConfigInstaller {
                 uninstallPiExtension(fm: fm)
             } else if source == "omp" {
                 uninstallOmpExtension(fm: fm)
+            } else if source == "stepfun" {
+                uninstallStepCodeExtension(fm: fm)
             } else if let cli = allCLIs.first(where: { $0.source == source }) {
                 if cli.source == "traecli" {
                     uninstallTraecliHooks(fm: fm)
@@ -1429,6 +1451,8 @@ struct ConfigInstaller {
                 dirExists = fm.fileExists(atPath: piAgentDir)
             } else if cli.source == "omp" {
                 dirExists = fm.fileExists(atPath: ompAgentDir)
+            } else if cli.source == "stepfun" {
+                dirExists = fm.fileExists(atPath: stepCodeAgentDir)
             } else if cli.format == .zcode {
                 // Config lives one level below the app's real root (#245).
                 dirExists = fm.fileExists(atPath: NSHomeDirectory() + "/.zcode")
@@ -1472,6 +1496,13 @@ struct ConfigInstaller {
             if cli.source == "omp" {
                 if isOmpExtensionInstalled(fm: fm) { continue }
                 if installOmpExtension(fm: fm) {
+                    repaired.append(cli.name)
+                }
+                continue
+            }
+            if cli.source == "stepfun" {
+                if isStepCodeExtensionInstalled(fm: fm) { continue }
+                if installStepCodeExtension(fm: fm) {
                     repaired.append(cli.name)
                 }
                 continue
@@ -3213,8 +3244,11 @@ struct ConfigInstaller {
     /// - `.codybuddycn/settings.json`: CodeBuddy CN keeps its data in
     ///   `~/.codebuddycn` (product.json `dataFolderName`, 4.12.4) and its agent
     ///   runs the hooks in `~/.codebuddy/settings.json`.
+    /// - `.stepfun/settings.json`: the old "StepFun" entry's. Step Code, built
+    ///   on pi, runs extensions instead (its pi extension, `stepfun` source).
     static let retiredHookFiles: [String] = [
         ".codybuddycn/settings.json",
+        ".stepfun/settings.json",
     ]
 
     /// `home` is for tests. A file with nothing of CodeIsland's in it is not
@@ -3599,6 +3633,56 @@ struct ConfigInstaller {
         // pi-only bump would force a false "needs repair" for healthy OMP installs.
         return content.contains("CodeIsland pi extension")
             && content.contains("// version: \(ompExtensionVersion)")
+    }
+
+    // MARK: - Step Code extension
+
+    /// The line `stepCodeExtensionSource(from:)` rewrites.
+    static let stepCodeExtensionSourceMarker = #"const SOURCE = "pi";"#
+    static let stepCodeExtensionSourceLine = #"const SOURCE = "stepfun";"#
+
+    /// The pi extension, labelled for Step Code. Step Code is built on pi: it
+    /// loads pi extensions from ~/.stepcode/agent/extensions and fires pi's
+    /// events (stepfun-ai/Step-Code, coding-agent's extensions/loader.ts and
+    /// types.ts), so only the source its events carry changes. nil when the
+    /// marker is not there exactly once, rather than a copy that reports pi.
+    static func stepCodeExtensionSource(from piSource: String) -> String? {
+        guard piSource.components(separatedBy: stepCodeExtensionSourceMarker).count == 2 else { return nil }
+        return piSource.replacingOccurrences(of: stepCodeExtensionSourceMarker, with: stepCodeExtensionSourceLine)
+    }
+
+    /// Writes Step Code's copy, only when ~/.stepcode/agent exists. It keeps
+    /// pi's banner and version line, so a pi bump replaces it too.
+    @discardableResult
+    static func installStepCodeExtension(
+        agentDir: String = stepCodeAgentDir,
+        extensionDir: String = stepCodeExtensionDir,
+        extensionPath: String = stepCodeExtensionPath,
+        fm: FileManager
+    ) -> Bool {
+        guard fm.fileExists(atPath: agentDir) else { return true }
+        guard let base = piExtensionSource(), let source = stepCodeExtensionSource(from: base) else { return false }
+        try? fm.createDirectory(atPath: extensionDir, withIntermediateDirectories: true)
+        if fm.fileExists(atPath: extensionPath) { try? fm.removeItem(atPath: extensionPath) }
+        return fm.createFile(atPath: extensionPath, contents: Data(source.utf8))
+    }
+
+    static func uninstallStepCodeExtension(
+        extensionPath: String = stepCodeExtensionPath,
+        fm: FileManager
+    ) {
+        uninstallPiExtension(piExtensionPath: extensionPath, fm: fm)
+    }
+
+    /// Installed = the current pi extension, labelled for Step Code.
+    static func isStepCodeExtensionInstalled(
+        extensionPath: String = stepCodeExtensionPath,
+        fm: FileManager
+    ) -> Bool {
+        guard isPiExtensionInstalled(piExtensionPath: extensionPath, fm: fm),
+              let data = fm.contents(atPath: extensionPath)
+        else { return false }
+        return String(decoding: data, as: UTF8.self).contains(stepCodeExtensionSourceLine)
     }
 
     // MARK: - OpenClaw plugin (#235)

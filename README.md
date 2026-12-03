@@ -171,7 +171,7 @@ CodeIsland writes these for you on launch (and repairs them if they drift); each
 | Qoder (IDE and Qoder App) / Qoder CN / QoderWork | `~/.qoder/`, `~/.qoder-cn/`, `~/.qoderwork/` `settings.json` |
 | TRAE / TRAE CN | `~/.trae/hooks.json`, `~/.trae-cn/hooks.json` (turn on global hooks in TRAE; also importing Claude Code's hooks there makes each event arrive twice) |
 | TRAE CLI 1.0 / 2.0 | `~/.trae/traecli.yaml`, `~/.trae/cli/hooks.json` — 2.0 asks you to trust the hooks once |
-| Factory, CodeBuddy, StepFun, WorkBuddy, WorkBuddy AI, Qwen Code | `~/.<tool>/settings.json` (WorkBuddy AI: `~/.workbuddy-ai/`) |
+| Factory, CodeBuddy, WorkBuddy, WorkBuddy AI, Qwen Code | `~/.<tool>/settings.json` (WorkBuddy AI: `~/.workbuddy-ai/`) |
 | Copilot CLI | `~/.copilot/hooks/codeisland.json` |
 | Kimi Code CLI | `~/.kimi-code/config.toml` (or legacy `~/.kimi/`) |
 | Kiro CLI | `~/.kiro/agents/codeisland.json` — launch with `kiro --agent codeisland` |
@@ -182,6 +182,7 @@ CodeIsland writes these for you on launch (and repairs them if they drift); each
 | OpenCode | plugin at `~/.config/opencode/plugins/codeisland.js` |
 | MiMo Code / Xiaomi MiMo | plugin at `~/.config/mimocode/plugins/codeisland.js` — [see below](#mimo) |
 | Pi / Oh My Pi | extension at `~/.pi/agent/extensions/codeisland.ts` / `~/.omp/agent/extensions/codeisland.ts` |
+| Step Code | Pi's extension at `~/.stepcode/agent/extensions/codeisland.ts` (CLI and desktop app) |
 | OpenClaw | plugin at `~/.openclaw/codeisland-plugin/` |
 | DeepSeek Harness | [dsh-island](https://github.com/cdxiaodong/dsh-island) plugin — [point it at CodeIsland](#deepseek-harness) |
 | AiWork | nothing to install — read from AiWork's local daemon |
