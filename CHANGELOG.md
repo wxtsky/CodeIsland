@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [v1.0.42] - 2026-12-03
 
 ### English
 - **The island no longer quits now and then while it draws a card or the collapsed bar.** To size a card's branch name, the collapsed bar's project name and a few other labels, CodeIsland asked macOS for the monospaced system font each time a card was drawn, measured the text, and let the font go. macOS sometimes answers that request with no font, when the last copy of it has just been released, and measuring text with no font ends the app: on macOS 27, v1.0.41 crashed repeatedly this way ("attempt to insert nil object"). These labels are now sized from the font's fixed character width and by SwiftUI's own layout, without asking macOS for a font, and come out exactly as wide as before (#405, thanks @franksde)
