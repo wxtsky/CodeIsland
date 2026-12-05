@@ -124,6 +124,68 @@ describe("OpenCode 2 event mapping", () => {
       .toMatchObject({ hook_event_name: "UserPromptSubmit" });
   });
 
+  test("OpenCode 2.4+ execution turn maps inbox + execution lifecycle + archive cleanly", () => {
+    const map = createV2Mapper(base);
+    expect(map(ev("session.created", { sessionID: "ses_24", location: { directory: "/p/v24" }, projectID: "prj", slug: "s", version: "2.4.5" })))
+      .toEqual({ session_id: "opencode-ses_24", _source: "opencode", hook_event_name: "SessionStart", cwd: "/p/v24" });
+    expect(map(ev("session.inbox.enqueued", { sessionID: "ses_24", inboxID: "msg_u", item: { type: "user", payload: { text: "explain this" } } })))
+      .toMatchObject({ hook_event_name: "UserPromptSubmit", prompt: "explain this", cwd: "/p/v24" });
+    // Started right after user inbox enqueue should not emit a duplicate UserPromptSubmit.
+    expect(map(ev("session.execution.started", { sessionID: "ses_24" }))).toBeNull();
+    expect(map(ev("session.tool.input.started", { sessionID: "ses_24", assistantMessageID: "msg_a", id: "call_1", name: "shell" }))).toBeNull();
+    expect(map(ev("session.tool.called", { sessionID: "ses_24", assistantMessageID: "msg_a", id: "call_1", input: { command: "pwd" }, executed: true })))
+      .toMatchObject({ hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command: "pwd" } });
+    expect(map(ev("session.tool.success", { sessionID: "ses_24", assistantMessageID: "msg_a", id: "call_1", content: [], executed: true })))
+      .toMatchObject({ hook_event_name: "PostToolUse", tool_name: "Bash" });
+    expect(map(ev("session.renamed", { sessionID: "ses_24", title: "Explain network flow" }))).toBeNull();
+    expect(map(ev("session.text.ended", { sessionID: "ses_24", assistantMessageID: "msg_a", ordinal: 0, text: "All done." }))).toBeNull();
+    expect(map(ev("session.execution.succeeded", { sessionID: "ses_24" })))
+      .toMatchObject({ hook_event_name: "Stop", cwd: "/p/v24", last_assistant_message: "All done.", session_title: "Explain network flow" });
+    expect(map(ev("session.archived", { sessionID: "ses_24" })))
+      .toMatchObject({ session_id: "opencode-ses_24", hook_event_name: "SessionEnd" });
+  });
+
+  test("OpenCode 2.4+ execution.started without preceding inbox emits UserPromptSubmit and clears stale reply", () => {
+    const map = createV2Mapper(base);
+    expect(map(ev("session.created", { sessionID: "ses_next", location: { directory: "/p/next" } })))
+      .toMatchObject({ hook_event_name: "SessionStart" });
+    expect(map(ev("session.execution.started", { sessionID: "ses_next" })))
+      .toMatchObject({ hook_event_name: "UserPromptSubmit", cwd: "/p/next" });
+    expect(map(ev("session.text.ended", { sessionID: "ses_next", text: "First reply" }))).toBeNull();
+    expect(map(ev("session.execution.succeeded", { sessionID: "ses_next" })))
+      .toMatchObject({ hook_event_name: "Stop", last_assistant_message: "First reply" });
+    // Queued follow-up turn without a fresh inbox enqueue event still marks working and clears prior text.
+    expect(map(ev("session.execution.started", { sessionID: "ses_next" })))
+      .toMatchObject({ hook_event_name: "UserPromptSubmit", cwd: "/p/next" });
+    expect(map(ev("session.execution.succeeded", { sessionID: "ses_next" })))
+      .toEqual({ session_id: "opencode-ses_next", _source: "opencode", hook_event_name: "Stop", cwd: "/p/next", last_assistant_message: undefined });
+  });
+
+  test("OpenCode 2.4+ retry, failure, and interrupted execution events map appropriately", () => {
+    const map = createV2Mapper(base);
+    expect(map(ev("session.retry.scheduled", { sessionID: "ses_err", attempt: 1 })))
+      .toMatchObject({ hook_event_name: "UserPromptSubmit" });
+    expect(map(ev("session.renamed", { sessionID: "ses_err", title: "Retry session" }))).toBeNull();
+    expect(map(ev("session.text.ended", { sessionID: "ses_err", text: "Partial output" }))).toBeNull();
+    expect(map(ev("session.execution.failed", {
+      sessionID: "ses_err",
+      error: { type: "rate_limit", message: "Too many requests" },
+    }))).toMatchObject({
+      hook_event_name: "StopFailure",
+      error: "rate_limit",
+      error_message: "Too many requests",
+      last_assistant_message: "Partial output",
+      session_title: "Retry session",
+    });
+
+    expect(map(ev("session.execution.interrupted", { sessionID: "ses_err", reason: "user" })))
+      .toMatchObject({ hook_event_name: "Stop", stop_reason: "user" });
+    for (const reason of ["inactivity", "shutdown", "superseded"]) {
+      expect(map(ev("session.execution.interrupted", { sessionID: "ses_err", reason })))
+        .toMatchObject({ hook_event_name: "Stop", stop_reason: "interrupted" });
+    }
+  });
+
   test("permission.asked uses the v2 shape (action/resources), with v2 action names", () => {
     const map = createV2Mapper(base);
     const mapped = map(ev("permission.asked", {
@@ -311,6 +373,35 @@ describe("OpenCode 2 runtime round-trips", () => {
     await a.handle(shared);
     await b.handle(shared);
     expect(a.asked.length + b.asked.length).toBe(1);
+  });
+
+  test("mid-session adoption works with OpenCode 2.4+ execution events", async () => {
+    const sent: any[] = [];
+    const lookups: string[] = [];
+    const handle = createV2Runtime({
+      base,
+      send: async (payload: unknown) => { sent.push(payload); return true; },
+      ask: async () => null,
+      replyPermission: async () => {},
+      replyForm: async () => true,
+      cancelForm: async () => true,
+      canAnswerForms: () => true,
+      lookupSession: async (id: string) => {
+        lookups.push(id);
+        return { data: { id, location: { directory: "/p/late24" }, title: "Adopted 2.4 run" } };
+      },
+    });
+    await handle(ev("session.execution.started", { sessionID: "ses_late24" }));
+    await handle(ev("session.text.ended", { sessionID: "ses_late24", text: "Completed." }));
+    await handle(ev("session.execution.succeeded", { sessionID: "ses_late24" }));
+    expect(lookups).toEqual(["ses_late24"]);
+    expect(sent[0]).toMatchObject({ hook_event_name: "UserPromptSubmit", cwd: "/p/late24" });
+    expect(sent[1]).toMatchObject({
+      hook_event_name: "Stop",
+      cwd: "/p/late24",
+      last_assistant_message: "Completed.",
+      session_title: "Adopted 2.4 run",
+    });
   });
 });
 
