@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import os.log
+import CodeIslandCore
 
 private let log = Logger(subsystem: "com.codeisland", category: "Panel")
 
@@ -300,6 +301,8 @@ class PanelWindowController: NSObject, NSWindowDelegate {
     private var visibilityTimer: Timer?
     private var autoScreenPoller: Timer?
     private var fullscreenPoller: Timer?
+    /// One-shot re-check for "hide after idle for N minutes"; see `updateVisibility()`.
+    private var autoHideTimer: Timer?
     private var isSessionObservationArmed = false
     private var fullscreenHide = PanelFullscreenHide()
     private var settingsObservers: [NSObjectProtocol] = []
@@ -795,10 +798,30 @@ class PanelWindowController: NSObject, NSWindowDelegate {
             return
         }
 
-        if settings.hideWhenNoSession && appState.activeSessionCount == 0 {
-            panel.orderOut(nil)
-            MascotAnimationGate.shared.setPanelVisible(false)
-            return
+        autoHideTimer?.invalidate()
+        autoHideTimer = nil
+        if settings.hideWhenNoSession {
+            let sessions = appState.sessions.values
+            let scope = settings.autoHideScope
+            let idleMinutes = settings.autoHideIdleMinutes
+            if IslandAutoHidePolicy.shouldHide(
+                scope: scope, idleTimeoutMinutes: idleMinutes, sessions: sessions, now: Date()
+            ) {
+                panel.orderOut(nil)
+                MascotAnimationGate.shared.setPanelVisible(false)
+                return
+            }
+            // Idle sessions keep the island up until their timeout; nothing
+            // else would re-run this check when it runs out.
+            if scope == .anySession,
+               let deadline = IslandAutoHidePolicy.idleDeadline(
+                   idleTimeoutMinutes: idleMinutes, sessions: sessions) {
+                let timer = Timer(fire: deadline, interval: 0, repeats: false) { [weak self] _ in
+                    Task { @MainActor in self?.updateVisibility() }
+                }
+                RunLoop.main.add(timer, forMode: .common)
+                autoHideTimer = timer
+            }
         }
 
         if !panel.isVisible {

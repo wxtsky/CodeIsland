@@ -124,6 +124,7 @@ struct NotchPanelView: View {
     @AppStorage(SettingsKey.showAgentDetails) private var showAgentDetails = SettingsDefaults.showAgentDetails
     @AppStorage(SettingsKey.smartSuppress) private var smartSuppress = SettingsDefaults.smartSuppress
     @AppStorage(SettingsKey.hideWhenNoSession) private var hideWhenNoSession = SettingsDefaults.hideWhenNoSession
+    @AppStorage(SettingsKey.autoHideScope) private var autoHideScope = SettingsDefaults.autoHideScope
     @AppStorage(SettingsKey.islandTheme) private var islandTheme = SettingsDefaults.islandTheme
     @AppStorage(SettingsKey.showToolStatus) private var showToolStatus = SettingsDefaults.showToolStatus
     @AppStorage(SettingsKey.collapsedWidthScale) private var collapsedWidthScale = SettingsDefaults.collapsedWidthScale
@@ -167,7 +168,10 @@ struct NotchPanelView: View {
     }
     /// Whether the bar content should be visible (respects hideWhenNoSession)
     private var showBar: Bool {
-        isActive && !(hideWhenNoSession && appState.activeSessionCount == 0)
+        // "Keep idle sessions" leaves the hiding to PanelWindowController, which
+        // also knows the idle timeout; this only has to keep the bar drawn.
+        let hidesIdle = hideWhenNoSession && AutoHideScope(stored: autoHideScope) == .activeOnly
+        return isActive && !(hidesIdle && appState.activeSessionCount == 0)
     }
     private var shouldShowExpanded: Bool {
         showBar && appState.surface.isExpanded
