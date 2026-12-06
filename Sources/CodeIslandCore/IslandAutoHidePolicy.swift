@@ -60,7 +60,16 @@ public enum IslandAutoHidePolicy {
         guard idleTimeoutMinutes > 0,
               !sessions.isEmpty,
               !sessions.contains(where: { $0.status != .idle }),
-              let latest = sessions.map(\.lastActivity).max() else { return nil }
+              let latest = sessions.map(Self.idleStart(of:)).max() else { return nil }
         return latest.addingTimeInterval(TimeInterval(idleTimeoutMinutes) * 60)
+    }
+
+    /// When an idle session went idle. `lastActivity` is no stand-in: every hook
+    /// bumps it, an `idle_prompt` Notification included (which would postpone
+    /// hiding while nothing is happening), and a session settled to idle by
+    /// cleanup keeps the stale value from before its silence (which would hide
+    /// the island the moment it settles).
+    static func idleStart(of session: SessionSnapshot) -> Date {
+        session.idleSince ?? session.lastActivity
     }
 }

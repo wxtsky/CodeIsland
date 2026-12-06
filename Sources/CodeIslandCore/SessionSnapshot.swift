@@ -92,7 +92,20 @@ public struct SessionSnapshot: Equatable, Sendable {
         "google-antigravity",
     ]
 
-    public var status: AgentStatus = .idle
+    public var status: AgentStatus = .idle {
+        didSet {
+            // Only a change between idle and not idle moves the clock: a second
+            // "idle" (an `idle_prompt` Notification, a cleanup pass) must not
+            // restart it, and neither refreshes or stales it through
+            // ``lastActivity``, which every hook bumps.
+            guard (oldValue == .idle) != (status == .idle) else { return }
+            idleSince = status == .idle ? Date() : nil
+        }
+    }
+    /// When the session last went idle; nil while it is not idle, and for a
+    /// session that has been idle since it was created (then ``lastActivity``
+    /// is the best answer there is).
+    public internal(set) var idleSince: Date?
     public var currentTool: String? {
         didSet { if currentTool != oldValue { currentToolUseId = nil } }
     }

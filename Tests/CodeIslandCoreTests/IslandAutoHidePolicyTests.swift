@@ -74,4 +74,71 @@ final class IslandAutoHidePolicyTests: XCTestCase {
         XCTAssertEqual(AutoHideScope(stored: "anySession"), .anySession)
         XCTAssertEqual(AutoHideScope(stored: AutoHideScope.default.rawValue), .activeOnly)
     }
+
+    // MARK: - The idle clock is idle-entry time, not lastActivity
+
+    /// Cleanup settles a silent session to idle without touching `lastActivity`,
+    /// so a session whose last hook came 6 minutes ago has only just gone idle.
+    func testASessionSettledToIdleByCleanupStartsItsTimeoutThen() {
+        var settled = session(.running, idleFor: 6 * 60)   // last hook 6 min ago
+        let before = Date()
+        settled.status = .idle                              // what cleanupIdleSessions does
+        let after = Date()
+
+        let since = try! XCTUnwrap(settled.idleSince)
+        XCTAssertTrue(since >= before && since <= after)
+        XCTAssertFalse(
+            IslandAutoHidePolicy.shouldHide(
+                scope: .anySession, idleTimeoutMinutes: 5, sessions: [settled], now: after),
+            "a 5 minute timeout must not hide the island the moment cleanup settles a session")
+        XCTAssertTrue(
+            IslandAutoHidePolicy.shouldHide(
+                scope: .anySession, idleTimeoutMinutes: 5, sessions: [settled],
+                now: after.addingTimeInterval(5 * 60 + 1)))
+    }
+
+    /// An `idle_prompt` Notification re-sets idle and bumps `lastActivity`
+    /// while nothing is happening; it must not push the deadline out.
+    func testAnIdlePromptDoesNotPostponeHiding() throws {
+        var idle = session(.idle)
+        idle.idleSince = now.addingTimeInterval(-9 * 60)    // went idle 9 min ago
+        idle.lastActivity = now                             // idle_prompt just bumped it
+        idle.status = .idle                                 // ... and re-asserted idle
+
+        XCTAssertEqual(idle.idleSince, now.addingTimeInterval(-9 * 60), "idle -> idle keeps the clock")
+        XCTAssertFalse(hides(.anySession, minutes: 10, [idle]))
+        let deadline = try XCTUnwrap(IslandAutoHidePolicy.idleDeadline(idleTimeoutMinutes: 10, sessions: [idle]))
+        XCTAssertEqual(deadline, now.addingTimeInterval(60), "deadline counts from going idle, not from the notification")
+        XCTAssertTrue(
+            IslandAutoHidePolicy.shouldHide(
+                scope: .anySession, idleTimeoutMinutes: 10, sessions: [idle],
+                now: now.addingTimeInterval(61)))
+    }
+
+    func testIdleSinceFollowsTheStatus() {
+        var s = session(.idle)
+        XCTAssertNil(s.idleSince, "idle since creation has no entry time; lastActivity stands in")
+
+        s.status = .running
+        XCTAssertNil(s.idleSince)
+        s.status = .waitingApproval      // active -> active: still nothing
+        XCTAssertNil(s.idleSince)
+
+        let before = Date()
+        s.status = .idle
+        let first = try! XCTUnwrap(s.idleSince)
+        XCTAssertGreaterThanOrEqual(first, before)
+
+        s.status = .idle
+        XCTAssertEqual(s.idleSince, first)
+        s.status = .processing
+        XCTAssertNil(s.idleSince, "work resuming clears it")
+    }
+
+    func testTheNewestIdleEntryDecidesTheDeadline() throws {
+        var older = session(.idle); older.idleSince = now.addingTimeInterval(-600)
+        var newer = session(.idle); newer.idleSince = now.addingTimeInterval(-60)
+        let deadline = try XCTUnwrap(IslandAutoHidePolicy.idleDeadline(idleTimeoutMinutes: 10, sessions: [older, newer]))
+        XCTAssertEqual(deadline, now.addingTimeInterval(-60 + 600))
+    }
 }
