@@ -810,12 +810,12 @@ final class AppState {
         //    clock right after: their session store stays silent through a long
         //    tool run and for as long as a permission card is left open.
         for (key, session) in sessions
-            where !processMonitor.isWatching(key)
+            where !key.hasPrefix(DoubaoWork.sessionPrefix)
+            && !processMonitor.isWatching(key)
             && session.status != .idle
             && !session.isRemote
             && !key.hasPrefix(Self.coworkSessionPrefix)
-            && !key.hasPrefix(GeminiDesktop.sessionPrefix)
-            && !key.hasPrefix(DoubaoWork.sessionPrefix) {
+            && !key.hasPrefix(GeminiDesktop.sessionPrefix) {
             let elapsed = -session.lastActivity.timeIntervalSinceNow
             let threshold: TimeInterval
             switch session.status {
