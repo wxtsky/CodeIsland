@@ -513,6 +513,17 @@ public struct HookIntake {
         if let source = effectiveSource {
             json["_source"] = source
         }
+        if effectiveSource == "google-antigravity", json["hook_event_name"] as? String == "PreInvocation" {
+            // Subsequent model calls in the turn must neither chime again
+            // nor clear the current tool from the card.
+            guard json["invocationNum"] as? Int == 0,
+                  let sessionId = Self.nonEmptyString(json["session_id"]) else { return nil }
+            let cwd = Self.nonEmptyString(json["cwd"])
+            let model = Self.nonEmptyString(json["modelName"])
+            json = ["hook_event_name": "UserPromptSubmit", "_source": "google-antigravity", "session_id": sessionId]
+            json["cwd"] = cwd
+            json["model"] = model
+        }
         if bridgeSource.viaPlugin {
             json["_via_plugin"] = true
         }

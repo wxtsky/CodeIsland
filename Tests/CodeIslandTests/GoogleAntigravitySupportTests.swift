@@ -71,7 +71,7 @@ final class GoogleAntigravitySupportTests: XCTestCase {
 
     func testAntigravityDefaultEventsAreClaudeStylePascalCase() {
         let names = ConfigInstaller.defaultEvents(for: .antigravityNamed).map { $0.0 }
-        XCTAssertEqual(names, ["PreToolUse", "PostToolUse", "Stop"])
+        XCTAssertEqual(names, ["PreInvocation", "PreToolUse", "PostToolUse", "Stop"])
     }
 
     // MARK: - Named-config writer (~/.gemini/config/hooks.json shape)
@@ -129,6 +129,42 @@ final class GoogleAntigravitySupportTests: XCTestCase {
         let stopCommand = try XCTUnwrap(stopEntry["command"] as? String)
         XCTAssertTrue(stopCommand.contains("codeisland-bridge --source google-antigravity"))
         XCTAssertTrue(stopCommand.contains("--event Stop"))
+
+        let modelHandler = try XCTUnwrap((wrapper["PreInvocation"] as? [[String: Any]])?.first)
+        XCTAssertEqual(modelHandler["type"] as? String, "command")
+        XCTAssertNil(modelHandler["hooks"])
+        XCTAssertNil(modelHandler["matcher"])
+        XCTAssertTrue((modelHandler["command"] as? String)?.contains("--event PreInvocation") == true)
+    }
+
+    @MainActor
+    func testModelOnlyTurnsReuseTheConversationCard() throws {
+        let facts = HookIntake.Facts(sourceTag: "google-antigravity")
+        let state = AppState()
+        let id = "synthetic-agy-conversation"
+        func accept(_ event: String, extra: [String: Any] = [:]) -> HookIntake? {
+            HookIntake(
+                stdin: ["hookEventName": event, "conversationId": id].merging(extra) { _, value in value },
+                facts: facts
+            )
+        }
+        func apply(_ intake: HookIntake?) throws {
+            let payload = try XCTUnwrap(intake).payload
+            state.handleEvent(try XCTUnwrap(HookEvent(from: JSONSerialization.data(withJSONObject: payload))))
+        }
+        for _ in 0..<2 {
+            try apply(accept("PreInvocation", extra: [
+                "invocationNum": 0, "lastUserInput": "Synthetic secret", "modelName": "synthetic-model",
+            ]))
+            XCTAssertEqual(state.sessions[id]?.status, .processing)
+            XCTAssertEqual(state.sessions[id]?.model, "synthetic-model")
+            XCTAssertNil(state.sessions[id]?.lastUserPrompt)
+            XCTAssertNil(accept("PreInvocation", extra: ["invocationNum": 1]))
+            XCTAssertNil(accept("PreInvocation"))
+            try apply(accept("Stop", extra: ["fullyIdle": true]))
+            XCTAssertEqual(state.sessions[id]?.status, .idle)
+        }
+        XCTAssertEqual(state.sessions.keys.filter { $0 == id }.count, 1)
     }
 
     /// A config written before #297 (Stop wrapped in a `hooks` array) must read

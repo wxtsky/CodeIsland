@@ -266,7 +266,11 @@ alarm(0)  // stdin done, cancel preliminary alarm
 let stdinObject = HookIntake.stdinObject(input, sourceTag: sourceTag)
 // The whole payload only under CODEISLAND_DEBUG=1. What HookIntake leaves out
 // of the event (Hermes's copy of the conversation) stays out of it even then.
-if bridgeLog.logsPayloads {
+// Antigravity's model-start hook reports the prompt, but the island needs
+// only its session and status. The forwarded payload is logged below.
+let isAntigravityModelStart = sourceTag == "google-antigravity"
+    && (eventTag == "PreInvocation" || stdinObject?["hookEventName"] as? String == "PreInvocation")
+if bridgeLog.logsPayloads && !isAntigravityModelStart {
     if HookIntake.dropsPartsOfStdin(sourceTag: sourceTag),
        let stdinObject,
        let data = try? JSONSerialization.data(withJSONObject: stdinObject),

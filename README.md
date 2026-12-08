@@ -317,6 +317,8 @@ Replace `<uid>` with the output of `id -u`. For another DSH profile, use that pr
 
 Antigravity's app, Antigravity IDE and the `agy` CLI all read `~/.gemini/config/hooks.json`, so one install covers all three.
 
+CodeIsland shows a turn as soon as Antigravity calls the model, including replies that use no tools. If hooks were installed before this option shipped, use **Settings → Hooks → Reinstall Hooks** to add the turn-start hook.
+
 Antigravity's `PreToolUse` hook can refuse a tool call but can't approve one, so the island *observes* Antigravity: it shows the running tool and hands every decision straight back to Antigravity's own permission prompt, so your grants and "Always Allow" keep working.
 
 </details>
