@@ -282,8 +282,11 @@ struct NotchPanelView: View {
                 performer.perform(.alignment, performanceTime: .default)
             }
         }
-        hoverPhase = NotchHoverInteraction.nextPhase(from: hoverPhase, event: .expandDelayElapsed)
         withAnimation(NotchAnimation.open) {
+            // In the open spring's transaction: set before it, the prehover
+            // widening and scale were dropped without animation, and the
+            // island stepped inward for a moment before the spring widened it.
+            hoverPhase = NotchHoverInteraction.nextPhase(from: hoverPhase, event: .expandDelayElapsed)
             appState.surface = .sessionList
             appState.cancelCompletionQueue()
             if appState.activeSessionId == nil {
