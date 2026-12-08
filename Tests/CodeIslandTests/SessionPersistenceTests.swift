@@ -3,6 +3,43 @@ import XCTest
 import CodeIslandCore
 
 final class SessionPersistenceTests: XCTestCase {
+    @MainActor
+    func testWorkingDirectoryExclusionAppliesToDiscoveryAndRestore() {
+        let settings = SettingsManager.shared
+        let previous = settings.excludedHookCwdSubstrings
+        settings.excludedHookCwdSubstrings = " , /workers/ , "
+        defer {
+            settings.excludedHookCwdSubstrings = previous
+            SessionPersistence.clear()
+        }
+
+        let excluded = "/tmp/example/workers/task"
+        let allowed = "/tmp/example"
+        func discovered(_ id: String, cwd: String) -> DiscoveredSession {
+            DiscoveredSession(sessionId: id, cwd: cwd, tty: nil, model: nil,
+                              pid: nil, modifiedAt: Date(), recentMessages: [], source: "grok")
+        }
+        let discovery = AppState()
+        discovery.integrateDiscovered([
+            discovered("hidden", cwd: excluded), discovered("visible", cwd: allowed),
+        ])
+        XCTAssertNil(discovery.sessions["hidden"])
+        XCTAssertNotNil(discovery.sessions["visible"])
+
+        var worker = SessionSnapshot()
+        worker.source = "grok"
+        worker.cwd = excluded
+        worker.lastUserPrompt = "Example prompt"
+        var project = worker
+        project.cwd = allowed
+        SessionPersistence.save(["hidden": worker, "visible": project])
+
+        let restoration = AppState()
+        restoration.restoreSessions()
+        XCTAssertNil(restoration.sessions["hidden"])
+        XCTAssertNotNil(restoration.sessions["visible"])
+    }
+
     /// A Gemini Desktop card has no process and no prompt, which restore
     /// otherwise takes for a finished card with nothing to show.
     @MainActor

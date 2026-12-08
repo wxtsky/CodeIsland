@@ -3832,11 +3832,13 @@ final class AppState {
 
     func restoreSessions() {
         let persisted = SessionPersistence.load()
+        let excludedCwds = SettingsManager.shared.excludedHookCwdSubstrings
         let cutoff = Date().addingTimeInterval(-30 * 60) // 30 minutes
         // Two saved keys can now resolve to the same Desktop card. Prefer the
         // latest snapshot regardless of their order in the persisted file.
         for p in persisted.sorted(by: { $0.lastActivity > $1.lastActivity }) where p.lastActivity > cutoff {
             guard let source = SessionSnapshot.normalizedSupportedSource(p.source) else { continue }
+            if let cwd = p.cwd, HookServer.cwdMatchesAnyPattern(cwd, patternsCSV: excludedCwds) { continue }
             let isGeminiConversation = source == "gemini" && p.termBundleId == GeminiDesktop.bundleID
                 && p.sessionId.hasPrefix(GeminiDesktop.conversationSessionPrefix)
             let restoredSessionId = CodexDiscovery.canonicalRestoredCodexSessionId(
@@ -4055,7 +4057,9 @@ final class AppState {
     /// Merge discovered sessions into current state (skip already-known ones)
     func integrateDiscovered(_ discovered: [DiscoveredSession]) {
         var didMutate = false
+        let excludedCwds = SettingsManager.shared.excludedHookCwdSubstrings
         for info in discovered {
+            if HookServer.cwdMatchesAnyPattern(info.cwd, patternsCSV: excludedCwds) { continue }
             guard shouldAdmitRemovedSession(
                 info.sessionId,
                 evidence: info.status.map { $0 == .idle ? .passive : .activeWork } ?? .passive,
