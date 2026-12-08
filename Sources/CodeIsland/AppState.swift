@@ -3838,7 +3838,6 @@ final class AppState {
         // latest snapshot regardless of their order in the persisted file.
         for p in persisted.sorted(by: { $0.lastActivity > $1.lastActivity }) where p.lastActivity > cutoff {
             guard let source = SessionSnapshot.normalizedSupportedSource(p.source) else { continue }
-            if let cwd = p.cwd, HookServer.cwdMatchesAnyPattern(cwd, patternsCSV: excludedCwds) { continue }
             let isGeminiConversation = source == "gemini" && p.termBundleId == GeminiDesktop.bundleID
                 && p.sessionId.hasPrefix(GeminiDesktop.conversationSessionPrefix)
             let restoredSessionId = CodexDiscovery.canonicalRestoredCodexSessionId(
@@ -3852,6 +3851,7 @@ final class AppState {
             if restoredSessionId != p.sessionId {
                 log.debug("Restoring legacy Codex Desktop card under its canonical key")
             }
+            if let cwd = p.cwd, HookServer.cwdMatchesAnyPattern(cwd, patternsCSV: excludedCwds) { continue }
             var snapshot = SessionSnapshot(startTime: p.startTime)
             snapshot.cwd = p.cwd
             snapshot.source = source
