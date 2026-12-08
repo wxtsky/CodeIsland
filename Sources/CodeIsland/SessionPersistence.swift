@@ -117,6 +117,7 @@ enum SessionPersistence {
     /// bring one back as a ghost Claude Code session.
     static func isPersisted(sessionId: String, session: SessionSnapshot) -> Bool {
         !session.isRemote && !sessionId.hasPrefix(AppState.coworkSessionPrefix)
+            && !sessionId.hasPrefix(DoubaoWork.sessionPrefix)
     }
 
     /// The title source as the file keeps it: one CodeIsland 1.0.41 and

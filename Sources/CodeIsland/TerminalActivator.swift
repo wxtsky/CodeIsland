@@ -140,6 +140,7 @@ struct TerminalActivator {
         // Codex's desktop app, named ChatGPT since 2026-07-09.
         "com.openai.codex": "ChatGPT",
         GeminiDesktop.bundleID: "Gemini",
+        DoubaoWork.bundleID: DoubaoWork.displayName,
         // Google Antigravity's agent app and, since Antigravity 2.0, its editor.
         "com.google.antigravity": "Antigravity",
         "com.google.antigravity-ide": "Antigravity IDE",

@@ -63,6 +63,14 @@ struct MascotView: View {
                 MiMoView(status: status, size: size)
             case "qwen":
                 QwenView(status: status, size: size)
+            case DoubaoWork.source:
+                if let icon = cliIcon(source: source, size: size) {
+                    Image(nsImage: icon)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: size, height: size)
+                        .accessibilityHidden(true)
+                }
             case "google-antigravity":
                 AntiGravityView(status: status, size: size)
             case "workbuddy":

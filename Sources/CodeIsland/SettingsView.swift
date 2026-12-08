@@ -768,6 +768,7 @@ private struct BehaviorPage: View {
 // MARK: - Hooks Page
 
 private struct HooksPage: View {
+    @AppStorage(SettingsKey.trackDoubaoWork) private var trackDoubaoWork = SettingsDefaults.trackDoubaoWork
     var appState: AppState?
     @ObservedObject private var l10n = L10n.shared
     @ObservedObject private var socketHealth = HookSocketHealth.shared
@@ -953,6 +954,15 @@ private struct HooksPage: View {
 
             ClaudeDesktopCoworkSection(appState: appState)
             GeminiDesktopSettingsSection()
+            Section(DoubaoWork.displayName) {
+                Toggle(l10n["doubao_work_tracking"], isOn: $trackDoubaoWork)
+                    .onChange(of: trackDoubaoWork) { _, _ in
+                        (NSApp.delegate as? AppDelegate)?.updateDoubaoWorkMonitor()
+                    }
+                Text(l10n["doubao_work_tracking_detail"])
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
 
             Section(l10n["extra_config_dirs_title"]) {
                 Text(l10n["extra_config_dirs_desc"])

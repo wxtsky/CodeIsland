@@ -33,6 +33,7 @@ public struct SessionSnapshot: Equatable, Sendable {
         // app, which runs MiMo Code as its engine — one plugin feeds both.
         "mimo",
         "google-antigravity",
+        "doubao-work",
         "workbuddy",
         "hermes",
         "grok",
@@ -90,6 +91,7 @@ public struct SessionSnapshot: Equatable, Sendable {
         "codybuddycn",
         "stepfun",
         "google-antigravity",
+        "doubao-work",
     ]
 
     public var status: AgentStatus = .idle
@@ -859,6 +861,7 @@ public struct SessionSnapshot: Equatable, Sendable {
         case "opencode": return "OpenCode"
         case "mimo": return "MiMo"
         case "google-antigravity": return "Google Antigravity"
+        case "doubao-work": return "Doubao Work"
         case "workbuddy": return termBundleId == "com.workbuddy.workbuddy-ai" ? "WorkBuddy AI" : "WorkBuddy"
         case "hermes": return "Hermes"
         case "grok": return "Grok Build CLI"
@@ -1013,6 +1016,7 @@ public struct SessionSnapshot: Equatable, Sendable {
     /// Maps native app bundle IDs to their expected source identifier.
     /// Used by isNativeAppMode to distinguish "Cursor agent" from "Claude CLI in Cursor terminal".
     private static let appBundleSources: [String: String] = [
+        "com.work.pc.doubao": "doubao-work",
         "com.google.GeminiMacOS": "gemini",
         "com.todesktop.230313mzl4w4u92": "cursor",
         "com.trae.app": "trae",

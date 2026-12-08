@@ -43,6 +43,7 @@ enum SettingsKey {
     static let trackClaudeDesktopCowork = "trackClaudeDesktopCowork"
     // Opt-in Accessibility read of Google's Gemini app (GeminiDesktopMonitor)
     static let trackGeminiDesktop = "trackGeminiDesktop"
+    static let trackDoubaoWork = "trackDoubaoWork"
     static let hapticOnHover = "hapticOnHover"
     static let hapticIntensity = "hapticIntensity"      // 1=light, 2=medium, 3=strong
     static let hoverExpandDelay = "hoverExpandDelay"    // seconds the pointer rests before the island opens (0–1.0, zero opens immediately)
@@ -197,6 +198,7 @@ struct SettingsDefaults {
     static let pluginSessionMode = "separate"
     static let trackClaudeDesktopCowork = true
     static let trackGeminiDesktop = false
+    static let trackDoubaoWork = false
     static let hapticOnHover = false
     static let hapticIntensity = 1          // 1=light
     static let hoverExpandDelay = NotchHoverInteraction.expandDelay
@@ -312,6 +314,7 @@ class SettingsManager {
             SettingsKey.pluginSessionMode: SettingsDefaults.pluginSessionMode,
             SettingsKey.trackClaudeDesktopCowork: SettingsDefaults.trackClaudeDesktopCowork,
             SettingsKey.trackGeminiDesktop: SettingsDefaults.trackGeminiDesktop,
+            SettingsKey.trackDoubaoWork: SettingsDefaults.trackDoubaoWork,
             SettingsKey.hapticOnHover: SettingsDefaults.hapticOnHover,
             SettingsKey.hapticIntensity: SettingsDefaults.hapticIntensity,
             SettingsKey.hoverExpandDelay: SettingsDefaults.hoverExpandDelay,

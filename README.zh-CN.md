@@ -350,6 +350,13 @@ Google 的 Gemini Mac 版不运行 hook，所以 CodeIsland 改为通过 macOS �
 
 </details>
 
+<details>
+<summary><b>豆包工作</b></summary>
+
+在 **设置 → Hooks → Doubao Work** 中开启后，可查看运行中的任务并接收岛上的完成提示。CodeIsland 仅在豆包工作运行时读取本机前端日志中的任务状态记录。启动时最多扫描最近 4 小时、512 MiB 的日志，跨轮转恢复尚在运行的任务。这一集成不保存卡片、不读取提示词或回复字段、不向手机或群聊发送完成推送。点击卡片可切回豆包工作。
+
+</details>
+
 <a name="push"></a>
 <details>
 <summary><b>推送到手机和群聊</b></summary>
