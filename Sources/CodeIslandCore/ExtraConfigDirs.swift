@@ -4,7 +4,7 @@ import Foundation
 
 /// A CLI whose whole config root moves with one environment variable, so a
 /// user with several accounts runs it against several directories:
-/// `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GROK_HOME`.
+/// `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GROK_HOME`, `GEMINI_HOME`.
 ///
 /// Each CLI still has exactly one *primary* root — the one the rest of
 /// CodeIsland always used (`ClaudeConfigPaths.configDir()`,
@@ -15,6 +15,7 @@ public enum ConfigDirCLI: String, Codable, CaseIterable, Sendable {
     case claude
     case codex
     case grok
+    case antigravity = "google-antigravity"
 
     /// `CLIConfig.source` of the built-in entry these directories extend. Hooks
     /// installed in an extra root report under the same source, so its sessions
@@ -26,6 +27,7 @@ public enum ConfigDirCLI: String, Codable, CaseIterable, Sendable {
         case .claude: return "Claude Code"
         case .codex: return "Codex"
         case .grok: return "Grok Build CLI"
+        case .antigravity: return "Google Antigravity"
         }
     }
 
@@ -35,20 +37,22 @@ public enum ConfigDirCLI: String, Codable, CaseIterable, Sendable {
         case .claude: return "CLAUDE_CONFIG_DIR"
         case .codex: return "CODEX_HOME"
         case .grok: return "GROK_HOME"
+        case .antigravity: return "GEMINI_HOME"
         }
     }
 
-    /// Where the CLI's per-session transcripts live, relative to its root.
-    public var sessionStoreSubdirectory: String {
+    /// The relative transcript directory for CLIs with per-root discovery.
+    public var sessionStoreSubdirectory: String? {
         switch self {
         case .claude: return "projects"
         case .codex, .grok: return "sessions"
+        case .antigravity: return nil
         }
     }
 
     /// Files and directories that prove a directory is this CLI's root.
     ///
-    /// `distinctive` entries are written only by this CLI (among the three), so
+    /// `distinctive` entries are written only by this CLI among those supported, so
     /// one of them settles the question. `generic` ones are shared with a
     /// sibling (`config.toml`, `sessions/`, `history.jsonl`…) and only count
     /// when no *other* CLI's distinctive entry is present — that is what tells
@@ -73,6 +77,12 @@ public enum ConfigDirCLI: String, Codable, CaseIterable, Sendable {
                 [.file("active_sessions.json"), .file(".metadata_version"), .file("trusted_folders.toml"),
                  .file("worktrees.db")],
                 [.file("config.toml"), .directory("sessions"), .directory("hooks"), .directory("logs")]
+            )
+        case .antigravity:
+            return (
+                [.directory("antigravity-acp"), .directory("antigravity-cli"),
+                 .directory("antigravity-ide"), .directory("antigravity"), .file("config/hooks.json")],
+                []
             )
         }
     }

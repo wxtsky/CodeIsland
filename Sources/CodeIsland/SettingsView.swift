@@ -955,7 +955,7 @@ private struct HooksPage: View {
             GeminiDesktopSettingsSection()
 
             Section(l10n["extra_config_dirs_title"]) {
-                Text(l10n["extra_config_dirs_desc"])
+                Text(l10n[newExtraDirCLI == .antigravity ? "extra_config_dirs_antigravity_desc" : "extra_config_dirs_desc"])
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
