@@ -513,16 +513,24 @@ public struct HookIntake {
         if let source = effectiveSource {
             json["_source"] = source
         }
-        if effectiveSource == "google-antigravity", json["hook_event_name"] as? String == "PreInvocation" {
-            // Subsequent model calls in the turn must neither chime again
-            // nor clear the current tool from the card.
-            guard json["invocationNum"] as? Int == 0,
-                  let sessionId = Self.nonEmptyString(json["session_id"]) else { return nil }
-            let cwd = Self.nonEmptyString(json["cwd"])
-            let model = Self.nonEmptyString(json["modelName"])
-            json = ["hook_event_name": "UserPromptSubmit", "_source": "google-antigravity", "session_id": sessionId]
-            json["cwd"] = cwd
+        if effectiveSource == "google-antigravity" {
+            let model = Self.nonEmptyString(json["model"]) ?? Self.nonEmptyString(json["modelName"])
+            if json["hook_event_name"] as? String == "PreInvocation" {
+                // Subsequent model calls in the turn must neither chime again
+                // nor clear the current tool from the card.
+                guard json["invocationNum"] as? Int == 0,
+                      let sessionId = Self.nonEmptyString(json["session_id"]) else { return nil }
+                let cwd = Self.nonEmptyString(json["cwd"])
+                json = ["hook_event_name": "UserPromptSubmit", "_source": "google-antigravity", "session_id": sessionId]
+                json["cwd"] = cwd
+            }
             json["model"] = model
+            // Resolve a local reported transcript relative to this user's
+            // home, so read-only tool status can find its conversation DB.
+            if facts.remoteHost == nil,
+               let path = Self.nonEmptyString(json["transcript_path"]), path.hasPrefix("~/") {
+                json["transcript_path"] = facts.expandingTildeInPath(path)
+            }
         }
         if bridgeSource.viaPlugin {
             json["_via_plugin"] = true

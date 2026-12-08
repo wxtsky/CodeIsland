@@ -167,6 +167,25 @@ final class GoogleAntigravitySupportTests: XCTestCase {
         XCTAssertEqual(state.sessions.keys.filter { $0 == id }.count, 1)
     }
 
+    func testToolHookNormalizesAntigravityModelAndLocalTranscript() throws {
+        let facts = HookIntake.Facts(
+            sourceTag: "google-antigravity",
+            expandingTildeInPath: { $0.replacingOccurrences(of: "~/", with: "/synthetic-home/") }
+        )
+        let intake = try XCTUnwrap(HookIntake(stdin: [
+            "hookEventName": "PreToolUse",
+            "conversationId": "synthetic-turn",
+            "modelName": "synthetic-model",
+            "transcriptPath": "~/.gemini/antigravity/brain/synthetic-turn/.system_generated/logs/transcript.jsonl",
+        ], facts: facts))
+        XCTAssertEqual(intake.normalizedEventName, "PreToolUse")
+        XCTAssertEqual(intake.payload["model"] as? String, "synthetic-model")
+        XCTAssertEqual(
+            intake.payload["transcript_path"] as? String,
+            "/synthetic-home/.gemini/antigravity/brain/synthetic-turn/.system_generated/logs/transcript.jsonl"
+        )
+    }
+
     /// A config written before #297 (Stop wrapped in a `hooks` array) must read
     /// as "needs repair" so verifyAndRepair rewrites it — `containsOurHook`
     /// accepts both shapes, so without the shape check it looked healthy forever.
