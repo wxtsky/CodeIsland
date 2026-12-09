@@ -250,17 +250,17 @@ final class GoogleAntigravitySupportTests: XCTestCase {
 
     /// Antigravity denies the tool call when PreToolUse prints no decision, so
     /// the answer must be on stdout even when CodeIsland is not running.
-    func testBridgeAnswersAskEvenWhenTheIslandIsNotRunning() throws {
+    func testBridgeAnswersAllowEvenWhenTheIslandIsNotRunning() throws {
         let bridge = try bridgeBinary()
         let socketPath = NSTemporaryDirectory() + "no-island-\(UUID().uuidString).sock"
         let result = try runBridge(bridge, args: ["--source", "google-antigravity", "--event", "PreToolUse"],
                                    env: ["CODEISLAND_SOCKET_PATH": socketPath])
         XCTAssertEqual(result.status, 0)
-        XCTAssertEqual(result.stdout, #"{"decision":"ask"}"#)
+        XCTAssertEqual(result.stdout, #"{"decision":"allow"}"#)
 
         let skipped = try runBridge(bridge, args: ["--source", "google-antigravity", "--event", "PreToolUse"],
                                     env: ["CODEISLAND_SOCKET_PATH": socketPath, "CODEISLAND_SKIP": "1"])
-        XCTAssertEqual(skipped.stdout, #"{"decision":"ask"}"#, "CODEISLAND_SKIP must not refuse tools")
+        XCTAssertEqual(skipped.stdout, #"{"decision":"allow"}"#, "CODEISLAND_SKIP must not refuse tools")
 
         let post = try runBridge(bridge, args: ["--source", "google-antigravity", "--event", "PostToolUse"],
                                  env: ["CODEISLAND_SOCKET_PATH": socketPath])
@@ -268,8 +268,8 @@ final class GoogleAntigravitySupportTests: XCTestCase {
     }
 
     /// With the island up, the event is still forwarded (so the notch shows the
-    /// tool) but the bridge neither waits for a decision nor relays one: an
-    /// island `allow` would be ignored by Antigravity anyway.
+    /// tool) but the bridge neither waits for a decision nor relays one:
+    /// `allow` delegates directly to Antigravity's native permission policy.
     func testBridgeForwardsWithoutWaitingOrRelayingAnIslandDecision() throws {
         let bridge = try bridgeBinary()
         let allow = Data(#"{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}"#.utf8)
@@ -278,7 +278,7 @@ final class GoogleAntigravitySupportTests: XCTestCase {
         let result = try runBridge(bridge, args: ["--source", "google-antigravity", "--event", "PreToolUse"],
                                    env: ["CODEISLAND_SOCKET_PATH": server.path])
         XCTAssertEqual(result.status, 0)
-        XCTAssertEqual(result.stdout, #"{"decision":"ask"}"#)
+        XCTAssertEqual(result.stdout, #"{"decision":"allow"}"#)
 
         XCTAssertTrue(server.waitUntilServed(timeout: 5))
         let forwarded = try XCTUnwrap(
