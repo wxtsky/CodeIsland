@@ -84,73 +84,81 @@ enum CopilotDiscovery {
 
     private static func copilotSessionMatchesCwd(path: String, cwd: String) -> Bool {
         guard let handle = FileHandle(forReadingAtPath: path) else { return false }
-        defer { handle.closeFile() }
+        defer { try? handle.close() }
 
-        let data = handle.readData(ofLength: 32768)
-        guard let text = String(data: data, encoding: .utf8) else { return false }
+        guard let data = try? handle.read(upToCount: 32768),
+              let text = String(data: data, encoding: .utf8) else { return false }
 
-        for line in text.components(separatedBy: "\n") where !line.isEmpty {
-            guard let lineData = line.data(using: .utf8),
-                  let json = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
-                  let type = json["type"] as? String,
-                  let payload = json["data"] as? [String: Any] else { continue }
+        for line in text.split(separator: "\n", omittingEmptySubsequences: true) {
+            guard line.contains("session.start") || line.contains("hook.start") else { continue }
+            let matched = autoreleasepool { () -> Bool in
+                guard let lineData = String(line).data(using: .utf8),
+                      let json = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
+                      let type = json["type"] as? String,
+                      let payload = json["data"] as? [String: Any] else { return false }
 
-            if type == "session.start",
-               let context = payload["context"] as? [String: Any],
-               let sessionCwd = context["cwd"] as? String, sessionCwd == cwd {
-                return true
+                if type == "session.start",
+                   let context = payload["context"] as? [String: Any],
+                   let sessionCwd = context["cwd"] as? String, sessionCwd == cwd {
+                    return true
+                }
+
+                if type == "hook.start",
+                   let input = payload["input"] as? [String: Any],
+                   let sessionCwd = input["cwd"] as? String, sessionCwd == cwd {
+                    return true
+                }
+                return false
             }
-
-            if type == "hook.start",
-               let input = payload["input"] as? [String: Any],
-               let sessionCwd = input["cwd"] as? String, sessionCwd == cwd {
-                return true
-            }
+            if matched { return true }
         }
         return false
     }
 
     private static func readRecentFromCopilotTranscript(path: String) -> (String?, [ChatMessage]) {
-        guard let handle = FileHandle(forReadingAtPath: path) else { return (nil, []) }
-        defer { handle.closeFile() }
-
-        let fileSize = handle.seekToEndOfFile()
-        let readSize: UInt64 = min(fileSize, 65536)
-        handle.seek(toFileOffset: fileSize - readSize)
-        let data = handle.readDataToEndOfFile()
-        guard let text = String(data: data, encoding: .utf8) else { return (nil, []) }
+        guard let text = SessionDiscovery.readTranscriptTail(path: path) else { return (nil, []) }
 
         var model: String?
         var userMessages: [(Int, String)] = []
         var assistantMessages: [(Int, String)] = []
         var index = 0
 
-        for line in text.components(separatedBy: "\n") where !line.isEmpty {
-            guard let lineData = line.data(using: .utf8),
-                  let json = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
-                  let type = json["type"] as? String,
-                  let payload = json["data"] as? [String: Any]
-            else { continue }
+        for line in text.split(separator: "\n", omittingEmptySubsequences: true) {
+            guard line.contains("user.message")
+                || line.contains("assistant.message")
+                || (model == nil && (line.contains("currentModel")
+                    || line.contains("\"model\"")
+                    || line.contains("modelMetrics"))) else {
+                continue
+            }
 
-            if model == nil {
-                if let currentModel = payload["currentModel"] as? String, !currentModel.isEmpty {
-                    model = currentModel
-                } else if let eventModel = payload["model"] as? String, !eventModel.isEmpty {
-                    model = eventModel
-                } else if let metrics = payload["modelMetrics"] as? [String: Any],
-                          let metricModel = metrics.keys.sorted().last, !metricModel.isEmpty {
-                    model = metricModel
+            autoreleasepool {
+                guard let lineData = String(line).data(using: .utf8),
+                      let json = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
+                      let type = json["type"] as? String,
+                      let payload = json["data"] as? [String: Any]
+                else { return }
+
+                if model == nil {
+                    if let currentModel = payload["currentModel"] as? String, !currentModel.isEmpty {
+                        model = currentModel
+                    } else if let eventModel = payload["model"] as? String, !eventModel.isEmpty {
+                        model = eventModel
+                    } else if let metrics = payload["modelMetrics"] as? [String: Any],
+                              let metricModel = metrics.keys.sorted().last, !metricModel.isEmpty {
+                        model = metricModel
+                    }
                 }
-            }
 
-            if type == "user.message",
-               let textContent = payload["content"] as? String, !textContent.isEmpty {
-                userMessages.append((index, textContent))
-            } else if type == "assistant.message",
-                      let textContent = payload["content"] as? String, !textContent.isEmpty {
-                assistantMessages.append((index, textContent))
+                if type == "user.message",
+                   let textContent = payload["content"] as? String, !textContent.isEmpty {
+                    userMessages.append((index, textContent))
+                } else if type == "assistant.message",
+                          let textContent = payload["content"] as? String, !textContent.isEmpty {
+                    assistantMessages.append((index, textContent))
+                }
+                index += 1
             }
-            index += 1
         }
 
         var combined: [(Int, ChatMessage)] = []

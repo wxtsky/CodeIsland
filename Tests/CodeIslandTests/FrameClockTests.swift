@@ -44,8 +44,8 @@ final class FrameClockTests: XCTestCase {
         super.tearDown()
     }
 
-    func testEveryMascotMovesOnTheIslandClockNotTheDisplaysFrames() {
-        // Every mascot in every state, animating, in one host.
+    func testEveryMascotAnimatesOnCoreAnimationWithoutHostLayoutChurn() {
+        // Every mascot in every state, animating, in one host via CALayer sprite playback.
         let sources = SessionSnapshot.supportedSources.sorted()
         let statuses: [AgentStatus] = [.idle, .running, .waitingApproval]
         let grid = VStack(spacing: 0) {
@@ -60,8 +60,7 @@ final class FrameClockTests: XCTestCase {
         let host = install(grid, size: CGSize(width: 60, height: CGFloat(sources.count) * 20))
 
         let rate = layoutRate(of: host)
-        XCTAssertLessThanOrEqual(rate, Self.clockRateCeiling, "a mascot updates on every display frame")
-        XCTAssertGreaterThanOrEqual(rate, 5, "the mascots stopped moving")
+        XCTAssertEqual(rate, 0, "CALayer sprite mascots should animate without NSHostingView layout passes")
     }
 
     func testThePixelCritterMovesOnTheClockAndHoldsStillAtSpeedOff() {
@@ -103,10 +102,9 @@ final class FrameClockTests: XCTestCase {
         XCTAssertEqual(layoutRate(of: host), 0)
     }
 
-    func testAnAnimatingIslandLaysOutAtTheClockRate() {
-        // Working, idle and waiting mascots, a "Thinking…" shimmer and the
-        // usage footer, open; collapsed with a tool running, whose name gets
-        // the shimmer in the bar of a screen without a notch.
+    func testAnAnimatingIslandAvoidsContinuousHostLayoutChurn() {
+        // Working, idle and waiting mascots plus GPU CALayer shimmer animate
+        // off-main on CoreAnimation without continuous NSHostingView layouts.
         for hasNotch in [true, false] {
             for open in [true, false] {
                 let name = "\(open ? "open" : "collapsed"), notch: \(hasNotch)"
@@ -127,15 +125,15 @@ final class FrameClockTests: XCTestCase {
                 }
                 let rate = layoutRate(of: host)
                 XCTAssertLessThanOrEqual(rate, Self.clockRateCeiling, "\(name): the island lays out on every display frame")
-                XCTAssertGreaterThanOrEqual(rate, 5, "\(name): nothing on the island moves")
+                XCTAssertEqual(rate, 0, "\(name): GPU-composited mascots and shimmer should incur zero steady-state host layouts")
                 uninstall(host)
             }
         }
     }
 
-    func testAWaitingBadgeOnTheCollapsedBarMovesOnTheClock() {
-        // An approval waiting behind the collapsed bar: its badge pulses with
-        // the mascots, and holds still with them.
+    func testAWaitingBadgeOnTheCollapsedBarPulsesWithoutHostLayoutChurn() {
+        // An approval waiting behind the collapsed bar pulses via CoreAnimation
+        // opacity animation (GPUPulsingSymbolView) with zero SwiftUI layout churn.
         for animating in [true, false] {
             MascotAnimationGate.shared.setPanelVisible(animating)
             let state = AppState()
@@ -145,12 +143,7 @@ final class FrameClockTests: XCTestCase {
             XCTAssertEqual(state.status, .waitingApproval, "the bar shows no waiting badge")
             let host = install(panel(state, hasNotch: true), size: CGSize(width: 620, height: 510))
             let rate = layoutRate(of: host)
-            if animating {
-                XCTAssertLessThanOrEqual(rate, Self.clockRateCeiling, "the badge pulses on every display frame")
-                XCTAssertGreaterThanOrEqual(rate, 5, "nothing on the bar moves")
-            } else {
-                XCTAssertEqual(rate, 0, "the badge keeps pulsing while the island holds still")
-            }
+            XCTAssertEqual(rate, 0, "GPU waiting badge should not trigger steady-state host layouts")
             uninstall(host)
         }
         MascotAnimationGate.shared.setPanelVisible(true)
@@ -315,7 +308,7 @@ final class FrameClockTests: XCTestCase {
         XCTAssertGreaterThan(first, switched - 0.15, "the clock drew the half-rate beat's old time")
     }
 
-    func testSessionListKeepsItsScrollViewAcrossExpansionAndCollapse() throws {
+    func testSessionListUnmountsScrollViewWhenCollapsedAndMountsOnExpand() throws {
         let state = AppState()
         for index in 0..<8 {
             var session = Self.thinkingSession()
@@ -331,15 +324,15 @@ final class FrameClockTests: XCTestCase {
             return view.subviews.lazy.compactMap { scrollView(in: $0) }.first
         }
         settle(host)
-        let original = try XCTUnwrap(scrollView(in: host), "the collapsed list was discarded")
+        XCTAssertNil(scrollView(in: host), "collapsed panel should not retain an offscreen NSScrollView")
         for _ in 0..<2 {
             withAnimation(NotchAnimation.open) { state.surface = .sessionList }
             settle(host, seconds: 0.5)
-            XCTAssertTrue(scrollView(in: host) === original, "expanding rebuilt the session list")
-            XCTAssertGreaterThan(original.frame.height, 100, "the scroll viewport collapsed to its intrinsic fallback size")
+            let expandedScroll = try XCTUnwrap(scrollView(in: host), "expanding should mount the session list")
+            XCTAssertGreaterThan(expandedScroll.frame.height, 100, "the scroll viewport collapsed to its intrinsic fallback size")
             withAnimation(NotchAnimation.close) { state.surface = .collapsed }
-            settle(host, seconds: 0.4)
-            XCTAssertTrue(scrollView(in: host) === original, "collapsing discarded the session list")
+            settle(host, seconds: 0.9)
+            XCTAssertNil(scrollView(in: host), "collapsing should unmount the session list to release backing memory")
         }
     }
 

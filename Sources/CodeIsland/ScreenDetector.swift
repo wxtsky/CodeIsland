@@ -1,18 +1,26 @@
 import AppKit
 
 struct ScreenDetector {
-    struct Candidate {
+    struct Candidate: Sendable {
         let frame: CGRect
         let hasNotch: Bool
         let isMain: Bool
     }
 
-    /// Simulated notch width for non-notch screens — scales with screen width.
-    /// User scaling is applied in NotchPanelView.effectiveNotchW (reactive via @AppStorage).
+    /// Baseline (100%) simulated notch width for non-notch screens.
+    /// `PanelLayoutMetrics.effectiveNotchWidth` scales this freely across 20%–400%
+    /// without imposing any floor, so narrow and ultra-wide settings are never blocked.
     private static func fakeNotchWidth(for screen: NSScreen) -> CGFloat {
         let screenW = screen.frame.width
         return min(max(screenW * 0.14, 160), 240)
     }
+
+    /// Background utility queue for SkyLight (`CGWindowListCopyWindowInfo`) inspection
+    /// so multi-display polling and fullscreen checks never block the Main Thread.
+    private static let windowQueryQueue = DispatchQueue(
+        label: "com.codeisland.screen-detector",
+        qos: .utility
+    )
 
     /// `activeWindowBounds` is in AppKit's global coordinates, as the
     /// candidates' frames are (`appKitRect(fromWindowBounds:primaryScreenMaxY:)`).
@@ -100,6 +108,10 @@ struct ScreenDetector {
         guard !screens.isEmpty else {
             return NSScreen.main ?? NSScreen()
         }
+        // Single-display fast path: skip LaunchServices & SkyLight XPC completely.
+        if screens.count == 1 {
+            return screens[0]
+        }
 
         let mainScreen = NSScreen.main
         let candidates = screens.map { screen in
@@ -118,6 +130,79 @@ struct ScreenDetector {
         }
 
         return mainScreen ?? screens.first ?? NSScreen()
+    }
+
+    /// Resolves the auto-preferred screen index off the Main Thread using `candidates`
+    /// snapshotted from `NSScreen.screens`. Never calls `CGWindowListCopyWindowInfo`
+    /// on the Main Thread or when only one screen is connected.
+    static func resolveAutoPreferredIndexAsync(
+        candidates: [Candidate],
+        preferredPID: pid_t?,
+        completion: @escaping @Sendable (Int?) -> Void
+    ) {
+        guard candidates.count > 1 else {
+            completion(candidates.isEmpty ? nil : 0)
+            return
+        }
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        let effectivePreferredPID: pid_t? = (preferredPID == ownPID) ? nil : preferredPID
+        windowQueryQueue.async {
+            let bounds = frontmostApplicationWindowBounds(
+                ownPID: ownPID,
+                preferredPID: effectivePreferredPID
+            )
+            let index = autoPreferredIndex(candidates: candidates, frontWindowListBounds: bounds)
+            completion(index)
+        }
+    }
+
+    /// Checks off the Main Thread whether the given frontmost process owns a fullscreen
+    /// window covering `screenFrame`.
+    static func isFullscreenAsync(
+        frontmostPID: pid_t,
+        onScreenFrame screenFrame: CGRect,
+        primaryScreenMaxY: CGFloat,
+        completion: @escaping @Sendable (Bool) -> Void
+    ) {
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        guard frontmostPID != ownPID else {
+            completion(false)
+            return
+        }
+        windowQueryQueue.async {
+            let result = isFullscreenSync(
+                frontmostPID: frontmostPID,
+                onScreenFrame: screenFrame,
+                primaryScreenMaxY: primaryScreenMaxY
+            )
+            completion(result)
+        }
+    }
+
+    static func isFullscreenSync(
+        frontmostPID: pid_t,
+        onScreenFrame screenFrame: CGRect,
+        primaryScreenMaxY: CGFloat
+    ) -> Bool {
+        guard frontmostPID != ProcessInfo.processInfo.processIdentifier,
+              let windowList = CGWindowListCopyWindowInfo(
+                  [.optionOnScreenOnly, .excludeDesktopElements],
+                  kCGNullWindowID
+              ) as? [[String: Any]] else {
+            return false
+        }
+        let appWindows = windowList.compactMap { window -> CGRect? in
+            guard let pid = window[kCGWindowOwnerPID as String] as? pid_t,
+                  pid == frontmostPID,
+                  let layer = window[kCGWindowLayer as String] as? Int, layer == 0,
+                  let bounds = window[kCGWindowBounds as String] as? [String: Any] else { return nil }
+            return CGRect(dictionaryRepresentation: bounds as CFDictionary)
+        }
+        return isFullscreen(
+            onScreenFrame: screenFrame,
+            windowListBounds: appWindows,
+            primaryScreenMaxY: primaryScreenMaxY
+        )
     }
 
     static var hasNotch: Bool {
@@ -217,7 +302,14 @@ struct ScreenDetector {
         guard let frontApp = NSWorkspace.shared.frontmostApplication else { return nil }
         let ownPID = ProcessInfo.processInfo.processIdentifier
         let preferredPID: pid_t? = frontApp.processIdentifier == ownPID ? nil : frontApp.processIdentifier
+        return frontmostApplicationWindowBounds(ownPID: ownPID, preferredPID: preferredPID)
+    }
 
+    /// Thread-safe SkyLight window list query — safe to execute on `windowQueryQueue`.
+    private static func frontmostApplicationWindowBounds(
+        ownPID: pid_t,
+        preferredPID: pid_t?
+    ) -> CGRect? {
         guard let windowList = CGWindowListCopyWindowInfo(
             [.optionOnScreenOnly, .excludeDesktopElements],
             kCGNullWindowID

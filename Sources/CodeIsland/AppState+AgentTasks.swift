@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 import CodeIslandCore
 
 /// An attach-time checklist backfill that is still scanning — and, for a
@@ -42,6 +43,7 @@ extension AppState {
             let codexModel = searchCodexModel
                 ? ModelObservation.latestCodexTurnContext(path: path, endOffset: endOffset)
                 : nil
+            _ = Darwin.malloc_zone_pressure_relief(nil, 0)
             await self?.finishAgentTaskBackfill(
                 sessionId: sessionId,
                 attachmentToken: attachmentToken,

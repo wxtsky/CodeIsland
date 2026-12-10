@@ -49,6 +49,7 @@ final class RemoteManager: ObservableObject {
     private var recoveryTask: Task<Void, Never>?
     private var workspaceObservers: [NSObjectProtocol] = []
     private var pathMonitor: NWPathMonitor?
+    private var hasStarted = false
 
     /// One connect of one host, and what it set going: the check of the
     /// folder for the island's socket on the host before ssh starts, then
@@ -100,15 +101,18 @@ final class RemoteManager: ObservableObject {
     }
 
     func startup() {
+        hasStarted = true
         // Before any host binds one: sockets a crash left behind.
         hookSockets?.removeStale()
-        startRecoveryTriggers()
+        updateRecoveryTriggers()
         for host in hosts where host.autoConnect {
             connect(id: host.id)
         }
     }
 
     func shutdown() {
+        hasStarted = false
+        stopRecoveryTriggers()
         for host in hosts {
             disconnect(id: host.id)
         }
@@ -118,6 +122,7 @@ final class RemoteManager: ObservableObject {
     func addHost(_ host: RemoteHost) {
         hosts.append(host)
         save()
+        updateRecoveryTriggers()
     }
 
     func updateHost(_ host: RemoteHost) {
@@ -154,6 +159,7 @@ final class RemoteManager: ObservableObject {
         installRunning[id] = false
         lastMessage[id] = nil
         save()
+        updateRecoveryTriggers()
     }
 
     func reconnect(id: String) {
@@ -422,9 +428,19 @@ final class RemoteManager: ObservableObject {
 
     // MARK: - Wake and network recovery (#375)
 
+    /// Only run `NWPathMonitor` and wake observers while started AND at least
+    /// one remote host is configured — zero Network.framework overhead otherwise.
+    private func updateRecoveryTriggers() {
+        if hasStarted && !hosts.isEmpty {
+            startRecoveryTriggers()
+        } else {
+            stopRecoveryTriggers()
+        }
+    }
+
     /// Watches for the Mac waking up and the network coming back. Idempotent.
     private func startRecoveryTriggers() {
-        guard workspaceObservers.isEmpty else { return }
+        guard workspaceObservers.isEmpty && pathMonitor == nil else { return }
         let center = NSWorkspace.shared.notificationCenter
         // screensDidWake too: after a dark wake (Power Nap) the system is
         // already up when the lid opens, so the displays coming on may be the
@@ -441,6 +457,22 @@ final class RemoteManager: ObservableObject {
         }
         monitor.start(queue: .main)
         pathMonitor = monitor
+    }
+
+    private func stopRecoveryTriggers() {
+        recoveryTask?.cancel()
+        recoveryTask = nil
+        if let monitor = pathMonitor {
+            monitor.cancel()
+            pathMonitor = nil
+        }
+        if !workspaceObservers.isEmpty {
+            let center = NSWorkspace.shared.notificationCenter
+            for observer in workspaceObservers {
+                center.removeObserver(observer)
+            }
+            workspaceObservers.removeAll()
+        }
     }
 
     /// The Mac (or its displays) woke up: every wanted host gets a fresh

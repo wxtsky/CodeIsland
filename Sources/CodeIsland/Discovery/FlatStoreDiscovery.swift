@@ -130,40 +130,36 @@ enum FlatStoreDiscovery {
     }
 
     static func readRecentFromCodeBuddyTranscript(path: String) -> (String?, [ChatMessage]) {
-        guard let handle = FileHandle(forReadingAtPath: path) else { return (nil, []) }
-        defer { handle.closeFile() }
-
-        let fileSize = handle.seekToEndOfFile()
-        let readSize: UInt64 = min(fileSize, 65536)
-        handle.seek(toFileOffset: fileSize - readSize)
-        let data = handle.readDataToEndOfFile()
-        guard let text = String(data: data, encoding: .utf8) else { return (nil, []) }
+        guard let text = SessionDiscovery.readTranscriptTail(path: path) else { return (nil, []) }
 
         var model: String?
         var userMessages: [(Int, String)] = []
         var assistantMessages: [(Int, String)] = []
         var index = 0
 
-        for line in text.components(separatedBy: "\n") where !line.isEmpty {
-            guard let lineData = line.data(using: .utf8),
-                  let json = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
-                  json["type"] as? String == "message",
-                  let role = json["role"] as? String,
-                  let textContent = SessionDiscovery.extractTextContent(from: json["content"])
-            else { continue }
+        for line in text.split(separator: "\n", omittingEmptySubsequences: true) {
+            guard line.contains("\"message\"") else { continue }
+            autoreleasepool {
+                guard let lineData = String(line).data(using: .utf8),
+                      let json = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
+                      json["type"] as? String == "message",
+                      let role = json["role"] as? String,
+                      let textContent = SessionDiscovery.extractTextContent(from: json["content"])
+                else { return }
 
-            if model == nil,
-               let providerData = json["providerData"] as? [String: Any],
-               let messageModel = providerData["model"] as? String, !messageModel.isEmpty {
-                model = messageModel
-            }
+                if model == nil,
+                   let providerData = json["providerData"] as? [String: Any],
+                   let messageModel = providerData["model"] as? String, !messageModel.isEmpty {
+                    model = messageModel
+                }
 
-            if role == "user" {
-                userMessages.append((index, textContent))
-            } else if role == "assistant" {
-                assistantMessages.append((index, textContent))
+                if role == "user" {
+                    userMessages.append((index, textContent))
+                } else if role == "assistant" {
+                    assistantMessages.append((index, textContent))
+                }
+                index += 1
             }
-            index += 1
         }
 
         var combined: [(Int, ChatMessage)] = []
@@ -192,31 +188,33 @@ enum FlatStoreDiscovery {
     static func qoderLatestTerminalTurnTimestamp(in transcriptTail: String) -> Date? {
         var latest: Date?
 
-        for line in transcriptTail.components(separatedBy: "\n") {
-            guard !line.isEmpty,
-                  let lineData = line.data(using: .utf8),
-                  let json = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
-                  let timestamp = json["timestamp"] as? String,
-                  let date = SessionDiscovery.parseISO8601Timestamp(timestamp) else { continue }
+        for line in transcriptTail.split(separator: "\n", omittingEmptySubsequences: true) {
+            guard line.contains("\"progress\"") || line.contains("\"assistant\"") else { continue }
+            autoreleasepool {
+                guard let lineData = String(line).data(using: .utf8),
+                      let json = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
+                      let timestamp = json["timestamp"] as? String,
+                      let date = SessionDiscovery.parseISO8601Timestamp(timestamp) else { return }
 
-            let type = json["type"] as? String ?? ""
-            if type == "progress",
-               let data = json["data"] as? [String: Any] {
-                let hookEvent = (data["hookEvent"] as? String) ?? (data["hookName"] as? String) ?? ""
-                if hookEvent == "Stop" || hookEvent == "SessionEnd" {
+                let type = json["type"] as? String ?? ""
+                if type == "progress",
+                   let data = json["data"] as? [String: Any] {
+                    let hookEvent = (data["hookEvent"] as? String) ?? (data["hookName"] as? String) ?? ""
+                    if hookEvent == "Stop" || hookEvent == "SessionEnd" {
+                        if latest == nil || date > latest! {
+                            latest = date
+                        }
+                        return
+                    }
+                }
+
+                if type == "assistant",
+                   let message = json["message"] as? [String: Any],
+                   (message["role"] as? String) == "assistant",
+                   SessionDiscovery.extractTextContent(from: message["content"]) != nil {
                     if latest == nil || date > latest! {
                         latest = date
                     }
-                    continue
-                }
-            }
-
-            if type == "assistant",
-               let message = json["message"] as? [String: Any],
-               (message["role"] as? String) == "assistant",
-               SessionDiscovery.extractTextContent(from: message["content"]) != nil {
-                if latest == nil || date > latest! {
-                    latest = date
                 }
             }
         }
@@ -227,29 +225,31 @@ enum FlatStoreDiscovery {
     static func codeBuddyLatestTerminalTurnTimestamp(in transcriptTail: String) -> Date? {
         var latest: Date?
 
-        for line in transcriptTail.components(separatedBy: "\n") {
-            guard !line.isEmpty,
-                  let lineData = line.data(using: .utf8),
-                  let json = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
-                  (json["type"] as? String) == "message",
-                  (json["role"] as? String) == "assistant",
-                  (json["status"] as? String) == "completed",
-                  SessionDiscovery.extractTextContent(from: json["content"]) != nil else { continue }
+        for line in transcriptTail.split(separator: "\n", omittingEmptySubsequences: true) {
+            guard line.contains("\"completed\""), line.contains("\"assistant\"") else { continue }
+            autoreleasepool {
+                guard let lineData = String(line).data(using: .utf8),
+                      let json = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
+                      (json["type"] as? String) == "message",
+                      (json["role"] as? String) == "assistant",
+                      (json["status"] as? String) == "completed",
+                      SessionDiscovery.extractTextContent(from: json["content"]) != nil else { return }
 
-            let date: Date?
-            if let rawTimestamp = json["timestamp"] as? NSNumber {
-                date = Date(timeIntervalSince1970: rawTimestamp.doubleValue / 1000)
-            } else if let rawTimestamp = json["timestamp"] as? Double {
-                date = Date(timeIntervalSince1970: rawTimestamp / 1000)
-            } else if let rawTimestamp = json["timestamp"] as? Int64 {
-                date = Date(timeIntervalSince1970: TimeInterval(rawTimestamp) / 1000)
-            } else {
-                date = nil
-            }
+                let date: Date?
+                if let rawTimestamp = json["timestamp"] as? NSNumber {
+                    date = Date(timeIntervalSince1970: rawTimestamp.doubleValue / 1000)
+                } else if let rawTimestamp = json["timestamp"] as? Double {
+                    date = Date(timeIntervalSince1970: rawTimestamp / 1000)
+                } else if let rawTimestamp = json["timestamp"] as? Int64 {
+                    date = Date(timeIntervalSince1970: TimeInterval(rawTimestamp) / 1000)
+                } else {
+                    date = nil
+                }
 
-            guard let date else { continue }
-            if latest == nil || date > latest! {
-                latest = date
+                guard let date else { return }
+                if latest == nil || date > latest! {
+                    latest = date
+                }
             }
         }
 

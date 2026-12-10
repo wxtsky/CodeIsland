@@ -90,34 +90,30 @@ enum CursorDiscovery {
     }
 
     static func readRecentFromCursorTranscript(path: String) -> (String?, [ChatMessage]) {
-        guard let handle = FileHandle(forReadingAtPath: path) else { return (nil, []) }
-        defer { handle.closeFile() }
-
-        let fileSize = handle.seekToEndOfFile()
-        let readSize: UInt64 = min(fileSize, 65536)
-        handle.seek(toFileOffset: fileSize - readSize)
-        let data = handle.readDataToEndOfFile()
-        guard let text = String(data: data, encoding: .utf8) else { return (nil, []) }
+        guard let text = SessionDiscovery.readTranscriptTail(path: path) else { return (nil, []) }
 
         var userMessages: [(Int, String)] = []
         var assistantMessages: [(Int, String)] = []
         var index = 0
 
-        for line in text.components(separatedBy: "\n") where !line.isEmpty {
-            guard let lineData = line.data(using: .utf8),
-                  let json = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
-                  let role = json["role"] as? String,
-                  let message = json["message"] as? [String: Any],
-                  let textContent = JSONLTailer.normalizedCursorChatText(from: message["content"])
-                    ?? SessionDiscovery.extractTextContent(from: message["content"])
-            else { continue }
+        for line in text.split(separator: "\n", omittingEmptySubsequences: true) {
+            guard line.contains("\"role\"") else { continue }
+            autoreleasepool {
+                guard let lineData = String(line).data(using: .utf8),
+                      let json = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
+                      let role = json["role"] as? String,
+                      let message = json["message"] as? [String: Any],
+                      let textContent = JSONLTailer.normalizedCursorChatText(from: message["content"])
+                        ?? SessionDiscovery.extractTextContent(from: message["content"])
+                else { return }
 
-            if role == "user" {
-                userMessages.append((index, textContent))
-            } else if role == "assistant" {
-                assistantMessages.append((index, textContent))
+                if role == "user" {
+                    userMessages.append((index, textContent))
+                } else if role == "assistant" {
+                    assistantMessages.append((index, textContent))
+                }
+                index += 1
             }
-            index += 1
         }
 
         var combined: [(Int, ChatMessage)] = []

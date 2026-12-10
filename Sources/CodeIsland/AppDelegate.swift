@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import SwiftUI
 import os.log
 import CodeIslandCore
@@ -12,6 +13,15 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private var geminiMonitor: Task<Void, Never>?
     private var hookRecoveryTimer: Timer?
     private var lastHookCheck: Date = .distantPast
+    private var lastSocketRetryCheck: Date = .distantPast
+    private var hookRepairInFlight = false
+    /// Throttle heavy 25+ CLI config verification on app switches to once per
+    /// 15 minutes (instead of every 60s), while keeping socket recovery fast.
+    private static let hookRepairMinInterval: TimeInterval = 15 * 60
+    private static let socketRetryMinInterval: TimeInterval = 60
+    private var memoryPressureSource: DispatchSourceMemoryPressure?
+    private var transientMemoryObserver: NSObjectProtocol?
+    private var lastMallocReliefAt: CFAbsoluteTime = 0
     private let hotKeyManager = GlobalHotKeyManager()
     private var localShortcutMonitor: Any?
     /// Another island already serves this hook socket: this one quits at
@@ -45,8 +55,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         ProcessInfo.processInfo.disableSuddenTermination()
         // Restored sessions can already be working; acquire before discovery fills them in.
         KeepAwakeAssertionController.shared.configure(mode: SettingsManager.shared.keepAwakeMode)
-        // Pre-set app icon so Dock/menu bar use the packaged bundle icon.
-        NSApp.applicationIconImage = SettingsWindowController.bundleAppIcon()
+        // Pre-set a compact 128pt@2x (256px) app icon so Dock/menu bar stay
+        // Retina-sharp without pinning the full 1024px multi-rep CGImage (~2 MB).
+        NSApp.applicationIconImage = Self.compactAppIcon()
         SettingsWindowController.shared.appState = appState
         StatusItemController.shared.startObserving()
         // Start HookServer BEFORE installing hooks into CLI configs.
@@ -84,14 +95,17 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         if isolated {
             Self.log.notice("Isolated (CODEISLAND_ISOLATED=1): no hooks installed, no sessions discovered, no remote hosts connected")
         } else {
+            lastHookCheck = Date()
             Task.detached(priority: .userInitiated) {
                 if ConfigInstaller.install() {
                     Self.log.info("Hooks installed")
                 } else {
                     Self.log.warning("Failed to install hooks")
                 }
+                _ = Darwin.malloc_zone_pressure_relief(nil, 0)
             }
         }
+        startMemoryPressureHandling()
 
         // Watch system sleep/wake so the mascot animations pause and re-anchor
         // their periodic schedules instead of pinning a core after wake (#225).
@@ -125,12 +139,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         // Buddy bridge (opt-in): mirrors the Dynamic Island onto the companion
         // device and routes its button press back to TerminalActivator.
+        // Callbacks are stored on ESP32StatePublisher so ESP32BridgeManager.shared
+        // stays uninstantiated when disabled.
         ESP32StatePublisher.shared.attach(appState)
-        ESP32BridgeManager.shared.onFocusRequest = { [weak appState] mascot in
+        ESP32StatePublisher.shared.onFocusRequest = { [weak appState] mascot in
             guard let appState else { return }
             ESP32FocusCoordinator.handle(mascot: mascot, appState: appState)
         }
-        ESP32BridgeManager.shared.onControlCommand = { [weak appState] command in
+        ESP32StatePublisher.shared.onControlCommand = { [weak appState] command in
             guard let appState else { return }
             // The hardware Buddy shows whatever is featured and has no session
             // id on the wire, so it keeps acting on the head of the queue.
@@ -168,9 +184,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             heartbeatSeconds: appleCompanionHeartbeat > 0 ? appleCompanionHeartbeat : SettingsDefaults.appleCompanionHeartbeatSeconds
         )
 
-        // Hooks auto-recovery: periodic + app activation trigger
+        // Hooks auto-recovery: low-frequency periodic + throttled app activation trigger
         if !isolated {
-            hookRecoveryTimer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in
+            hookRecoveryTimer = Timer.scheduledTimer(withTimeInterval: Self.hookRepairMinInterval, repeats: true) { [weak self] _ in
                 Task { @MainActor in
                     self?.checkAndRepairHooks()
                 }
@@ -249,6 +265,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         guard !standingAside else { return }
         KeepAwakeAssertionController.shared.stop()
         hookRecoveryTimer?.invalidate()
+        stopMemoryPressureHandling()
         teardownGlobalShortcut()
         appState.saveSessions()
         RemoteManager.shared.shutdown()
@@ -358,19 +375,115 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    private func startMemoryPressureHandling() {
+        guard memoryPressureSource == nil else { return }
+        let releaseName = Notification.Name("CodeIslandReleaseTransientMemory")
+        let memoryPressureName = Notification.Name("CodeIslandMemoryPressure")
+        transientMemoryObserver = NotificationCenter.default.addObserver(
+            forName: releaseName,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.releaseTransientEngineMemory()
+            }
+        }
+
+        let source = DispatchSource.makeMemoryPressureSource(
+            eventMask: [.warning, .critical],
+            queue: .global(qos: .utility)
+        )
+        source.setEventHandler {
+            NotificationCenter.default.post(name: memoryPressureName, object: nil)
+            NotificationCenter.default.post(name: releaseName, object: nil)
+            _ = Darwin.malloc_zone_pressure_relief(nil, 0)
+        }
+        source.resume()
+        memoryPressureSource = source
+    }
+
+    private func stopMemoryPressureHandling() {
+        memoryPressureSource?.cancel()
+        memoryPressureSource = nil
+        if let observer = transientMemoryObserver {
+            NotificationCenter.default.removeObserver(observer)
+            transientMemoryObserver = nil
+        }
+    }
+
+    private func releaseTransientEngineMemory() {
+        ChatMessageTextFormatter.clearCaches()
+        SessionSnapshot.clearTransientCaches()
+        let now = CFAbsoluteTimeGetCurrent()
+        guard now - lastMallocReliefAt >= 2.0 else { return }
+        lastMallocReliefAt = now
+        DispatchQueue.global(qos: .utility).async {
+            _ = Darwin.malloc_zone_pressure_relief(nil, 0)
+        }
+    }
+
     private func checkAndRepairHooks() {
-        guard Date().timeIntervalSince(lastHookCheck) > 60 else { return }
-        lastHookCheck = Date()
-        // A socket that could not start (its path taken) may start now.
-        HookSocketHealth.shared.retryIfDown()
+        let now = Date()
+        // Keep socket-down recovery responsive (lightweight check, 60s throttle).
+        if now.timeIntervalSince(lastSocketRetryCheck) >= Self.socketRetryMinInterval {
+            lastSocketRetryCheck = now
+            HookSocketHealth.shared.retryIfDown()
+        }
+        // Throttle heavy 25+ CLI disk verification to at most once every 15 minutes
+        // and never overlap runs.
+        guard !hookRepairInFlight,
+              now.timeIntervalSince(lastHookCheck) >= Self.hookRepairMinInterval else { return }
+        lastHookCheck = now
+        hookRepairInFlight = true
         // verifyAndRepair walks every enabled CLI and rewrites settings on
         // disk — keep it off the main thread so the activation observer (fires
         // on every app switch) can't stutter the UI. See #139.
-        Task.detached(priority: .background) {
+        Task.detached(priority: .background) { [weak self] in
             let repaired = ConfigInstaller.verifyAndRepair()
             if !repaired.isEmpty {
                 Self.log.info("Auto-repaired hooks for: \(repaired.joined(separator: ", "))")
             }
+            _ = Darwin.malloc_zone_pressure_relief(nil, 0)
+            await MainActor.run { [weak self] in
+                self?.hookRepairInFlight = false
+            }
+        }
+    }
+
+    private static func compactAppIcon() -> NSImage {
+        autoreleasepool {
+            let source = SettingsWindowController.bundleAppIcon()
+            let pixelSize = 256
+            guard let rep = NSBitmapImageRep(
+                bitmapDataPlanes: nil,
+                pixelsWide: pixelSize,
+                pixelsHigh: pixelSize,
+                bitsPerSample: 8,
+                samplesPerPixel: 4,
+                hasAlpha: true,
+                isPlanar: false,
+                colorSpaceName: .deviceRGB,
+                bytesPerRow: 0,
+                bitsPerPixel: 0
+            ) else {
+                return source
+            }
+            rep.size = NSSize(width: 128, height: 128)
+            NSGraphicsContext.saveGraphicsState()
+            if let ctx = NSGraphicsContext(bitmapImageRep: rep) {
+                NSGraphicsContext.current = ctx
+                ctx.imageInterpolation = .high
+                source.draw(
+                    in: NSRect(x: 0, y: 0, width: 128, height: 128),
+                    from: .zero,
+                    operation: .copy,
+                    fraction: 1.0
+                )
+            }
+            NSGraphicsContext.restoreGraphicsState()
+            let compact = NSImage(size: NSSize(width: 128, height: 128))
+            compact.addRepresentation(rep)
+            return compact
         }
     }
 

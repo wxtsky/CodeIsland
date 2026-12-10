@@ -145,12 +145,22 @@ public final class JSONLTailer: @unchecked Sendable {
         }
     }
 
+    private struct SuspendedWatch {
+        let filePath: String
+        let offset: off_t
+        let inode: ino_t
+        let pendingFragment: Data
+    }
+
     private let queue: DispatchQueue
     private let onDelta: DeltaHandler
     private let replacementReattachDelay: DispatchTimeInterval
     private var watches: [String: Watch] = [:]
+    private var suspendedWatches: [String: SuspendedWatch] = [:]
     private var desiredFilePaths: [String: String] = [:]
     private var generations: [String: UInt64] = [:]
+    /// Reused serially on `queue` by `readFromOffset`, avoiding a 16 KB allocation on every append event.
+    private var readBuffer = [UInt8](repeating: 0, count: 16 * 1024)
 
     public init(
         queue: DispatchQueue = DispatchQueue(label: "com.codeisland.jsonl-tailer"),
@@ -184,6 +194,7 @@ public final class JSONLTailer: @unchecked Sendable {
             guard let self else { return }
             let generation = self.advanceGenerationOnQueue(sessionId: sessionId)
             self.desiredFilePaths[sessionId] = filePath
+            self.suspendedWatches.removeValue(forKey: sessionId)
             self.detachOnQueue(sessionId: sessionId)
             self.attachOnQueue(
                 sessionId: sessionId,
@@ -197,10 +208,85 @@ public final class JSONLTailer: @unchecked Sendable {
         return attachmentToken
     }
 
+    /// Close the open file descriptor and cancel the vnode dispatch source for an
+    /// idle session while preserving its exact byte offset, inode, and any partial
+    /// trailing fragment so ``resume(sessionId:filePath:)`` continues seamlessly
+    /// with zero missed lines.
+    public func suspend(sessionId: String) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            // Advance generation & clear desired path BEFORE checking `watches` so
+            // any pending 50ms replacement-reattach block sees a stale generation
+            // and cannot re-open a leaked FD after suspend.
+            _ = self.advanceGenerationOnQueue(sessionId: sessionId)
+            self.desiredFilePaths.removeValue(forKey: sessionId)
+            guard let watch = self.watches.removeValue(forKey: sessionId) else { return }
+            self.suspendedWatches[sessionId] = SuspendedWatch(
+                filePath: watch.filePath,
+                offset: watch.offset,
+                inode: watch.inode,
+                pendingFragment: watch.pendingFragment
+            )
+            watch.source.cancel()
+        }
+    }
+
+    /// Re-open a previously suspended watch at its saved byte offset (or from 0 if
+    /// the file rotated or shrank while suspended) and immediately drain any bytes
+    /// appended while closed.
+    @discardableResult
+    public func resume(sessionId: String, filePath: String) -> UUID {
+        let attachmentToken = UUID()
+        queue.async { [weak self] in
+            guard let self else { return }
+            let generation = self.advanceGenerationOnQueue(sessionId: sessionId)
+            self.desiredFilePaths[sessionId] = filePath
+            self.detachOnQueue(sessionId: sessionId)
+            if let saved = self.suspendedWatches.removeValue(forKey: sessionId),
+               saved.filePath == filePath {
+                var fileStat = stat()
+                if stat(filePath, &fileStat) == 0,
+                   fileStat.st_ino == saved.inode,
+                   fileStat.st_size >= saved.offset {
+                    self.attachOnQueue(
+                        sessionId: sessionId,
+                        filePath: filePath,
+                        initialOffset: saved.offset,
+                        initialFragment: saved.pendingFragment,
+                        readPendingBytes: true,
+                        generation: generation,
+                        attachmentToken: attachmentToken
+                    )
+                    return
+                }
+                self.attachOnQueue(
+                    sessionId: sessionId,
+                    filePath: filePath,
+                    initialOffset: 0,
+                    readPendingBytes: true,
+                    replacesFile: true,
+                    generation: generation,
+                    attachmentToken: attachmentToken
+                )
+                return
+            }
+            self.attachOnQueue(
+                sessionId: sessionId,
+                filePath: filePath,
+                initialOffset: nil,
+                readPendingBytes: false,
+                generation: generation,
+                attachmentToken: attachmentToken
+            )
+        }
+        return attachmentToken
+    }
+
     public func detach(sessionId: String) {
         queue.async { [weak self] in
             guard let self else { return }
             self.desiredFilePaths.removeValue(forKey: sessionId)
+            self.suspendedWatches.removeValue(forKey: sessionId)
             _ = self.advanceGenerationOnQueue(sessionId: sessionId)
             self.detachOnQueue(sessionId: sessionId)
         }
@@ -209,8 +295,11 @@ public final class JSONLTailer: @unchecked Sendable {
     public func detachAll() {
         queue.async { [weak self] in
             guard let self else { return }
-            let sessionIds = Set(self.watches.keys).union(self.desiredFilePaths.keys)
+            let sessionIds = Set(self.watches.keys)
+                .union(self.desiredFilePaths.keys)
+                .union(self.suspendedWatches.keys)
             self.desiredFilePaths.removeAll()
+            self.suspendedWatches.removeAll()
             for key in sessionIds {
                 _ = self.advanceGenerationOnQueue(sessionId: key)
                 self.detachOnQueue(sessionId: key)
@@ -220,6 +309,10 @@ public final class JSONLTailer: @unchecked Sendable {
 
     public var activeSessionCount: Int {
         queue.sync { watches.count }
+    }
+
+    public var suspendedSessionCount: Int {
+        queue.sync { suspendedWatches.count }
     }
 
     // MARK: - Watch lifecycle
@@ -234,6 +327,7 @@ public final class JSONLTailer: @unchecked Sendable {
         sessionId: String,
         filePath: String,
         initialOffset: off_t?,
+        initialFragment: Data = Data(),
         readPendingBytes: Bool = false,
         replacesFile: Bool = false,
         generation: UInt64,
@@ -269,6 +363,9 @@ public final class JSONLTailer: @unchecked Sendable {
             // An empty replacement has no history; what it gets next is news.
             replayPending: replacesFile && fileStat.st_size > offset
         )
+        if !initialFragment.isEmpty {
+            watch.pendingFragment = initialFragment
+        }
 
         source.setEventHandler { [weak self] in
             guard let self else { return }
@@ -352,49 +449,51 @@ public final class JSONLTailer: @unchecked Sendable {
         guard let appended = readFromOffset(watch: watch) else { return }
         let replaysWholeFile = watch.replayPending
         watch.replayPending = false
-        let combined = watch.pendingFragment + appended
 
-        let scan = JSONLTailer.scanLines(combined)
-        watch.pendingFragment = scan.trailingFragment
-        // Advance by the bytes actually read from disk — the trailing fragment is
-        // carried purely in memory and its file bytes are already consumed here.
-        // Mixing the fragment into the offset math (the previous
-        // `combined.count - trailingFragment.count`) drifted the offset past EOF
-        // after every fragment episode; the next small append then looked like a
-        // truncation and re-scanned the whole file from byte 0 on each event,
-        // pinning a core on overnight-grown transcripts (#278).
-        watch.offset += off_t(appended.count)
+        autoreleasepool {
+            let combined = watch.pendingFragment.isEmpty ? appended : (watch.pendingFragment + appended)
 
-        if !scan.delta.isEmpty {
-            let delta = ConversationTailDelta(
-                sessionId: watch.sessionId,
-                lastUserPrompt: scan.delta.lastUserPrompt,
-                lastAssistantMessage: scan.delta.lastAssistantMessage,
-                turnStatus: scan.delta.turnStatus,
-                hasActivity: scan.delta.hasActivity,
-                cursorQuestion: scan.delta.cursorQuestion,
-                attachmentToken: watch.attachmentToken,
-                filePath: watch.filePath,
-                taskEvents: scan.delta.taskEvents,
-                sessionRecap: scan.delta.sessionRecap,
-                modelObservation: scan.delta.modelObservation,
-                replaysWholeFile: replaysWholeFile,
-                configuredLongContext: scan.delta.configuredLongContext
-            )
-            onDelta(delta)
+            let scan = JSONLTailer.scanLines(combined)
+            watch.pendingFragment = scan.trailingFragment
+            // Advance by the bytes actually read from disk — the trailing fragment is
+            // carried purely in memory and its file bytes are already consumed here.
+            // Mixing the fragment into the offset math (the previous
+            // `combined.count - trailingFragment.count`) drifted the offset past EOF
+            // after every fragment episode; the next small append then looked like a
+            // truncation and re-scanned the whole file from byte 0 on each event,
+            // pinning a core on overnight-grown transcripts (#278).
+            watch.offset += off_t(appended.count)
+
+            if !scan.delta.isEmpty {
+                let delta = ConversationTailDelta(
+                    sessionId: watch.sessionId,
+                    lastUserPrompt: scan.delta.lastUserPrompt,
+                    lastAssistantMessage: scan.delta.lastAssistantMessage,
+                    turnStatus: scan.delta.turnStatus,
+                    hasActivity: scan.delta.hasActivity,
+                    cursorQuestion: scan.delta.cursorQuestion,
+                    attachmentToken: watch.attachmentToken,
+                    filePath: watch.filePath,
+                    taskEvents: scan.delta.taskEvents,
+                    sessionRecap: scan.delta.sessionRecap,
+                    modelObservation: scan.delta.modelObservation,
+                    replaysWholeFile: replaysWholeFile,
+                    configuredLongContext: scan.delta.configuredLongContext
+                )
+                onDelta(delta)
+            }
         }
     }
 
     private func readFromOffset(watch: Watch) -> Data? {
         guard lseek(watch.fd, watch.offset, SEEK_SET) >= 0 else { return nil }
         var data = Data()
-        var buffer = [UInt8](repeating: 0, count: 16 * 1024)
         while true {
-            let n = buffer.withUnsafeMutableBufferPointer { ptr in
+            let n = readBuffer.withUnsafeMutableBufferPointer { ptr in
                 read(watch.fd, ptr.baseAddress, ptr.count)
             }
             if n > 0 {
-                data.append(buffer, count: n)
+                data.append(readBuffer, count: n)
             } else if n == 0 {
                 break
             } else {
@@ -442,28 +541,108 @@ public final class JSONLTailer: @unchecked Sendable {
     /// fragment that the caller should prepend on the next call.
     public static func scanLines(_ data: Data) -> ScanResult {
         var delta = ScanResult.Delta()
-        var lineStart = data.startIndex
-        var cursor = data.startIndex
-        let newline: UInt8 = 0x0A
-
-        while cursor < data.endIndex {
-            if data[cursor] == newline {
-                let line = data[lineStart..<cursor]
-                if !line.isEmpty {
-                    apply(line: line, into: &delta)
+        var trailingStart = 0
+        data.withUnsafeBytes { raw in
+            guard let base = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
+            let total = raw.count
+            var lineStart = 0
+            while lineStart < total {
+                guard let newline = memchr(base + lineStart, 0x0A, total - lineStart) else {
+                    break
                 }
-                lineStart = data.index(after: cursor)
+                let lineEnd = UnsafeRawPointer(base).distance(to: UnsafeRawPointer(newline))
+                let length = lineEnd - lineStart
+                if length > 0 {
+                    apply(line: base + lineStart, length: length, into: &delta)
+                }
+                lineStart = lineEnd + 1
             }
-            cursor = data.index(after: cursor)
+            trailingStart = lineStart
         }
 
-        let fragment = Data(data[lineStart..<data.endIndex])
+        let fragment = trailingStart < data.count
+            ? Data(data[data.index(data.startIndex, offsetBy: trailingStart)..<data.endIndex])
+            : Data()
         return ScanResult(delta: delta, trailingFragment: fragment)
     }
 
     /// Return the most recent Codex turn state in a transcript blob.
+    /// Walks backwards over newline-terminated lines and byte-prefilters for
+    /// turn-lifecycle markers so unrelated `event_msg` / `response_item` rows
+    /// never invoke `JSONSerialization`.
     public static func latestTurnStatus(in data: Data) -> ConversationTurnStatus? {
-        scanLines(data).delta.turnStatus
+        data.withUnsafeBytes { raw -> ConversationTurnStatus? in
+            guard let base = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return nil }
+            let total = raw.count
+            guard total > 0 else { return nil }
+            // Match `scanLines`: only newline-terminated lines are considered.
+            var lineEnd = total - 1
+            while lineEnd >= 0 && base[lineEnd] != 0x0A {
+                lineEnd -= 1
+            }
+            while lineEnd >= 0 {
+                var lineStart = lineEnd - 1
+                while lineStart >= 0 && base[lineStart] != 0x0A {
+                    lineStart -= 1
+                }
+                let start = lineStart + 1
+                let length = lineEnd - start
+                if length > 0, let status = codexTurnStatus(inLine: base + start, length: length) {
+                    return status
+                }
+                lineEnd = lineStart
+            }
+            return nil
+        }
+    }
+
+    /// Fast SIMD-backed (`memmem`) check whether a byte slice contains an
+    /// `event_msg` marker alongside any Codex turn-lifecycle event name.
+    /// Used both per-line and per-chunk so large tool-output chunks skip
+    /// backward newline scanning completely.
+    public static func mayContainCodexTurnStatus(
+        _ ptr: UnsafePointer<UInt8>,
+        length: Int
+    ) -> Bool {
+        guard length >= 20,
+              containsMarker(ptr, total: length, marker: eventMsgQuotedMarker) else {
+            return false
+        }
+        return containsMarker(ptr, total: length, marker: taskStartedMarker)
+            || containsMarker(ptr, total: length, marker: taskCompleteMarker)
+            || containsMarker(ptr, total: length, marker: turnAbortedMarker)
+            || containsMarker(ptr, total: length, marker: turnFailedMarker)
+    }
+
+    /// Fast prefiltered check for Codex turn-lifecycle status on a single
+    /// complete JSONL line (without trailing newline). Returns `.processing` for
+    /// `event_msg` `task_started`, `.idle` for `task_complete` / `turn_aborted` /
+    /// `turn_failed`, or `nil` for all other rows without touching Foundation JSON.
+    public static func codexTurnStatus(
+        inLine ptr: UnsafePointer<UInt8>,
+        length: Int
+    ) -> ConversationTurnStatus? {
+        guard mayContainCodexTurnStatus(ptr, length: length) else {
+            return nil
+        }
+        return autoreleasepool {
+            let lineData = Data(bytes: ptr, count: length)
+            guard let json = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
+                  json["isMeta"] as? Bool != true,
+                  json["type"] as? String == "event_msg",
+                  let payload = json["payload"] as? [String: Any],
+                  let eventType = payload["type"] as? String else {
+                return nil
+            }
+            switch eventType {
+            case "task_started":
+                return .processing
+            case "task_complete", "turn_aborted", "turn_failed":
+                return .idle
+            default:
+                return nil
+            }
+        }
     }
 
     /// Return the trailing Cursor question state in a transcript blob, or nil
@@ -481,8 +660,15 @@ public final class JSONLTailer: @unchecked Sendable {
         defer { try? handle.close() }
         guard let size = try? handle.seekToEnd() else { return nil }
         let start = size > UInt64(maxBytes) ? size - UInt64(maxBytes) : 0
-        guard (try? handle.seek(toOffset: start)) != nil,
-              var data = try? handle.readToEnd() else { return nil }
+        let bytesToRead = Int(size - start)
+        guard (try? handle.seek(toOffset: start)) != nil else { return nil }
+        var data: Data
+        if bytesToRead > 0 {
+            guard let chunk = try? handle.read(upToCount: bytesToRead) else { return nil }
+            data = chunk
+        } else {
+            data = Data()
+        }
         // The last line may still be mid-write; a newline makes the scan treat
         // it as complete, and an incomplete one simply fails to parse.
         data.append(0x0A)
@@ -534,116 +720,113 @@ public final class JSONLTailer: @unchecked Sendable {
         return AttachScan(delta: scanLines(window).delta, endOffset: endOffset)
     }
 
-    private static func apply(line: Data.SubSequence, into delta: inout ScanResult.Delta) {
-        // Materialize the slice once so the byte probe and the JSON parser share a
-        // single allocation. Going through `Data(line)` also sidesteps a Foundation
-        // quirk where `Data.SubSequence.withUnsafeBytes` occasionally surfaces the
-        // parent's full buffer rather than the slice's view.
-        let lineData = Data(line)
-
-        // Fast path: realistic Claude transcripts are ~75% tool_use / tool_result /
-        // meta rows we don't care about. Skipping the JSON parse for those saves a
-        // measurable chunk of CPU per byte during streaming bursts.
-        let kind = quickTypeProbe(lineBytes: lineData)
+    private static func apply(line ptr: UnsafePointer<UInt8>, length: Int, into delta: inout ScanResult.Delta) {
+        // Fast path: realistic transcripts are ~75% tool_use / tool_result /
+        // meta rows we don't care about. Probe directly on the caller's raw
+        // buffer so skipped rows allocate zero `Data` / Foundation objects.
+        let kind = quickTypeProbe(ptr, total: length)
         guard kind != .irrelevant else { return }
 
-        guard let json = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any] else { return }
-        if json["isMeta"] as? Bool == true { return }
+        autoreleasepool {
+            let lineData = Data(bytes: ptr, count: length)
+            guard let json = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any] else { return }
+            if json["isMeta"] as? Bool == true { return }
 
-        // Checklist progress rides on rows this scanner already decodes
-        // (Claude user/assistant, Codex event_msg + update_plan calls), so it
-        // costs no extra JSON parse on the streaming path.
-        delta.taskEvents.append(contentsOf: AgentTaskTranscript.events(fromLine: json))
+            // Checklist progress rides on rows this scanner already decodes
+            // (Claude user/assistant, Codex event_msg + update_plan calls), so it
+            // costs no extra JSON parse on the streaming path.
+            delta.taskEvents.append(contentsOf: AgentTaskTranscript.events(fromLine: json))
 
-        // Re-verify the type after a real parse — the byte probe can be fooled by
-        // nested content that happens to contain the literal `"type":"assistant"`.
-        let type = json["type"] as? String
-        let message = (json["message"] as? [String: Any]) ?? json
+            // Re-verify the type after a real parse — the byte probe can be fooled by
+            // nested content that happens to contain the literal `"type":"assistant"`.
+            let type = json["type"] as? String
+            let message = (json["message"] as? [String: Any]) ?? json
 
-        switch type {
-        case "user", "USER_INPUT":
-            if let text = extractText(from: message["content"]) {
-                switch claudeCommandEcho(text) {
-                case .local?:
-                    // /model, /effort, /clear…: no turn, so no new prompt —
-                    // and no reason to drop the recap. /model's output is the
-                    // only record of a switch to or from the 1M variant; a
-                    // model seen earlier in the chunk predates it.
-                    if let longContext = ModelLabel.longContextSwitch(inCommandOutput: text) {
-                        delta.configuredLongContext = longContext
-                        delta.modelObservation = nil
+            switch type {
+            case "user", "USER_INPUT":
+                if let text = extractText(from: message["content"]) {
+                    switch claudeCommandEcho(text) {
+                    case .local?:
+                        // /model, /effort, /clear…: no turn, so no new prompt —
+                        // and no reason to drop the recap. /model's output is the
+                        // only record of a switch to or from the 1M variant; a
+                        // model seen earlier in the chunk predates it.
+                        if let longContext = ModelLabel.longContextSwitch(inCommandOutput: text) {
+                            delta.configuredLongContext = longContext
+                            delta.modelObservation = nil
+                        }
+                    case .prompt(let command)?:
+                        delta.lastUserPrompt = command
+                    case nil:
+                        delta.lastUserPrompt = text
                     }
-                case .prompt(let command)?:
-                    delta.lastUserPrompt = command
-                case nil:
-                    delta.lastUserPrompt = text
                 }
-            }
-        case "assistant", "PLANNER_RESPONSE":
-            if let text = extractText(from: message["content"]) {
-                delta.lastAssistantMessage = text
-            } else if let thinking = message["thinking"] as? String {
-                let trimmed = thinking.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !trimmed.isEmpty {
-                    delta.lastAssistantMessage = trimmed
+            case "assistant", "PLANNER_RESPONSE":
+                if let text = extractText(from: message["content"]) {
+                    delta.lastAssistantMessage = text
+                } else if let thinking = message["thinking"] as? String {
+                    let trimmed = thinking.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmed.isEmpty {
+                        delta.lastAssistantMessage = trimmed
+                    }
                 }
-            }
-            // Claude: `message.model` + top-level effort. Sidechain lines are a
-            // subagent's turns (older CLIs inlined them in the parent file) and
-            // must not relabel the parent with the subagent's model.
-            if json["isSidechain"] as? Bool != true,
-               let observation = ModelObservation.from(
-                   model: message["model"],
-                   effort: (json["perTurnEffort"] as? String) ?? (json["effort"] as? String),
-                   timestamp: json["timestamp"]
-               ) {
-                delta.modelObservation = observation
-            }
-        case "system":
-            // Claude Code's idle recap; other system subtypes carry nothing we show.
-            if let recap = SessionRecap.from(transcriptLine: json) {
-                delta.sessionRecap = recap
-            }
-        case "turn_context":
-            // Codex writes the turn's model and effort once per turn.
-            if let observation = ModelObservation.fromCodexTurnContext(json) {
-                delta.modelObservation = observation
-            }
-        case "event_msg":
-            delta.hasActivity = true
-            guard let payload = json["payload"] as? [String: Any],
-                  let eventType = payload["type"] as? String else { return }
-            if let text = codexPublicAssistantText(from: json) {
-                delta.lastAssistantMessage = text
-            }
-            switch eventType {
-            case "task_started":
-                delta.lastAssistantMessage = nil
-                delta.turnStatus = .processing
-            case "user_message":
-                delta.lastAssistantMessage = nil
-                if let message = normalizedText(payload["message"]) {
-                    delta.lastUserPrompt = message
+                // Claude: `message.model` + top-level effort. Sidechain lines are a
+                // subagent's turns (older CLIs inlined them in the parent file) and
+                // must not relabel the parent with the subagent's model.
+                if json["isSidechain"] as? Bool != true,
+                   let observation = ModelObservation.from(
+                       model: message["model"],
+                       effort: (json["perTurnEffort"] as? String) ?? (json["effort"] as? String),
+                       timestamp: json["timestamp"]
+                   ) {
+                    delta.modelObservation = observation
                 }
-            // "turn_failed" is not in today's codex EventMsg enum — kept as a
-            // forward-compatible guess at the obvious name for a failed turn.
-            case "task_complete", "turn_aborted", "turn_failed":
-                delta.turnStatus = .idle
+            case "system":
+                // Claude Code's idle recap; other system subtypes carry nothing we show.
+                if let recap = SessionRecap.from(transcriptLine: json) {
+                    delta.sessionRecap = recap
+                }
+            case "turn_context":
+                // Codex writes the turn's model and effort once per turn.
+                if let observation = ModelObservation.fromCodexTurnContext(json) {
+                    delta.modelObservation = observation
+                }
+            case "event_msg":
+                delta.hasActivity = true
+                guard let payload = json["payload"] as? [String: Any],
+                      let eventType = payload["type"] as? String else { return }
+                if let text = codexPublicAssistantText(from: json) {
+                    delta.lastAssistantMessage = text
+                }
+                switch eventType {
+                case "task_started":
+                    delta.lastAssistantMessage = nil
+                    delta.turnStatus = .processing
+                case "user_message":
+                    delta.lastAssistantMessage = nil
+                    if let message = normalizedText(payload["message"]) {
+                        delta.lastUserPrompt = message
+                    }
+                // "turn_failed" is not in today's codex EventMsg enum — kept as a
+                // forward-compatible guess at the obvious name for a failed turn.
+                case "task_complete", "turn_aborted", "turn_failed":
+                    delta.turnStatus = .idle
+                default:
+                    break
+                }
+            case "response_item":
+                delta.hasActivity = true
+                if let text = codexPublicAssistantText(from: json) {
+                    delta.lastAssistantMessage = text
+                }
             default:
-                break
-            }
-        case "response_item":
-            delta.hasActivity = true
-            if let text = codexPublicAssistantText(from: json) {
-                delta.lastAssistantMessage = text
-            }
-        default:
-            // Cursor agent transcripts key their entries on a top-level `role`
-            // instead of `type`: `{"role":"user","message":{"content":[...]}}`.
-            // Restrict the branch to lines with no `type` at all so type-keyed
-            // formats (Claude, CodeBuddy `"type":"message"`, …) never route here.
-            if type == nil, let role = json["role"] as? String {
-                applyCursorRoleLine(role: role, message: message, into: &delta)
+                // Cursor agent transcripts key their entries on a top-level `role`
+                // instead of `type`: `{"role":"user","message":{"content":[...]}}`.
+                // Restrict the branch to lines with no `type` at all so type-keyed
+                // formats (Claude, CodeBuddy `"type":"message"`, …) never route here.
+                if type == nil, let role = json["role"] as? String {
+                    applyCursorRoleLine(role: role, message: message, into: &delta)
+                }
             }
         }
     }
@@ -868,102 +1051,100 @@ public final class JSONLTailer: @unchecked Sendable {
     /// `.irrelevant` path get a correct — if slightly more expensive — answer
     /// by returning nothing, which is safe (we just miss those updates).
     static func quickTypeProbe(lineBytes: Data) -> QuickTypeKind {
-        guard lineBytes.count >= typeMarker.count + 2 else { return .irrelevant }
-
-        return lineBytes.withUnsafeBytes { rawBuffer -> QuickTypeKind in
+        lineBytes.withUnsafeBytes { rawBuffer -> QuickTypeKind in
             guard let base = rawBuffer.baseAddress else { return .irrelevant }
-            let ptr = base.assumingMemoryBound(to: UInt8.self)
-            let total = rawBuffer.count
-            let markerLen = typeMarker.count
-            var index = 0
-            // Every `"type":"..."` occurrence in the line gets checked, not only the
-            // first — JSONSerialization is free to reorder top-level keys so the
-            // outer type we care about may sit behind nested `"type":"text"` rows.
-            while index <= total - markerLen {
-                var matched = true
-                for offset in 0..<markerLen where ptr[index + offset] != typeMarker[offset] {
-                    matched = false
-                    break
-                }
-                if matched {
-                    let valueStart = index + markerLen
-                    if valueStart < total {
-                        switch ptr[valueStart] {
-                        case 0x75:  // 'u'
-                            if hasExactValue(ptr, at: valueStart, total: total, expect: userBytes) {
-                                return .user
-                            }
-                        case 0x55:  // 'U'
-                            if hasExactValue(ptr, at: valueStart, total: total, expect: userInputBytes) {
-                                return .user
-                            }
-                        case 0x61:  // 'a'
-                            if hasExactValue(ptr, at: valueStart, total: total, expect: assistantBytes) {
-                                return .assistant
-                            }
-                        case 0x50:  // 'P'
-                            if hasExactValue(ptr, at: valueStart, total: total, expect: plannerResponseBytes) {
-                                return .assistant
-                            }
-                        case 0x65:  // 'e'
-                            if hasExactValue(ptr, at: valueStart, total: total, expect: eventMsgBytes) {
-                                return .codexEvent
-                            }
-                        case 0x72:  // 'r'
-                            if hasExactValue(ptr, at: valueStart, total: total, expect: responseItemBytes) {
-                                return isCodexPublicResponseCandidate(ptr, total: total)
-                                    || isCodexPlanUpdateCandidate(ptr, total: total)
-                                    ? .codexResponseItem : .irrelevant
-                            }
-                        case 0x73:  // 's'
-                            // Only the recap subtype earns a parse; turn_duration /
-                            // stop_hook_summary rows stay on the skip path. The
-                            // subtype sits right after `type`, so a bounded probe
-                            // keeps an unusually long system row O(1) here.
-                            if hasExactValue(ptr, at: valueStart, total: total, expect: systemBytes),
-                               containsMarker(ptr, total: min(total, 4096), marker: awaySummaryMarker) {
-                                return .claudeRecap
-                            }
-                        case 0x74:  // 't'
-                            if hasExactValue(ptr, at: valueStart, total: total, expect: turnContextBytes) {
-                                return .codexTurnContext
-                            }
-                        default:
-                            break
-                        }
-                    }
-                    // Skip past this marker and keep looking — nested objects
-                    // often carry their own `type` key we don't care about.
-                    index = valueStart + 1
-                } else {
-                    index += 1
-                }
-            }
-
-            // No interesting `type` value — check for Cursor's `role`-keyed shape
-            // before giving up. Cursor's writer serializes `{role, message}` with
-            // `role` as the first key, so an O(1) prefix check suffices. Scanning
-            // the whole line instead would misroute the bulk of Codex rollouts
-            // (`response_item` lines carry a nested `"role":"assistant"`) into
-            // the JSON parser and regress streaming CPU. `apply` re-verifies the
-            // shape against the parsed JSON.
-            let roleLen = roleMarker.count
-            if total > roleLen + 1, ptr[0] == 0x7B {  // '{'
-                var prefixMatched = true
-                for offset in 0..<roleLen where ptr[1 + offset] != roleMarker[offset] {
-                    prefixMatched = false
-                    break
-                }
-                if prefixMatched {
-                    let valueStart = 1 + roleLen
-                    if hasExactValue(ptr, at: valueStart, total: total, expect: userBytes)
-                        || hasExactValue(ptr, at: valueStart, total: total, expect: assistantBytes) {
-                        return .cursorRole
-                    }
-                }
-            }
-            return .irrelevant
+            return quickTypeProbe(base.assumingMemoryBound(to: UInt8.self), total: rawBuffer.count)
         }
+    }
+
+    private static func quickTypeProbe(_ ptr: UnsafePointer<UInt8>, total: Int) -> QuickTypeKind {
+        let markerLen = typeMarker.count
+        guard total >= markerLen + 2 else { return .irrelevant }
+
+        var index = 0
+        // Every `"type":"..."` occurrence in the line gets checked, not only the
+        // first — JSONSerialization is free to reorder top-level keys so the
+        // outer type we care about may sit behind nested `"type":"text"` rows.
+        while index <= total - markerLen {
+            let found = typeMarker.withUnsafeBytes { needle in
+                memmem(ptr + index, total - index, needle.baseAddress, needle.count)
+            }
+            guard let found else { break }
+            let matchIndex = UnsafeRawPointer(ptr).distance(to: UnsafeRawPointer(found))
+            let valueStart = matchIndex + markerLen
+            if valueStart < total {
+                switch ptr[valueStart] {
+                case 0x75:  // 'u'
+                    if hasExactValue(ptr, at: valueStart, total: total, expect: userBytes) {
+                        return .user
+                    }
+                case 0x55:  // 'U'
+                    if hasExactValue(ptr, at: valueStart, total: total, expect: userInputBytes) {
+                        return .user
+                    }
+                case 0x61:  // 'a'
+                    if hasExactValue(ptr, at: valueStart, total: total, expect: assistantBytes) {
+                        return .assistant
+                    }
+                case 0x50:  // 'P'
+                    if hasExactValue(ptr, at: valueStart, total: total, expect: plannerResponseBytes) {
+                        return .assistant
+                    }
+                case 0x65:  // 'e'
+                    if hasExactValue(ptr, at: valueStart, total: total, expect: eventMsgBytes) {
+                        return .codexEvent
+                    }
+                case 0x72:  // 'r'
+                    if hasExactValue(ptr, at: valueStart, total: total, expect: responseItemBytes) {
+                        return isCodexPublicResponseCandidate(ptr, total: total)
+                            || isCodexPlanUpdateCandidate(ptr, total: total)
+                            ? .codexResponseItem : .irrelevant
+                    }
+                case 0x73:  // 's'
+                    // Only the recap subtype earns a parse; turn_duration /
+                    // stop_hook_summary rows stay on the skip path. The
+                    // subtype sits right after `type`, so a bounded probe
+                    // keeps an unusually long system row O(1) here.
+                    if hasExactValue(ptr, at: valueStart, total: total, expect: systemBytes),
+                       containsMarker(ptr, total: min(total, 4096), marker: awaySummaryMarker) {
+                        return .claudeRecap
+                    }
+                case 0x74:  // 't'
+                    if hasExactValue(ptr, at: valueStart, total: total, expect: turnContextBytes) {
+                        return .codexTurnContext
+                    }
+                default:
+                    break
+                }
+            }
+            // Skip past this marker and keep looking — nested objects
+            // often carry their own `type` key we don't care about.
+            index = valueStart + 1
+        }
+
+        // No interesting `type` value — check for Cursor's `role`-keyed shape
+        // before giving up. Cursor's writer serializes `{role, message}` with
+        // `role` as the first key, so an O(1) prefix check suffices. Scanning
+        // the whole line instead would misroute the bulk of Codex rollouts
+        // (`response_item` lines carry a nested `"role":"assistant"`) into
+        // the JSON parser and regress streaming CPU. `apply` re-verifies the
+        // shape against the parsed JSON.
+        let roleLen = roleMarker.count
+        if total > roleLen + 1, ptr[0] == 0x7B {  // '{'
+            var prefixMatched = true
+            for offset in 0..<roleLen where ptr[1 + offset] != roleMarker[offset] {
+                prefixMatched = false
+                break
+            }
+            if prefixMatched {
+                let valueStart = 1 + roleLen
+                if hasExactValue(ptr, at: valueStart, total: total, expect: userBytes)
+                    || hasExactValue(ptr, at: valueStart, total: total, expect: assistantBytes) {
+                    return .cursorRole
+                }
+            }
+        }
+        return .irrelevant
     }
 
     /// The `"type":"` prefix before the type value. Placed in the header so
@@ -977,6 +1158,11 @@ public final class JSONLTailer: @unchecked Sendable {
     private static let plannerResponseBytes: [UInt8] = Array(#"PLANNER_RESPONSE""#.utf8)
 
     private static let eventMsgBytes: [UInt8] = Array(#"event_msg""#.utf8)
+    private static let eventMsgQuotedMarker: [UInt8] = Array(#""event_msg""#.utf8)
+    private static let taskStartedMarker: [UInt8] = Array(#""task_started""#.utf8)
+    private static let taskCompleteMarker: [UInt8] = Array(#""task_complete""#.utf8)
+    private static let turnAbortedMarker: [UInt8] = Array(#""turn_aborted""#.utf8)
+    private static let turnFailedMarker: [UInt8] = Array(#""turn_failed""#.utf8)
     private static let responseItemBytes: [UInt8] = Array(#"response_item""#.utf8)
     private static let systemBytes: [UInt8] = Array(#"system""#.utf8)
     private static let awaySummaryMarker: [UInt8] = Array(#""subtype":"away_summary""#.utf8)
@@ -1026,15 +1212,10 @@ public final class JSONLTailer: @unchecked Sendable {
         marker: [UInt8]
     ) -> Bool {
         guard !marker.isEmpty, total >= marker.count else { return false }
-        for start in 0...(total - marker.count) {
-            var matched = true
-            for offset in marker.indices where ptr[start + offset] != marker[offset] {
-                matched = false
-                break
-            }
-            if matched { return true }
+        return marker.withUnsafeBytes { needle in
+            guard let base = needle.baseAddress else { return false }
+            return memmem(ptr, total, base, needle.count) != nil
         }
-        return false
     }
 
     private static func hasExactValue(

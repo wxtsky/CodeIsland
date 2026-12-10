@@ -27,6 +27,8 @@ class SoundManager {
     static let launchSound = (cue: SoundCue.launch, sound: "8bit_boot", key: SettingsKey.soundBoot)
 
     private var soundCache: [String: NSSound] = [:]
+    private var memoryObserver: NSObjectProtocol?
+    private var defaultsObserver: NSObjectProtocol?
 
     /// A failing session tends to fail again seconds later (the user retries
     /// into the same rate limit); one error jingle per burst is the signal.
@@ -55,11 +57,36 @@ class SoundManager {
     }
 
     private init() {
-        // Pre-load all sounds into cache
-        for entry in Self.eventSounds {
-            if let sound = loadSound(entry.sound) {
-                soundCache[entry.sound] = sound
+        // Lazy-load WAV buffers on first playback instead of eagerly pulling in
+        // CoreAudio / NSSound memory at launch when sounds are disabled.
+        memoryObserver = NotificationCenter.default.addObserver(
+            forName: Notification.Name("CodeIslandReleaseTransientMemory"),
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.clearCache()
             }
+        }
+        defaultsObserver = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification,
+            object: defaults,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, !self.defaults.bool(forKey: SettingsKey.soundEnabled),
+                      !self.soundCache.isEmpty else { return }
+                self.clearCache(force: true)
+            }
+        }
+    }
+
+    /// Release cached `NSSound` buffers (keeping any sound mid-playback unless forced).
+    func clearCache(force: Bool = false) {
+        if force {
+            soundCache.removeAll()
+        } else {
+            soundCache = soundCache.filter { $0.value.isPlaying }
         }
     }
 
@@ -200,9 +227,23 @@ class SoundManager {
         sound.play()
     }
 
-    /// Play a named 8-bit WAV with volume control, checking for custom sound first
+    /// Play a named 8-bit WAV with volume control, checking for custom sound first.
+    /// Built-in cues are loaded lazily on first playback and cached until memory pressure
+    /// or sound disablement (`launchSound` is played once at boot and not cached).
     private func play(_ name: String) {
-        let sound: NSSound? = loadCustomSound(name) ?? soundCache[name] ?? loadSound(name)
+        let sound: NSSound?
+        if let custom = loadCustomSound(name) {
+            sound = custom
+        } else if let cached = soundCache[name] {
+            sound = cached
+        } else if let loaded = loadSound(name) {
+            if name != Self.launchSound.sound {
+                soundCache[name] = loaded
+            }
+            sound = loaded
+        } else {
+            sound = nil
+        }
         guard let sound else {
             NSSound.beep()
             return

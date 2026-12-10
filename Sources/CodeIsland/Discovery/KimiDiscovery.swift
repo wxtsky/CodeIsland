@@ -183,14 +183,7 @@ enum KimiDiscovery {
     /// Supports legacy kimi-cli (`message.type = TurnBegin|ContentPart|TurnEnd`)
     /// and kimi-code (`turn.prompt` / `context.append_message` / `content.part`).
     static func readRecentFromKimiTranscript(path: String) -> (String?, [ChatMessage]) {
-        guard let handle = FileHandle(forReadingAtPath: path) else { return (nil, []) }
-        defer { handle.closeFile() }
-
-        let fileSize = handle.seekToEndOfFile()
-        let readSize: UInt64 = min(fileSize, 262_144)
-        handle.seek(toFileOffset: fileSize - readSize)
-        let data = handle.readDataToEndOfFile()
-        guard let text = String(data: data, encoding: .utf8) else { return (nil, []) }
+        guard let text = SessionDiscovery.readTranscriptTail(path: path, maxBytes: 262_144) else { return (nil, []) }
 
         var messages: [ChatMessage] = []
         var previousUserText: String?
@@ -227,77 +220,88 @@ enum KimiDiscovery {
             }.joined()
         }
 
-        for line in text.components(separatedBy: "\n") where !line.isEmpty {
-            guard let lineData = line.data(using: .utf8),
-                  let json = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any]
-            else { continue }
-
-            // Legacy kimi-cli envelope: { "message": { "type": "TurnBegin"|... } }
-            if let message = json["message"] as? [String: Any],
-               let type = message["type"] as? String {
-                switch type {
-                case "TurnBegin":
-                    flushTurn()
-                    if let payload = message["payload"] as? [String: Any] {
-                        previousUserText = textParts(from: payload["user_input"])
-                    }
-                case "ContentPart":
-                    if let payload = message["payload"] as? [String: Any],
-                       payload["type"] as? String == "text",
-                       let textContent = payload["text"] as? String {
-                        previousAssistantText += textContent
-                    }
-                case "TurnEnd":
-                    flushTurn()
-                default:
-                    break
-                }
+        for line in text.split(separator: "\n", omittingEmptySubsequences: true) {
+            guard line.contains("TurnBegin")
+                || line.contains("ContentPart")
+                || line.contains("TurnEnd")
+                || line.contains("turn.prompt")
+                || line.contains("context.append_message")
+                || line.contains("context.append_loop_event") else {
                 continue
             }
 
-            // kimi-code wire protocol (v1.4+).
-            // Observed order: turn.prompt opens a turn, then optional
-            // context.append_message (same user text), then content.part replies.
-            // Prefer turn.prompt when both exist. If append_message arrives first
-            // (defensive), mark the turn so the later turn.prompt replaces the
-            // user text instead of flushing a duplicate user line.
-            switch json["type"] as? String {
-            case "turn.prompt":
-                let promptText = textParts(from: json["input"])
-                if turnOpenedByAppend && previousAssistantText.isEmpty {
-                    // Replace append-opened user text only when turn.prompt has
-                    // content; an empty prompt must not wipe the append line.
-                    if !promptText.isEmpty {
+            autoreleasepool {
+                guard let lineData = String(line).data(using: .utf8),
+                      let json = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any]
+                else { return }
+
+                // Legacy kimi-cli envelope: { "message": { "type": "TurnBegin"|... } }
+                if let message = json["message"] as? [String: Any],
+                   let type = message["type"] as? String {
+                    switch type {
+                    case "TurnBegin":
+                        flushTurn()
+                        if let payload = message["payload"] as? [String: Any] {
+                            previousUserText = textParts(from: payload["user_input"])
+                        }
+                    case "ContentPart":
+                        if let payload = message["payload"] as? [String: Any],
+                           payload["type"] as? String == "text",
+                           let textContent = payload["text"] as? String {
+                            previousAssistantText += textContent
+                        }
+                    case "TurnEnd":
+                        flushTurn()
+                    default:
+                        break
+                    }
+                    return
+                }
+
+                // kimi-code wire protocol (v1.4+).
+                // Observed order: turn.prompt opens a turn, then optional
+                // context.append_message (same user text), then content.part replies.
+                // Prefer turn.prompt when both exist. If append_message arrives first
+                // (defensive), mark the turn so the later turn.prompt replaces the
+                // user text instead of flushing a duplicate user line.
+                switch json["type"] as? String {
+                case "turn.prompt":
+                    let promptText = textParts(from: json["input"])
+                    if turnOpenedByAppend && previousAssistantText.isEmpty {
+                        // Replace append-opened user text only when turn.prompt has
+                        // content; an empty prompt must not wipe the append line.
+                        if !promptText.isEmpty {
+                            previousUserText = promptText
+                        }
+                    } else {
+                        flushTurn()
                         previousUserText = promptText
                     }
-                } else {
-                    flushTurn()
-                    previousUserText = promptText
-                }
-                turnOpenedByAppend = false
-            case "context.append_message":
-                if let message = json["message"] as? [String: Any],
-                   message["role"] as? String == "user" {
-                    let userText = textParts(from: message["content"])
-                    if !userText.isEmpty {
-                        // Prefer turn.prompt when both exist for the same turn;
-                        // only start a turn here if we don't already have one open.
-                        if previousUserText == nil {
-                            previousUserText = userText
-                            turnOpenedByAppend = true
+                    turnOpenedByAppend = false
+                case "context.append_message":
+                    if let message = json["message"] as? [String: Any],
+                       message["role"] as? String == "user" {
+                        let userText = textParts(from: message["content"])
+                        if !userText.isEmpty {
+                            // Prefer turn.prompt when both exist for the same turn;
+                            // only start a turn here if we don't already have one open.
+                            if previousUserText == nil {
+                                previousUserText = userText
+                                turnOpenedByAppend = true
+                            }
                         }
                     }
+                case "context.append_loop_event":
+                    if let event = json["event"] as? [String: Any],
+                       event["type"] as? String == "content.part",
+                       let part = event["part"] as? [String: Any],
+                       part["type"] as? String == "text",
+                       let textContent = part["text"] as? String {
+                        previousAssistantText += textContent
+                    }
+                default:
+                    break
                 }
-            case "context.append_loop_event":
-                if let event = json["event"] as? [String: Any],
-                   event["type"] as? String == "content.part",
-                   let part = event["part"] as? [String: Any],
-                   part["type"] as? String == "text",
-                   let textContent = part["text"] as? String {
-                    previousAssistantText += textContent
-                }
-            default:
-                break
             }
         }
 

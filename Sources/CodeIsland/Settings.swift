@@ -132,8 +132,10 @@ enum SettingsKey {
     // Collapsed bar: one dot per session instead of the active/total count
     static let showSessionDots = "showSessionDots"
 
-    // Island collapsed width scale (percentage: 50–150, default 100)
-    static let collapsedWidthScale = "collapsedWidthScale"
+    // Island collapsed width scale (percentage: 10–600, default 100)
+    static let collapsedWidthScale = PanelLayoutMetrics.collapsedWidthScaleKey
+    // Expanded panel width in points (340pt to min(2400, screenWidth - 40), default 580)
+    static let expandedPanelWidth = PanelLayoutMetrics.expandedPanelWidthKey
 
     // Default mascot source when no sessions exist (falls back to this instead of always "claude")
     static let defaultSource = "defaultSource"
@@ -251,7 +253,8 @@ struct SettingsDefaults {
 
     static let showSessionDots = false
 
-    static let collapsedWidthScale = 100  // percentage
+    static let collapsedWidthScale = PanelLayoutMetrics.defaultCollapsedWidthScale  // percentage (10–600)
+    static let expandedPanelWidth = Double(PanelLayoutMetrics.defaultExpandedPanelWidth)  // points (340–2400)
 
     static let defaultSource = "claude"
 
@@ -358,6 +361,7 @@ class SettingsManager {
             SettingsKey.showToolStatus: SettingsDefaults.showToolStatus,
             SettingsKey.showSessionDots: SettingsDefaults.showSessionDots,
             SettingsKey.collapsedWidthScale: SettingsDefaults.collapsedWidthScale,
+            SettingsKey.expandedPanelWidth: SettingsDefaults.expandedPanelWidth,
             SettingsKey.esp32BridgeEnabled: SettingsDefaults.esp32BridgeEnabled,
             SettingsKey.esp32HeartbeatSeconds: SettingsDefaults.esp32HeartbeatSeconds,
             SettingsKey.buddyScreenBrightnessPercent: SettingsDefaults.buddyScreenBrightnessPercent,
@@ -512,6 +516,46 @@ class SettingsManager {
     var customNotchHeight: Double {
         get { defaults.double(forKey: SettingsKey.customNotchHeight) }
         set { defaults.set(newValue, forKey: SettingsKey.customNotchHeight) }
+    }
+
+    var collapsedWidthScale: Int {
+        get { PanelLayoutMetrics.storedCollapsedWidthScale(defaults: defaults) }
+        set { defaults.set(PanelLayoutMetrics.clampedCollapsedWidthScale(newValue), forKey: SettingsKey.collapsedWidthScale) }
+    }
+
+    /// Expanded panel width clamped to the valid range for `screenWidth`.
+    func expandedPanelWidth(forScreenWidth screenWidth: CGFloat) -> CGFloat {
+        let range = PanelLayoutMetrics.expandedPanelWidthRange(screenWidth: screenWidth)
+        let stored = PanelLayoutMetrics.storedExpandedPanelWidth(defaults: defaults)
+        return min(max(stored, range.lowerBound), range.upperBound)
+    }
+
+    var expandedPanelWidth: Double {
+        get {
+            let screenW = NSScreen.main?.frame.width
+                ?? NSScreen.screens.first?.frame.width
+                ?? PanelLayoutMetrics.maxExpandedPanelWidthCap
+            return Double(expandedPanelWidth(forScreenWidth: screenW))
+        }
+        set {
+            let maxScreenW = NSScreen.screens.map(\.frame.width).max()
+                ?? NSScreen.main?.frame.width
+                ?? PanelLayoutMetrics.maxExpandedPanelWidthCap
+            let range = PanelLayoutMetrics.expandedPanelWidthRange(screenWidth: maxScreenW)
+            let target = newValue.isFinite && newValue > 0
+                ? CGFloat(newValue)
+                : PanelLayoutMetrics.defaultExpandedPanelWidth
+            let clamped = min(max(target, range.lowerBound), range.upperBound)
+            defaults.set(Double(clamped), forKey: SettingsKey.expandedPanelWidth)
+        }
+    }
+
+    func resetCollapsedWidthScale() {
+        defaults.set(SettingsDefaults.collapsedWidthScale, forKey: SettingsKey.collapsedWidthScale)
+    }
+
+    func resetExpandedPanelWidth() {
+        defaults.set(SettingsDefaults.expandedPanelWidth, forKey: SettingsKey.expandedPanelWidth)
     }
 
     var maxToolHistory: Int {

@@ -3,25 +3,130 @@ import Foundation
 public enum ChatMessageTextFormatter {
     /// Streaming replies produce a new key per chunk, so every cache is
     /// bounded by entry count and by the bytes of text it holds.
-    private static let cacheCountLimit = 128
-    private static var markdownCache = TextRenderCache<String, AttributedString>(countLimit: cacheCountLimit)
-    // Separate from markdownCache: inlineMarkdown() also splits fences, so the
-    // same key can render differently there.
-    private static var inlineSpanCache = TextRenderCache<String, AttributedString>(countLimit: cacheCountLimit)
-    private static var blockCache = TextRenderCache<String, [MarkdownBlock]>(countLimit: cacheCountLimit)
-    private static var previewCache = TextRenderCache<PreviewKey, AttributedString>(
-        countLimit: cacheCountLimit,
-        cost: { $0.text.utf8.count }
-    )
+    private static let cacheCountLimit = 48
+    private static let cacheByteLimit = 128 * 1024
 
     private struct PreviewKey: Hashable {
         let text: String
         let singleLine: Bool
     }
 
+    /// Thread-safe holder for all four render caches. Lookups and insertions
+    /// take the lock only around dictionary access (never during `render`),
+    /// avoiding deadlocks when `markdownPreview` calls `markdownBlocks` and
+    /// `inlineSpans`, and clears cleanly on `CodeIslandReleaseTransientMemory`.
+    private final class CacheStore: @unchecked Sendable {
+        static let shared = CacheStore()
+
+        private let lock = NSLock()
+        private var markdownCache = TextRenderCache<String, AttributedString>(
+            countLimit: cacheCountLimit,
+            byteLimit: cacheByteLimit
+        )
+        // Separate from markdownCache: inlineMarkdown() also splits fences, so the
+        // same key can render differently there.
+        private var inlineSpanCache = TextRenderCache<String, AttributedString>(
+            countLimit: cacheCountLimit,
+            byteLimit: cacheByteLimit
+        )
+        private var blockCache = TextRenderCache<String, [MarkdownBlock]>(
+            countLimit: cacheCountLimit,
+            byteLimit: cacheByteLimit
+        )
+        private var previewCache = TextRenderCache<PreviewKey, AttributedString>(
+            countLimit: cacheCountLimit,
+            byteLimit: cacheByteLimit,
+            cost: { $0.text.utf8.count }
+        )
+        private var observer: NSObjectProtocol?
+
+        private init() {
+            observer = NotificationCenter.default.addObserver(
+                forName: Notification.Name("CodeIslandReleaseTransientMemory"),
+                object: nil,
+                queue: nil
+            ) { [weak self] _ in
+                self?.clearAll()
+            }
+        }
+
+        func clearAll() {
+            lock.lock()
+            markdownCache.removeAll(keepingCapacity: false)
+            inlineSpanCache.removeAll(keepingCapacity: false)
+            blockCache.removeAll(keepingCapacity: false)
+            previewCache.removeAll(keepingCapacity: false)
+            lock.unlock()
+        }
+
+        var byteCounts: [Int] {
+            lock.lock()
+            defer { lock.unlock() }
+            return [
+                markdownCache.byteCount,
+                inlineSpanCache.byteCount,
+                blockCache.byteCount,
+                previewCache.byteCount,
+            ]
+        }
+
+        func markdown(for text: String, render: () -> AttributedString) -> AttributedString {
+            lock.lock()
+            let hit = markdownCache.lookup(text)
+            lock.unlock()
+            if let hit { return hit }
+            let value = render()
+            lock.lock()
+            markdownCache.insert(value, for: text)
+            lock.unlock()
+            return value
+        }
+
+        func inlineSpans(for text: String, render: () -> AttributedString) -> AttributedString {
+            lock.lock()
+            let hit = inlineSpanCache.lookup(text)
+            lock.unlock()
+            if let hit { return hit }
+            let value = render()
+            lock.lock()
+            inlineSpanCache.insert(value, for: text)
+            lock.unlock()
+            return value
+        }
+
+        func blocks(for text: String, render: () -> [MarkdownBlock]) -> [MarkdownBlock] {
+            lock.lock()
+            let hit = blockCache.lookup(text)
+            lock.unlock()
+            if let hit { return hit }
+            let value = render()
+            lock.lock()
+            blockCache.insert(value, for: text)
+            lock.unlock()
+            return value
+        }
+
+        func preview(for key: PreviewKey, render: () -> AttributedString) -> AttributedString {
+            lock.lock()
+            let hit = previewCache.lookup(key)
+            lock.unlock()
+            if let hit { return hit }
+            let value = render()
+            lock.lock()
+            previewCache.insert(value, for: key)
+            lock.unlock()
+            return value
+        }
+    }
+
+    /// Thread-safely release all cached attributed strings and parsed Markdown blocks.
+    public static func clearCaches() {
+        CacheStore.shared.clearAll()
+    }
+
     /// Bytes of source text each cache holds, for tests.
     static var cachedTextBytes: [Int] {
-        [markdownCache.byteCount, inlineSpanCache.byteCount, blockCache.byteCount, previewCache.byteCount]
+        CacheStore.shared.byteCounts
     }
 
     public static func displayText(for message: ChatMessage) -> AttributedString {
@@ -33,7 +138,7 @@ public enum ChatMessageTextFormatter {
     }
 
     public static func inlineMarkdown(_ text: String) -> AttributedString {
-        markdownCache.value(for: text) {
+        CacheStore.shared.markdown(for: text) {
             text.contains("```") ? renderWithFencedCodeBlocks(text) : renderInlineOnly(text)
         }
     }
@@ -42,14 +147,14 @@ public enum ChatMessageTextFormatter {
     /// whitespace preserved — the per-block renderer for text that
     /// MarkdownBlockParser has already split out of its block syntax.
     public static func inlineSpans(_ text: String) -> AttributedString {
-        inlineSpanCache.value(for: text) { renderInlineOnly(text) }
+        CacheStore.shared.inlineSpans(for: text) { renderInlineOnly(text) }
     }
 
     /// Block structure of an assistant reply. Cached because the island
     /// re-evaluates card bodies on hover and during expand animations, while
     /// the reply text itself rarely changes between those passes.
     public static func markdownBlocks(_ text: String) -> [MarkdownBlock] {
-        blockCache.value(for: text) { MarkdownBlockParser.parse(text) }
+        CacheStore.shared.blocks(for: text) { MarkdownBlockParser.parse(text) }
     }
 
     /// Clean, marker-free preview of a reply for line-capped rows. See
@@ -57,7 +162,7 @@ public enum ChatMessageTextFormatter {
     /// (MarkdownPreviewText.previewSource): a preview can't show more.
     public static func markdownPreview(_ text: String, singleLine: Bool) -> AttributedString {
         let source = MarkdownPreviewText.previewSource(text)
-        return previewCache.value(for: PreviewKey(text: source, singleLine: singleLine)) {
+        return CacheStore.shared.preview(for: PreviewKey(text: source, singleLine: singleLine)) {
             MarkdownPreviewText.attributed(markdownBlocks(source), singleLine: singleLine)
         }
     }

@@ -5,21 +5,31 @@ import CodeIslandCore
 final class NotchPanelViewTests: XCTestCase {
     func testEffectiveNotchWidthAppliesCollapsedWidthScaleOnNonNotchScreens() {
         XCTAssertEqual(
+            NotchWidthMetrics.effectiveNotchWidth(notchW: 200, collapsedWidthScale: 10, hasNotch: false),
+            20,
+            accuracy: 0.001
+        )
+        XCTAssertEqual(
             NotchWidthMetrics.effectiveNotchWidth(notchW: 200, collapsedWidthScale: 50, hasNotch: false),
             100,
             accuracy: 0.001
         )
         XCTAssertEqual(
-            NotchWidthMetrics.effectiveNotchWidth(notchW: 200, collapsedWidthScale: 150, hasNotch: false),
-            300,
+            NotchWidthMetrics.effectiveNotchWidth(notchW: 200, collapsedWidthScale: 600, hasNotch: false),
+            1200,
             accuracy: 0.001
         )
     }
 
-    func testEffectiveNotchWidthNeverShrinksUnderPhysicalNotch() {
+    func testEffectiveNotchWidthAllowsNarrowingBelowPhysicalNotch() {
+        XCTAssertEqual(
+            NotchWidthMetrics.effectiveNotchWidth(notchW: 200, collapsedWidthScale: 10, hasNotch: true),
+            20,
+            accuracy: 0.001
+        )
         XCTAssertEqual(
             NotchWidthMetrics.effectiveNotchWidth(notchW: 200, collapsedWidthScale: 50, hasNotch: true),
-            200,
+            100,
             accuracy: 0.001
         )
         XCTAssertEqual(
@@ -29,23 +39,61 @@ final class NotchPanelViewTests: XCTestCase {
         )
     }
 
-    func testEffectiveNotchWidthWidensBeyondPhysicalNotch() {
+    func testEffectiveNotchWidthWidensBeyondPhysicalNotchAndClampsToScreen() {
         XCTAssertEqual(
             NotchWidthMetrics.effectiveNotchWidth(notchW: 200, collapsedWidthScale: 150, hasNotch: true),
             300,
+            accuracy: 0.001
+        )
+        XCTAssertEqual(
+            NotchWidthMetrics.effectiveNotchWidth(notchW: 200, collapsedWidthScale: 600, hasNotch: true, screenWidth: 600),
+            560,
             accuracy: 0.001
         )
     }
 
     func testEffectiveNotchWidthClampsOutOfRangeScale() {
         XCTAssertEqual(
-            NotchWidthMetrics.effectiveNotchWidth(notchW: 200, collapsedWidthScale: 10, hasNotch: false),
-            100,
+            NotchWidthMetrics.effectiveNotchWidth(notchW: 200, collapsedWidthScale: 5, hasNotch: false),
+            20,
             accuracy: 0.001
         )
         XCTAssertEqual(
-            NotchWidthMetrics.effectiveNotchWidth(notchW: 200, collapsedWidthScale: 250, hasNotch: false),
-            300,
+            NotchWidthMetrics.effectiveNotchWidth(notchW: 200, collapsedWidthScale: 900, hasNotch: false),
+            1200,
+            accuracy: 0.001
+        )
+    }
+
+    func testExpandedPanelWidthSupportsUnlockedRangeAndClampsToScreen() {
+        XCTAssertEqual(
+            PanelLayoutMetrics.expandedPanelWidth(preferredWidth: 340, screenWidth: 1440),
+            340,
+            accuracy: 0.001
+        )
+        XCTAssertEqual(
+            PanelLayoutMetrics.expandedPanelWidth(preferredWidth: 200, screenWidth: 1440),
+            340,
+            accuracy: 0.001
+        )
+        XCTAssertEqual(
+            PanelLayoutMetrics.expandedPanelWidth(preferredWidth: 1400, screenWidth: 1440),
+            1400,
+            accuracy: 0.001
+        )
+        XCTAssertEqual(
+            PanelLayoutMetrics.expandedPanelWidth(preferredWidth: 1400, screenWidth: 1200),
+            1160,
+            accuracy: 0.001
+        )
+        XCTAssertEqual(
+            PanelLayoutMetrics.expandedPanelWidth(preferredWidth: 2400, screenWidth: 2560),
+            2400,
+            accuracy: 0.001
+        )
+        XCTAssertEqual(
+            PanelLayoutMetrics.expandedPanelWidth(preferredWidth: 3000, screenWidth: 2560),
+            2400,
             accuracy: 0.001
         )
     }
@@ -257,18 +305,17 @@ final class NotchHoverInteractionTests: XCTestCase {
     }
 
     func testWidthScaleSliderUsesOnePercentSteps() {
-        XCTAssertEqual(NotchWidthScale.min, 50)
-        XCTAssertEqual(NotchWidthScale.max, 150)
+        XCTAssertEqual(NotchWidthScale.min, 10)
+        XCTAssertEqual(NotchWidthScale.max, 600)
         XCTAssertEqual(NotchWidthScale.step, 1)
     }
 
     func testEffectiveNotchWidthClampsToSharedBounds() {
-        // Physical notch is never scaled.
-        XCTAssertEqual(NotchWidthMetrics.effectiveNotchWidth(notchW: 200, collapsedWidthScale: 80, hasNotch: true), 200)
-        // Simulated notch scales and clamps to NotchWidthScale bounds.
+        // Both physical-notch and simulated-notch displays scale freely and clamp to NotchWidthScale bounds.
+        XCTAssertEqual(NotchWidthMetrics.effectiveNotchWidth(notchW: 200, collapsedWidthScale: 80, hasNotch: true), 160)
         XCTAssertEqual(NotchWidthMetrics.effectiveNotchWidth(notchW: 200, collapsedWidthScale: 75, hasNotch: false), 150)
-        XCTAssertEqual(NotchWidthMetrics.effectiveNotchWidth(notchW: 200, collapsedWidthScale: 10, hasNotch: false), 100)
-        XCTAssertEqual(NotchWidthMetrics.effectiveNotchWidth(notchW: 200, collapsedWidthScale: 900, hasNotch: false), 300)
+        XCTAssertEqual(NotchWidthMetrics.effectiveNotchWidth(notchW: 200, collapsedWidthScale: 5, hasNotch: false), 20)
+        XCTAssertEqual(NotchWidthMetrics.effectiveNotchWidth(notchW: 200, collapsedWidthScale: 900, hasNotch: false), 1200)
     }
 
     // MARK: - Click-to-jump card ownership

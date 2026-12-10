@@ -15,6 +15,15 @@ extension EnvironmentValues {
 }
 
 /// Routes a CLI source identifier to the correct pixel mascot view.
+///
+/// At runtime, renders through `MascotSpriteLayerView` (pre-rasterized 2×
+/// sprite frames driven purely on the GPU via `CAKeyframeAnimation` on a
+/// `CALayer`) so animating mascots incur zero `FrameClock` wakeups, zero
+/// `NSHostingView.layout()` passes, and zero continuous Metal RenderBox work.
+///
+/// In static/offscreen/contact-sheet modes (`mascotStaticTime != nil`,
+/// `mascotAnimationsActive == false`, or speed 0), renders the live SwiftUI
+/// mascot directly so `ImageRenderer` and snapshot tests remain 100% compatible.
 struct MascotView: View {
     let source: String
     let status: MascotAgentStatus
@@ -25,76 +34,44 @@ struct MascotView: View {
     @AppStorage(SettingsKey.mascotSpeed) private var speedPct = SettingsDefaults.mascotSpeed
     @AppStorage(SettingsKey.mascotStyle) private var mascotStyle = SettingsDefaults.mascotStyle
     @ObservedObject private var animationGate = MascotAnimationGate.shared
+    @Environment(\.mascotStaticTime) private var staticTimeOverride
+    @Environment(\.mascotAnimationsActive) private var envAnimationsActive
+    @Environment(\.mascotSpeed) private var envSpeed
+    @Environment(\.panelContentVisibility) private var panelVisibility
 
     var body: some View {
-        let resolved = SessionSnapshot.normalizedSupportedSource(source) ?? source
         let style = MascotStyle(setting: mascotStyle)
-        Group {
-            switch resolved {
-            case "codex":
-                if let critter = style.critter(codex: true) {
-                    PixelCritterView(status: status, outcome: outcome, size: size, style: critter)
-                } else {
-                    DexView(status: status, size: size)
-                }
-            case "grok":
-                GrokView(status: status, size: size)
-            case "gemini":
-                GeminiView(status: status, size: size)
-            case "cursor", "cursor-cli":
-                CursorView(status: status, size: size)
-            case "trae", "traecn", "traecli":
-                TraeView(status: status, size: size)
-            case "copilot":
-                CopilotView(status: status, size: size)
-            case "qoder", "qoder-cli", "qoderwork":
-                QoderView(status: status, size: size)
-            case "droid":
-                DroidView(status: status, size: size)
-            case "codebuddy":
-                BuddyView(status: status, size: size)
-            case "codybuddycn":
-                BuddyView(status: status, size: size)
-            case "stepfun":
-                StepFunView(status: status, size: size)
-            case "opencode":
-                OpenCodeView(status: status, size: size)
-            case "mimo":
-                MiMoView(status: status, size: size)
-            case "qwen":
-                QwenView(status: status, size: size)
-            case "google-antigravity":
-                AntiGravityView(status: status, size: size)
-            case "workbuddy":
-                WorkBuddyView(status: status, size: size)
-            case "hermes":
-                HermesView(status: status, size: size)
-            case "openclaw":
-                OpenClawView(status: status, size: size)
-            case "kiro":
-                KiroView(status: status, size: size)
-            case "kimi":
-                KimiView(status: status, size: size)
-            case "pi", "omp":
-                PiView(status: status, size: size)
-            case "cline":
-                ClineView(status: status, size: size)
-            case "aiwork", "aiwork-cli":
-                AiWorkView(status: status, size: size)
-            case "minimax":
-                MinimaxView(status: status, size: size)
-            case "dsh":
-                DeepSeekView(status: status, size: size)
-            default:
-                if let critter = style.critter(codex: false) {
-                    PixelCritterView(status: status, outcome: outcome, size: size, style: critter)
-                } else {
-                    ClawdView(status: status, size: size)
-                }
-            }
+        let variant = MascotVariant.resolve(
+            source: source,
+            status: status,
+            style: style,
+            outcome: outcome
+        )
+        let useStaticSwiftUI = staticTimeOverride != nil
+            || !envAnimationsActive
+            || speedPct <= 0
+            || envSpeed <= 0
+
+        if useStaticSwiftUI {
+            variant.makeErasedSwiftUIView(size: size)
+                .environment(\.mascotSpeed, 0)
+                .environment(\.mascotAnimationsActive, false)
+                .environment(\.mascotAnimationEpoch, animationGate.epoch)
+        } else {
+            // Outside the notch panel (e.g. Settings previews), honor display
+            // wake / Reduce Motion / gallery freeze without letting collapsed-
+            // bar idle-settle freeze hovered previews.
+            let isAnimating = panelVisibility.map {
+                animationGate.animationsActive && $0.isVisible
+            } ?? (animationGate.isPanelVisible && animationGate.isAwake && !animationGate.reduceMotion)
+            let speed = Double(speedPct) / 100.0
+            MascotSpriteLayerView(
+                variant: variant,
+                size: size,
+                isAnimating: isAnimating,
+                speed: speed
+            )
+            .frame(width: size, height: size)
         }
-        .environment(\.mascotSpeed, Double(speedPct) / 100.0)
-        .environment(\.mascotAnimationsActive, animationGate.animationsActive)
-        .environment(\.mascotAnimationEpoch, animationGate.epoch)
     }
 }

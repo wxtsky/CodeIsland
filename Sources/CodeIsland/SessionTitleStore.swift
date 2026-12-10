@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import CodeIslandCore
 
@@ -41,48 +42,167 @@ enum SessionTitleStore {
         }
     }
 
+    private struct CodexIndexEntry: Decodable {
+        let id: String
+        let thread_name: String?
+        let updated_at: String?
+    }
+
+    private struct CodexIndexFileStamp: Equatable, Sendable {
+        let inode: UInt64
+        let mtimeSec: Int
+        let mtimeNsec: Int
+        let size: Int64
+    }
+
+    private final class LockedISO8601Parser: @unchecked Sendable {
+        static let shared = LockedISO8601Parser()
+
+        private let lock = NSLock()
+        private let formatter = ISO8601DateFormatter()
+
+        func withFormatter<T>(_ body: (ISO8601DateFormatter) -> T) -> T {
+            lock.lock()
+            defer { lock.unlock() }
+            return body(formatter)
+        }
+    }
+
+    private final class CodexThreadIndexCache: @unchecked Sendable {
+        static let shared = CodexThreadIndexCache()
+
+        private let lock = NSLock()
+        private let maxPaths = 16
+        private var tick: UInt64 = 0
+        private var entries: [String: (stamp: CodexIndexFileStamp, titles: [String: String], tick: UInt64)] = [:]
+        private var memoryPressureObserver: NSObjectProtocol?
+
+        private init() {
+            memoryPressureObserver = NotificationCenter.default.addObserver(
+                forName: Notification.Name("CodeIslandMemoryPressure"),
+                object: nil,
+                queue: nil
+            ) { [weak self] _ in
+                self?.clear()
+            }
+        }
+
+        deinit {
+            if let memoryPressureObserver {
+                NotificationCenter.default.removeObserver(memoryPressureObserver)
+            }
+        }
+
+        func clear() {
+            lock.lock()
+            entries.removeAll(keepingCapacity: false)
+            lock.unlock()
+        }
+
+        func titles(forPath path: String, stamp: CodexIndexFileStamp) -> [String: String]? {
+            lock.lock()
+            defer { lock.unlock() }
+            guard var hit = entries[path], hit.stamp == stamp else { return nil }
+            tick &+= 1
+            hit.tick = tick
+            entries[path] = hit
+            return hit.titles
+        }
+
+        func store(_ titles: [String: String], stamp: CodexIndexFileStamp, forPath path: String) {
+            lock.lock()
+            defer { lock.unlock() }
+            if entries[path] == nil, entries.count >= maxPaths {
+                if let victim = entries.min(by: { $0.value.tick < $1.value.tick })?.key {
+                    entries.removeValue(forKey: victim)
+                }
+            }
+            tick &+= 1
+            entries[path] = (stamp, titles, tick)
+        }
+
+        func remove(forPath path: String) {
+            lock.lock()
+            entries.removeValue(forKey: path)
+            lock.unlock()
+        }
+    }
+
+    private static func codexIndexFileStamp(atPath path: String) -> CodexIndexFileStamp? {
+        var st = stat()
+        guard stat(path, &st) == 0 else { return nil }
+        return CodexIndexFileStamp(
+            inode: UInt64(st.st_ino),
+            mtimeSec: st.st_mtimespec.tv_sec,
+            mtimeNsec: st.st_mtimespec.tv_nsec,
+            size: Int64(st.st_size)
+        )
+    }
+
+    static func clearCodexThreadIndexCache() {
+        CodexThreadIndexCache.shared.clear()
+    }
+
     static func codexThreadName(sessionId: String) -> String? {
         // Each Codex root (CODEX_HOME / account) keeps its own thread index.
         for root in SessionDiscovery.codexStateRoots() {
             let path = root + "/session_index.jsonl"
-            guard let contents = try? String(contentsOfFile: path, encoding: .utf8) else { continue }
-            if let title = try? codexThreadName(sessionId: sessionId, indexContents: contents) {
+            if let title = codexThreadName(sessionId: sessionId, indexPath: path) {
                 return title
             }
         }
         return nil
     }
 
+    static func codexThreadName(
+        sessionId: String,
+        indexPath path: String,
+        onCacheMiss: (() -> Void)? = nil
+    ) -> String? {
+        guard let stamp = codexIndexFileStamp(atPath: path) else {
+            CodexThreadIndexCache.shared.remove(forPath: path)
+            return nil
+        }
+        if let cached = CodexThreadIndexCache.shared.titles(forPath: path, stamp: stamp) {
+            return cached[sessionId]
+        }
+        onCacheMiss?()
+        let parsed: [String: String]? = autoreleasepool {
+            guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)) else { return nil }
+            return parseCodexThreadIndex(data: data)
+        }
+        guard let titles = parsed else { return nil }
+        CodexThreadIndexCache.shared.store(titles, stamp: stamp, forPath: path)
+        return titles[sessionId]
+    }
+
     static func codexThreadName(sessionId: String, indexContents: String) throws -> String? {
-        struct Entry: Decodable {
-            let id: String
-            let thread_name: String?
-            let updated_at: String?
+        autoreleasepool {
+            parseCodexThreadIndex(data: Data(indexContents.utf8))[sessionId]
         }
+    }
 
+    private static func parseCodexThreadIndex(data: Data) -> [String: String] {
         let decoder = JSONDecoder()
-        let iso8601 = ISO8601DateFormatter()
-        var latestMatch: (updatedAt: Date, title: String)?
+        return LockedISO8601Parser.shared.withFormatter { iso8601 in
+            var latestById: [String: (updatedAt: Date, title: String)] = [:]
+            for line in data.split(whereSeparator: { $0 == 0x0A || $0 == 0x0D }) {
+                guard let entry = try? decoder.decode(CodexIndexEntry.self, from: line),
+                      let rawTitle = entry.thread_name?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      !rawTitle.isEmpty
+                else {
+                    continue
+                }
 
-        for line in indexContents.split(whereSeparator: \.isNewline) {
-            guard let data = String(line).data(using: .utf8),
-                  let entry = try? decoder.decode(Entry.self, from: data),
-                  entry.id == sessionId,
-                  let rawTitle = entry.thread_name?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  !rawTitle.isEmpty
-            else {
-                continue
+                let updatedAt = entry.updated_at.flatMap { iso8601.date(from: $0) } ?? .distantPast
+                if let latestMatch = latestById[entry.id], latestMatch.updatedAt > updatedAt {
+                    continue
+                }
+
+                latestById[entry.id] = (updatedAt, rawTitle)
             }
-
-            let updatedAt = entry.updated_at.flatMap(iso8601.date(from:)) ?? .distantPast
-            if let latestMatch, latestMatch.updatedAt > updatedAt {
-                continue
-            }
-
-            latestMatch = (updatedAt, rawTitle)
+            return latestById.mapValues(\.title)
         }
-
-        return latestMatch?.title
     }
 
     static func claudeTitle(sessionId: String, cwd: String?, transcriptPath: String? = nil) -> ResolvedSessionTitle? {

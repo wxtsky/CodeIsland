@@ -106,11 +106,13 @@ enum AgentProcessFinder {
     /// accidentally binding a session to the wrong process family.
     static func findPidForCwd(_ cwd: String, source: String? = nil) -> pid_t? {
         guard let normalizedSource = SessionSnapshot.normalizedSupportedSource(source) else { return nil }
-        let pids = findPids(forSource: normalizedSource)
-        for pid in pids {
-            if ProcessTable.getCwd(for: pid) == cwd { return pid }
+        return ProcessTable.withSnapshot { snapshot in
+            let pids = findPids(forSource: normalizedSource, candidatePids: snapshot.pids)
+            for pid in pids {
+                if snapshot.cwd(for: pid) == cwd { return pid }
+            }
+            return nil
         }
-        return nil
     }
 
     private static func findPids(forSource source: String, candidatePids: [pid_t]? = nil) -> [pid_t] {
@@ -152,24 +154,39 @@ enum AgentProcessFinder {
         pathSuffixes: [String] = [],
         argSubstrings: [String] = [],
         candidatePids: [pid_t]? = nil,
-        executablePath: (pid_t) -> String? = { ProcessTable.executablePath(for: $0) },
-        arguments: (pid_t) -> [String]? = { ProcessTable.getProcessArgs($0) }
+        executablePath: ((pid_t) -> String?)? = nil,
+        arguments: ((pid_t) -> [String]?)? = nil
     ) -> [pid_t] {
         let loweredPaths = pathSubstrings.map { $0.lowercased() }
         let loweredSuffixes = pathSuffixes.map { $0.lowercased() }
         let loweredArgs = argSubstrings.map { $0.lowercased() }
         guard !loweredPaths.isEmpty || !loweredSuffixes.isEmpty || !loweredArgs.isEmpty else { return [] }
 
+        let pids = candidatePids ?? ProcessTable.allProcessIds()
         var matched: [pid_t] = []
-        for pid in candidatePids ?? ProcessTable.allProcessIds() {
-            guard let path = executablePath(pid)?.lowercased() else { continue }
+        for pid in pids {
+            let path: String
+            if let executablePath {
+                guard let raw = executablePath(pid) else { continue }
+                path = raw.lowercased()
+            } else {
+                guard let cached = ProcessTable.lowercasedExecutablePath(for: pid) else { continue }
+                path = cached
+            }
             if loweredPaths.contains(where: { path.contains($0) })
                 || loweredSuffixes.contains(where: { path.hasSuffix($0) }) {
                 matched.append(pid)
                 continue
             }
-            guard !loweredArgs.isEmpty,
-                  let args = arguments(pid)?.map({ $0.lowercased() }) else { continue }
+            guard !loweredArgs.isEmpty else { continue }
+            let args: [String]
+            if let arguments {
+                guard let rawArgs = arguments(pid) else { continue }
+                args = rawArgs.map { $0.lowercased() }
+            } else {
+                guard let cachedArgs = ProcessTable.lowercasedProcessArgs(pid) else { continue }
+                args = cachedArgs
+            }
             if args.contains(where: { arg in loweredArgs.contains(where: { arg.contains($0) }) }) {
                 matched.append(pid)
             }
@@ -280,8 +297,8 @@ enum AgentProcessFinder {
 
     static func findCursorPids(
         candidatePids: [pid_t]? = nil,
-        executablePath: (pid_t) -> String? = { ProcessTable.executablePath(for: $0) },
-        arguments: (pid_t) -> [String]? = { ProcessTable.getProcessArgs($0) }
+        executablePath: ((pid_t) -> String?)? = nil,
+        arguments: ((pid_t) -> [String]?)? = nil
     ) -> [pid_t] {
         findPids(
             matchingPathSubstrings: cursorAppBundlePrefixes.flatMap {
@@ -331,8 +348,8 @@ enum AgentProcessFinder {
     /// The China build's npm package is `@qodercn-ai/qoderclicn`.
     static func findQoderCliPids(
         candidatePids: [pid_t]? = nil,
-        executablePath: (pid_t) -> String? = { ProcessTable.executablePath(for: $0) },
-        arguments: (pid_t) -> [String]? = { ProcessTable.getProcessArgs($0) }
+        executablePath: ((pid_t) -> String?)? = nil,
+        arguments: ((pid_t) -> [String]?)? = nil
     ) -> [pid_t] {
         findPids(
             matchingPathSubstrings: [
@@ -374,8 +391,8 @@ enum AgentProcessFinder {
     /// (…/Caskroom/droid/<version>/droid).
     static func findFactoryPids(
         candidatePids: [pid_t]? = nil,
-        executablePath: (pid_t) -> String? = { ProcessTable.executablePath(for: $0) },
-        arguments: (pid_t) -> [String]? = { ProcessTable.getProcessArgs($0) }
+        executablePath: ((pid_t) -> String?)? = nil,
+        arguments: ((pid_t) -> [String]?)? = nil
     ) -> [pid_t] {
         findPids(
             matchingPathSubstrings: [
@@ -395,8 +412,8 @@ enum AgentProcessFinder {
     /// runs a native binary from `@tencent-ai/codebuddy-rust-<platform>`.
     static func findCodeBuddyPids(
         candidatePids: [pid_t]? = nil,
-        executablePath: (pid_t) -> String? = { ProcessTable.executablePath(for: $0) },
-        arguments: (pid_t) -> [String]? = { ProcessTable.getProcessArgs($0) }
+        executablePath: ((pid_t) -> String?)? = nil,
+        arguments: ((pid_t) -> [String]?)? = nil
     ) -> [pid_t] {
         findPids(
             matchingPathSubstrings: [
@@ -426,8 +443,8 @@ enum AgentProcessFinder {
     /// `~/.codebuddycn` data folder.
     static func findCodyBuddyCNPids(
         candidatePids: [pid_t]? = nil,
-        executablePath: (pid_t) -> String? = { ProcessTable.executablePath(for: $0) },
-        arguments: (pid_t) -> [String]? = { ProcessTable.getProcessArgs($0) }
+        executablePath: ((pid_t) -> String?)? = nil,
+        arguments: ((pid_t) -> [String]?)? = nil
     ) -> [pid_t] {
         findPids(
             matchingPathSubstrings: [
@@ -456,8 +473,8 @@ enum AgentProcessFinder {
     /// The StepFun paths are the old entry's.
     static func findStepFunPids(
         candidatePids: [pid_t]? = nil,
-        executablePath: (pid_t) -> String? = { ProcessTable.executablePath(for: $0) },
-        arguments: (pid_t) -> [String]? = { ProcessTable.getProcessArgs($0) }
+        executablePath: ((pid_t) -> String?)? = nil,
+        arguments: ((pid_t) -> [String]?)? = nil
     ) -> [pid_t] {
         findPids(
             matchingPathSubstrings: [
@@ -516,10 +533,12 @@ enum AgentProcessFinder {
     /// shared `traex app-server` (`isTraeCliAppServer`).
     static func findTraeCliPids(
         candidatePids: [pid_t]? = nil,
-        executablePath: (pid_t) -> String? = { ProcessTable.executablePath(for: $0) },
-        arguments: (pid_t) -> [String]? = { ProcessTable.getProcessArgs($0) }
+        executablePath: ((pid_t) -> String?)? = nil,
+        arguments: ((pid_t) -> [String]?)? = nil
     ) -> [pid_t] {
-        findPids(
+        let resolvePath: (pid_t) -> String? = executablePath ?? { ProcessTable.executablePath(for: $0) }
+        let resolveArgs: (pid_t) -> [String]? = arguments ?? { ProcessTable.getProcessArgs($0) }
+        return findPids(
             matchingPathSubstrings: [
                 "/opt/homebrew/bin/coco",
                 "/opt/homebrew/bin/traecli",
@@ -545,7 +564,7 @@ enum AgentProcessFinder {
             // a cwd match could bind a card to it: the card would outlive its
             // TUI, and the orphan sweep would SIGTERM the server once that TUI
             // quit, with every conversation in it.
-            !isTraeCliAppServer(pid, executablePath: executablePath, arguments: arguments)
+            !isTraeCliAppServer(pid, executablePath: resolvePath, arguments: resolveArgs)
         }
     }
 
@@ -576,8 +595,8 @@ enum AgentProcessFinder {
     /// a separate Claude Code fork, is Antigravity's too.
     static func findGoogleAntigravityPids(
         candidatePids: [pid_t]? = nil,
-        executablePath: (pid_t) -> String? = { ProcessTable.executablePath(for: $0) },
-        arguments: (pid_t) -> [String]? = { ProcessTable.getProcessArgs($0) }
+        executablePath: ((pid_t) -> String?)? = nil,
+        arguments: ((pid_t) -> [String]?)? = nil
     ) -> [pid_t] {
         findPids(
             matchingPathSubstrings: googleAntigravityAppBundlePrefixes.map { "\($0)macos/" } + [
@@ -601,8 +620,8 @@ enum AgentProcessFinder {
     /// folders `~/.workbuddy` and `~/.workbuddy-ai`.
     static func findWorkBuddyPids(
         candidatePids: [pid_t]? = nil,
-        executablePath: (pid_t) -> String? = { ProcessTable.executablePath(for: $0) },
-        arguments: (pid_t) -> [String]? = { ProcessTable.getProcessArgs($0) }
+        executablePath: ((pid_t) -> String?)? = nil,
+        arguments: ((pid_t) -> [String]?)? = nil
     ) -> [pid_t] {
         findPids(
             matchingPathSubstrings: [
@@ -637,8 +656,8 @@ enum AgentProcessFinder {
 
     static func findHermesPids(
         candidatePids: [pid_t]? = nil,
-        executablePath: (pid_t) -> String? = { ProcessTable.executablePath(for: $0) },
-        arguments: (pid_t) -> [String]? = { ProcessTable.getProcessArgs($0) }
+        executablePath: ((pid_t) -> String?)? = nil,
+        arguments: ((pid_t) -> [String]?)? = nil
     ) -> [pid_t] {
         findPids(
             matchingPathSubstrings: [
@@ -674,8 +693,8 @@ enum AgentProcessFinder {
     /// and the Preview build's in its own.
     static func findZcodePids(
         candidatePids: [pid_t]? = nil,
-        executablePath: (pid_t) -> String? = { ProcessTable.executablePath(for: $0) },
-        arguments: (pid_t) -> [String]? = { ProcessTable.getProcessArgs($0) }
+        executablePath: ((pid_t) -> String?)? = nil,
+        arguments: ((pid_t) -> [String]?)? = nil
     ) -> [pid_t] {
         findPids(
             matchingPathSubstrings: zcodeDesktopApps.map { "/\($0)/contents/" },
@@ -691,8 +710,8 @@ enum AgentProcessFinder {
     /// Contents/Resources/runtime/qwen-code (packages/desktop/src-tauri).
     static func findQwenPids(
         candidatePids: [pid_t]? = nil,
-        executablePath: (pid_t) -> String? = { ProcessTable.executablePath(for: $0) },
-        arguments: (pid_t) -> [String]? = { ProcessTable.getProcessArgs($0) }
+        executablePath: ((pid_t) -> String?)? = nil,
+        arguments: ((pid_t) -> [String]?)? = nil
     ) -> [pid_t] {
         findPids(
             matchingPathSubstrings: [
@@ -723,8 +742,8 @@ enum AgentProcessFinder {
     /// (~/.local/bin/kimi, its uv tool directory).
     static func findKimiPids(
         candidatePids: [pid_t]? = nil,
-        executablePath: (pid_t) -> String? = { ProcessTable.executablePath(for: $0) },
-        arguments: (pid_t) -> [String]? = { ProcessTable.getProcessArgs($0) }
+        executablePath: ((pid_t) -> String?)? = nil,
+        arguments: ((pid_t) -> [String]?)? = nil
     ) -> [pid_t] {
         findPids(
             matchingPathSubstrings: [
@@ -810,8 +829,8 @@ enum AgentProcessFinder {
     /// commit), pigz, pico and any other program whose name starts with "pi".
     static func findPiPids(
         candidatePids: [pid_t]? = nil,
-        executablePath: (pid_t) -> String? = { ProcessTable.executablePath(for: $0) },
-        arguments: (pid_t) -> [String]? = { ProcessTable.getProcessArgs($0) }
+        executablePath: ((pid_t) -> String?)? = nil,
+        arguments: ((pid_t) -> [String]?)? = nil
     ) -> [pid_t] {
         findPids(
             matchingPathSubstrings: ["/pi-coding-agent/"],
@@ -882,10 +901,11 @@ enum AgentProcessFinder {
     /// for the same reason.
     static func findClinePids(
         candidatePids: [pid_t]? = nil,
-        executablePath: (pid_t) -> String? = { ProcessTable.executablePath(for: $0) },
-        arguments: (pid_t) -> [String]? = { ProcessTable.getProcessArgs($0) }
+        executablePath: ((pid_t) -> String?)? = nil,
+        arguments: ((pid_t) -> [String]?)? = nil
     ) -> [pid_t] {
-        findPids(
+        let resolveArgs: (pid_t) -> [String]? = arguments ?? { ProcessTable.getProcessArgs($0) }
+        return findPids(
             matchingPathSubstrings: [
                 "/node_modules/cline/bin/.cline",
                 "/node_modules/@cline/cli-",
@@ -896,7 +916,7 @@ enum AgentProcessFinder {
             executablePath: executablePath,
             arguments: arguments
         ).filter { pid in
-            guard let args = arguments(pid) else { return false }
+            guard let args = resolveArgs(pid) else { return false }
             return !isClineHubDaemon(arguments: args)
         }
     }
@@ -918,9 +938,10 @@ enum AgentProcessFinder {
     /// Tauri app, in Contents/Resources (`opencode-cli`) for the Electron one.
     static func findOpenCodePids(
         candidatePids: [pid_t]? = nil,
-        executablePath: (pid_t) -> String? = { ProcessTable.executablePath(for: $0) },
-        arguments: (pid_t) -> [String]? = { ProcessTable.getProcessArgs($0) }
+        executablePath: ((pid_t) -> String?)? = nil,
+        arguments: ((pid_t) -> [String]?)? = nil
     ) -> [pid_t] {
+        let resolveArgs: (pid_t) -> [String]? = arguments ?? { ProcessTable.getProcessArgs($0) }
         let desktopCLIs = openCodeDesktopApps.flatMap { app in
             ["/\(app)/contents/macos/opencode", "/\(app)/contents/resources/opencode-cli"]
         }
@@ -938,7 +959,7 @@ enum AgentProcessFinder {
             // land on it. It is not a session's process: it outlives the client
             // that spawned it, and once reparented to launchd the orphan sweep
             // would SIGTERM it — every session with it (#332).
-            guard let args = arguments(pid) else { return true }
+            guard let args = resolveArgs(pid) else { return true }
             return !isOpenCodeSharedService(arguments: args)
         }
     }
@@ -962,9 +983,12 @@ enum AgentProcessFinder {
     /// Find running Codex processes.
     /// Checks both executable path (Desktop app) and command-line args (npm/Homebrew: node script).
     static func isCodexExecutablePath(_ path: String) -> Bool {
+        let resourceSuffix = "/contents/resources/codex"
+        if !path.contains("..") {
+            guard path.lowercased().hasSuffix(resourceSuffix) else { return false }
+        }
         let executableURL = URL(fileURLWithPath: path).standardizedFileURL
         let lowerPath = executableURL.path.lowercased()
-        let resourceSuffix = "/contents/resources/codex"
         guard lowerPath.hasSuffix(resourceSuffix) else { return false }
 
         let appURL = executableURL
@@ -978,9 +1002,14 @@ enum AgentProcessFinder {
     /// `Contents/Resources/codex`. Desktop's app-server, ChatGPT's terminal
     /// launcher (`codex-cli/bin/codex`) and its cloud `exec-server` all run
     /// this one file, so the path says Codex, not Desktop.
+    private static let bundledCodexCLISuffixLower = "/" + AppState.bundledCodexCLIRelativePath.lowercased()
+
     static func isBundledCodexCLIPath(_ path: String) -> Bool {
+        let suffix = bundledCodexCLISuffixLower
+        if !path.contains("..") {
+            guard path.lowercased().hasSuffix(suffix) else { return false }
+        }
         let executableURL = URL(fileURLWithPath: path).standardizedFileURL
-        let suffix = "/" + AppState.bundledCodexCLIRelativePath.lowercased()
         guard executableURL.path.lowercased().hasSuffix(suffix) else { return false }
         var appURL = executableURL
         for _ in AppState.bundledCodexCLIRelativePath.split(separator: "/") {
@@ -1013,19 +1042,19 @@ enum AgentProcessFinder {
         var processes: [(pid: pid_t, isDesktop: Bool)] = []
 
         for pid in candidatePids ?? ProcessTable.allProcessIds() {
-            guard let path = ProcessTable.executablePath(for: pid) else { continue }
-            let pathLower = path.lowercased()
+            guard let path = ProcessTable.executablePath(for: pid),
+                  let pathLower = ProcessTable.lowercasedExecutablePath(for: pid) else { continue }
 
             // Match 1: Codex Desktop app (native binary). The executable may
             // live under Codex.app or ChatGPT.app depending on the release.
-            if isCodexExecutablePath(path) {
+            if pathLower.hasSuffix("/contents/resources/codex"), isCodexExecutablePath(path) {
                 processes.append((pid, true))
                 continue
             }
 
             // Match 2: the binary newer ChatGPT releases bundle, shared by
             // Desktop's app-server and Codex CLI; argv and parent tell them apart.
-            if isBundledCodexCLIPath(path) {
+            if pathLower.hasSuffix(bundledCodexCLISuffixLower), isBundledCodexCLIPath(path) {
                 if let role = bundledCodexProcessRole(pid: pid, executablePath: path) {
                     processes.append((pid, role == .desktopHost))
                 }

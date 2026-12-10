@@ -13,6 +13,10 @@ enum CursorQuestionApplication: Equatable {
 }
 
 extension AppState {
+    /// How long an idle session keeps its open JSONL tailer FD before being
+    /// suspended (FD closed, byte offset preserved for zero-loss resume).
+    nonisolated static let idleTranscriptTailerSuspendDelay: TimeInterval = 45
+
     /// Start watching a session's transcript file for appended lines. Safe to call
     /// repeatedly with the same (session, path) pair — the tailer reattaches only
     /// when the path actually changed.
@@ -24,6 +28,16 @@ extension AppState {
         guard let session = sessions[sessionId], !session.isRemote,
               let path = session.transcriptPath, !path.isEmpty else { return }
         if attachedTranscriptPaths[sessionId] == path { return }
+        if suspendedTranscriptPaths[sessionId] == path {
+            // Resume seamlessly from the saved byte offset once the session is active
+            // again or had recent activity; keep FD closed while still long-idle.
+            if session.status != .idle
+                || -session.lastActivity.timeIntervalSinceNow < Self.idleTranscriptTailerSuspendDelay {
+                resumeTranscriptTailer(sessionId: sessionId, path: path)
+            }
+            return
+        }
+        suspendedTranscriptPaths.removeValue(forKey: sessionId)
         attachedTranscriptPaths[sessionId] = path
 
         // Backfill messages from the transcript file so recentMessages is populated
@@ -142,22 +156,36 @@ extension AppState {
     /// bounded chunks (same pattern as `latestCodexTurnStatus`).
     nonisolated static func latestCursorTailQuestion(path: String) -> CursorQuestionSignal? {
         guard let handle = FileHandle(forReadingAtPath: path) else { return nil }
-        defer { handle.closeFile() }
+        defer { try? handle.close() }
 
-        handle.seek(toFileOffset: 0)
+        guard (try? handle.seek(toOffset: 0)) != nil else { return nil }
         let chunkSize = 64 * 1024
         var pendingFragment = Data()
         var latestSignal: CursorQuestionSignal?
 
         while true {
-            let chunk = handle.readData(ofLength: chunkSize)
-            if chunk.isEmpty { break }
+            var eof = false
+            autoreleasepool {
+                guard let chunk = try? handle.read(upToCount: chunkSize), !chunk.isEmpty else {
+                    eof = true
+                    return
+                }
 
-            let result = JSONLTailer.scanLines(pendingFragment + chunk)
-            pendingFragment = result.trailingFragment
-            if let signal = result.delta.cursorQuestion {
-                latestSignal = signal
+                let blob: Data
+                if pendingFragment.isEmpty {
+                    blob = chunk
+                } else {
+                    var combined = pendingFragment
+                    combined.append(chunk)
+                    blob = combined
+                }
+                let result = JSONLTailer.scanLines(blob)
+                pendingFragment = result.trailingFragment
+                if let signal = result.delta.cursorQuestion {
+                    latestSignal = signal
+                }
             }
+            if eof { break }
         }
 
         return latestSignal
@@ -209,11 +237,55 @@ extension AppState {
         }
     }
 
+    /// Close open transcript FDs for sessions that have been idle past
+    /// `idleTranscriptTailerSuspendDelay`, preserving their exact byte offsets
+    /// in `JSONLTailer` so resuming when active again misses zero lines.
+    func suspendIdleTranscriptTailers(now: Date = Date()) {
+        guard !attachedTranscriptPaths.isEmpty else { return }
+        for (sessionId, path) in Array(attachedTranscriptPaths) {
+            guard let session = sessions[sessionId] else {
+                detachTranscriptTailer(sessionId: sessionId)
+                continue
+            }
+            guard session.status == .idle,
+                  now.timeIntervalSince(session.lastActivity) >= Self.idleTranscriptTailerSuspendDelay,
+                  session.cursorPendingQuestion == nil,
+                  session.nextStepQuestion == nil,
+                  session.reportedApprovals.isEmpty,
+                  pendingAgentTaskBackfills[sessionId] == nil,
+                  pendingPermission(forSession: sessionId) == nil,
+                  pendingQuestion(forSession: sessionId) == nil else {
+                continue
+            }
+            attachedTranscriptPaths.removeValue(forKey: sessionId)
+            attachedTranscriptTokens.removeValue(forKey: sessionId)
+            suspendedTranscriptPaths[sessionId] = path
+            transcriptTailer.suspend(sessionId: sessionId)
+        }
+    }
+
+    /// Re-attach a suspended tailer when its session becomes active again.
+    func resumeTranscriptTailerIfNeeded(sessionId: String) {
+        guard let path = suspendedTranscriptPaths[sessionId],
+              let session = sessions[sessionId],
+              !session.isRemote,
+              session.transcriptPath == path else { return }
+        resumeTranscriptTailer(sessionId: sessionId, path: path)
+    }
+
+    private func resumeTranscriptTailer(sessionId: String, path: String) {
+        suspendedTranscriptPaths.removeValue(forKey: sessionId)
+        attachedTranscriptPaths[sessionId] = path
+        let attachmentToken = transcriptTailer.resume(sessionId: sessionId, filePath: path)
+        attachedTranscriptTokens[sessionId] = attachmentToken
+    }
+
     /// Stop watching a session's transcript. Called when the session is removed or
     /// when a new transcript path supersedes an older one.
     func detachTranscriptTailer(sessionId: String) {
         attachedTranscriptPaths.removeValue(forKey: sessionId)
         attachedTranscriptTokens.removeValue(forKey: sessionId)
+        suspendedTranscriptPaths.removeValue(forKey: sessionId)
         pendingAgentTaskBackfills.removeValue(forKey: sessionId)
         transcriptTailer.detach(sessionId: sessionId)
     }
@@ -256,7 +328,8 @@ extension AppState {
         }
 
         if let prompt = delta.lastUserPrompt {
-            let normalizedIncoming = JSONLTailer.normalizedCursorChatText(from: prompt) ?? prompt
+            let rawNormalized = JSONLTailer.normalizedCursorChatText(from: prompt) ?? prompt
+            let normalizedIncoming = SessionSnapshot.cappedText(rawNormalized) ?? rawNormalized
             let normalizedCurrent = session.lastUserPrompt.flatMap {
                 JSONLTailer.normalizedCursorChatText(from: $0) ?? $0
             }
@@ -273,7 +346,8 @@ extension AppState {
             }
         }
         if let reply = delta.lastAssistantMessage {
-            let normalizedIncoming = JSONLTailer.normalizedCursorChatText(from: reply) ?? reply
+            let rawNormalized = JSONLTailer.normalizedCursorChatText(from: reply) ?? reply
+            let normalizedIncoming = SessionSnapshot.cappedText(rawNormalized) ?? rawNormalized
             let normalizedCurrent = session.lastAssistantMessage.flatMap {
                 JSONLTailer.normalizedCursorChatText(from: $0) ?? $0
             }
@@ -288,9 +362,15 @@ extension AppState {
                 }
                 mutated = true
             }
-            if session.source == "codex", session.liveCodexOutput != normalizedIncoming {
-                session.liveCodexOutput = normalizedIncoming
-                mutated = true
+            if session.source == "codex" {
+                let cappedLive = SessionSnapshot.cappedText(
+                    normalizedIncoming,
+                    maxLength: SessionSnapshot.maxLiveOutputLength
+                ) ?? normalizedIncoming
+                if session.liveCodexOutput != cappedLive {
+                    session.liveCodexOutput = cappedLive
+                    mutated = true
+                }
             }
         }
 

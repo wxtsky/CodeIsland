@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 
 public struct ClaudeUsageTotals: Equatable, Sendable {
     public var inputTokens = 0
@@ -103,6 +104,7 @@ public enum ClaudeUsageScanner {
 
         let fm = FileManager.default
         var scannedProjectDirs = Set<String>()
+        var didReadBytes = false
         for claudeHome in claudeHomes {
             let projectsDir = claudeHome + "/projects"
             guard scannedProjectDirs.insert(ExtraConfigDirs.identity(of: projectsDir)).inserted else { continue }
@@ -125,7 +127,10 @@ public enum ClaudeUsageScanner {
                         entry = FileCache.FileEntry()
                     }
                     if size > entry.consumedBytes {
-                        consumeNewLines(path: path, into: &entry)
+                        didReadBytes = true
+                        autoreleasepool {
+                            consumeNewLines(path: path, into: &entry)
+                        }
                     }
                     entry.entries.removeAll { $0.timestamp < cutoff }
                     cache.files[path] = entry
@@ -143,36 +148,117 @@ public enum ClaudeUsageScanner {
         }
         // Files that fell out of the mtime window carry no in-window entries.
         cache.files = cache.files.filter { activeFiles.contains($0.key) }
+        if didReadBytes {
+            _ = Darwin.malloc_zone_pressure_relief(nil, 0)
+        }
         return Snapshot(last5h: last5h, today: today, hourlyOutputTokens: hourly, scannedAt: now)
     }
 
-    /// Read bytes past `entry.consumedBytes` and parse the COMPLETE lines only —
-    /// a partial trailing line (writer mid-append) is left for the next scan.
-    private static func consumeNewLines(path: String, into entry: inout FileCache.FileEntry) {
-        guard let handle = FileHandle(forReadingAtPath: path) else { return }
-        defer { handle.closeFile() }
-        handle.seek(toFileOffset: entry.consumedBytes)
-        let data = handle.readDataToEndOfFile()
-        guard let lastNewline = data.lastIndex(of: UInt8(ascii: "\n")) else { return }
-        let consumable = data[data.startIndex...lastNewline]
-        entry.consumedBytes += UInt64(consumable.count)
-        guard let text = String(data: consumable, encoding: .utf8) else { return }
+    private static let assistantMarker: [UInt8] = Array(#""assistant""#.utf8)
+    private static let usageMarker: [UInt8] = Array(#""usage""#.utf8)
 
-        for line in text.split(separator: "\n") {
-            guard let parsed = parseAssistantUsage(String(line)),
-                  !entry.seenIds.contains(parsed.messageId) else { continue }
-            entry.seenIds.insert(parsed.messageId)
-            entry.entries.append(.init(timestamp: parsed.timestamp, usage: parsed.usage))
+    private static func containsBytes(_ haystack: UnsafeBufferPointer<UInt8>, needle: [UInt8]) -> Bool {
+        guard let base = haystack.baseAddress, !needle.isEmpty, haystack.count >= needle.count else {
+            return false
         }
+        return needle.withUnsafeBytes { needleBuf in
+            guard let needleBase = needleBuf.baseAddress else { return false }
+            return memmem(base, haystack.count, needleBase, needleBuf.count) != nil
+        }
+    }
+
+    /// Read bytes past `entry.consumedBytes` in bounded 64 KB chunks and parse
+    /// COMPLETE lines only — a partial trailing line (writer mid-append) is
+    /// left for the next scan. Streaming avoids whole-file RAM spikes and
+    /// malloc fragmentation on multi-100 MB transcripts.
+    private static func consumeNewLines(path: String, into entry: inout FileCache.FileEntry) {
+        let fd = open(path, O_RDONLY)
+        guard fd >= 0 else { return }
+        defer { close(fd) }
+        guard lseek(fd, off_t(clamping: entry.consumedBytes), SEEK_SET) >= 0 else { return }
+
+        let chunkSize = 64 * 1024
+        var readBuffer = [UInt8](repeating: 0, count: chunkSize)
+        var pending = Data()
+        var consumedInPass: UInt64 = 0
+        let newline: UInt8 = 0x0A
+
+        func processLineBytes(_ ptr: UnsafeBufferPointer<UInt8>) {
+            guard ptr.count >= assistantMarker.count + usageMarker.count,
+                  containsBytes(ptr, needle: assistantMarker),
+                  containsBytes(ptr, needle: usageMarker) else { return }
+            autoreleasepool {
+                let data = Data(bytes: ptr.baseAddress!, count: ptr.count)
+                guard let parsed = parseAssistantUsage(data: data),
+                      !entry.seenIds.contains(parsed.messageId) else { return }
+                entry.seenIds.insert(parsed.messageId)
+                entry.entries.append(.init(timestamp: parsed.timestamp, usage: parsed.usage))
+            }
+        }
+
+        while true {
+            let bytesRead = readBuffer.withUnsafeMutableBufferPointer { buf in
+                read(fd, buf.baseAddress, buf.count)
+            }
+            if bytesRead < 0 {
+                if errno == EINTR { continue }
+                break
+            }
+            if bytesRead == 0 { break }
+
+            var lineStart = 0
+            for index in 0..<bytesRead where readBuffer[index] == newline {
+                if pending.isEmpty {
+                    let lineLen = index - lineStart
+                    if lineLen > 0 {
+                        readBuffer.withUnsafeBufferPointer { buf in
+                            let slice = UnsafeBufferPointer(
+                                start: buf.baseAddress?.advanced(by: lineStart),
+                                count: lineLen
+                            )
+                            processLineBytes(slice)
+                        }
+                    }
+                    consumedInPass += UInt64(lineLen + 1)
+                } else {
+                    if index > lineStart {
+                        pending.append(contentsOf: readBuffer[lineStart..<index])
+                    }
+                    consumedInPass += UInt64(pending.count + 1)
+                    pending.withUnsafeBytes { raw in
+                        if let base = raw.baseAddress {
+                            let buf = UnsafeBufferPointer(
+                                start: base.assumingMemoryBound(to: UInt8.self),
+                                count: raw.count
+                            )
+                            processLineBytes(buf)
+                        }
+                    }
+                    // Free oversized buffers immediately after a large tool_result line.
+                    pending.removeAll(keepingCapacity: pending.count <= chunkSize)
+                }
+                lineStart = index + 1
+            }
+
+            if lineStart < bytesRead {
+                pending.append(contentsOf: readBuffer[lineStart..<bytesRead])
+            }
+        }
+
+        entry.consumedBytes += consumedInPass
     }
 
     /// Parse one transcript line into (timestamp, message id, usage) — nil for
     /// non-assistant lines and lines without usage.
     static func parseAssistantUsage(_ line: String) -> (timestamp: Date, messageId: String, usage: ClaudeUsageTotals)? {
         // Cheap pre-filter before full JSON decoding: assistant lines only.
-        guard line.contains("\"assistant\""), line.contains("\"usage\"") else { return nil }
-        guard let data = line.data(using: .utf8),
-              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+        guard line.contains("\"assistant\""), line.contains("\"usage\""),
+              let data = line.data(using: .utf8) else { return nil }
+        return parseAssistantUsage(data: data)
+    }
+
+    private static func parseAssistantUsage(data: Data) -> (timestamp: Date, messageId: String, usage: ClaudeUsageTotals)? {
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               obj["type"] as? String == "assistant",
               let timestampRaw = obj["timestamp"] as? String,
               let timestamp = parseISO8601(timestampRaw),
@@ -190,6 +276,7 @@ public enum ClaudeUsageScanner {
         return (timestamp, messageId, totals)
     }
 
+    private static let formatterLock = NSLock()
     private static let fractionalFormatter: ISO8601DateFormatter = {
         let f = ISO8601DateFormatter()
         f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
@@ -198,7 +285,9 @@ public enum ClaudeUsageScanner {
     private static let plainFormatter = ISO8601DateFormatter()
 
     static func parseISO8601(_ raw: String) -> Date? {
-        fractionalFormatter.date(from: raw) ?? plainFormatter.date(from: raw)
+        formatterLock.lock()
+        defer { formatterLock.unlock() }
+        return fractionalFormatter.date(from: raw) ?? plainFormatter.date(from: raw)
     }
 
     /// Compact human token count: 950, 32.5K, 1.4M. Unit selection uses the

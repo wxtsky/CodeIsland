@@ -975,6 +975,7 @@ struct ConfigInstaller {
     private static func saveCustomCLIConfigs(_ items: [CustomCLIConfig]) {
         guard let data = try? JSONEncoder().encode(items) else { return }
         UserDefaults.standard.set(data, forKey: customCLIConfigsKey)
+        SessionSnapshot.invalidateCustomSourceCache()
     }
 
     static func customCLIs() -> [CLIConfig] {
@@ -3975,6 +3976,18 @@ struct ConfigInstaller {
         var srcPath = contentsDir + "/Helpers/codeisland-bridge"
         if !fm.fileExists(atPath: srcPath) { srcPath = execDir + "/codeisland-bridge" }
         guard fm.fileExists(atPath: srcPath) else { return }
+
+        // Skip rewriting the multi-MB bridge binary when the installed copy already
+        // matches byte-for-byte, still ensuring 0700 executable permissions and no quarantine.
+        if let srcAttrs = try? fm.attributesOfItem(atPath: srcPath),
+           let dstAttrs = try? fm.attributesOfItem(atPath: bridgePath),
+           (srcAttrs[.size] as? NSNumber)?.uint64Value == (dstAttrs[.size] as? NSNumber)?.uint64Value,
+           fm.contentsEqual(atPath: srcPath, andPath: bridgePath) {
+            chmod(bridgePath, 0o700)
+            PrivateFiles.closeToOthers(bridgePath)
+            stripQuarantine(bridgePath)
+            return
+        }
 
         // Atomic replace: copy to temp file first, then rename (overwrites atomically)
         let tmpPath = bridgePath + ".tmp.\(ProcessInfo.processInfo.processIdentifier)"

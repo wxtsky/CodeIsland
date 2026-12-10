@@ -73,44 +73,111 @@ public struct ModelObservation: Equatable, Sendable {
         guard let size = try? handle.seekToEnd() else { return nil }
         let end = min(endOffset ?? size, size)
         let floor = end > maxBytes ? end - maxBytes : 0
+        let maxCarryBytes = 512 * 1024
         var chunkEnd = end
         // Head of the region already searched: the tail of a row that began
         // in an earlier chunk (its newline excluded).
         var carry = Data()
+        var discardingOversizedLine = false
         while chunkEnd > floor {
             let chunkStart = max(floor, chunkEnd > chunkSize ? chunkEnd - chunkSize : 0)
-            guard (try? handle.seek(toOffset: chunkStart)) != nil,
-                  var region = try? handle.read(upToCount: Int(chunkEnd - chunkStart)),
-                  !region.isEmpty else { return nil }
-            region.append(carry)
-            var rows = region.startIndex..<region.endIndex
-            if chunkStart > 0 {
-                // Up to the first newline, the row may have started earlier.
-                guard let newline = region.firstIndex(of: 0x0A) else {
-                    carry = region
-                    chunkEnd = chunkStart
-                    continue
+            let result: ModelObservation?? = autoreleasepool {
+                guard (try? handle.seek(toOffset: chunkStart)) != nil,
+                      var region = try? handle.read(upToCount: Int(chunkEnd - chunkStart)),
+                      !region.isEmpty else {
+                    return .some(nil) // signal abort
                 }
-                carry = Data(region[..<newline])
-                rows = region.index(after: newline)..<region.endIndex
+                if discardingOversizedLine {
+                    guard let newline = region.lastIndex(of: 0x0A) else {
+                        return nil // keep walking backwards
+                    }
+                    region = Data(region[...newline])
+                    discardingOversizedLine = false
+                } else if !carry.isEmpty {
+                    region.append(carry)
+                }
+
+                var rowsStart = region.startIndex
+                if chunkStart > 0 {
+                    // Up to the first newline, the row may have started earlier.
+                    guard let newline = region.firstIndex(of: 0x0A) else {
+                        if region.count > maxCarryBytes {
+                            carry.removeAll(keepingCapacity: false)
+                            discardingOversizedLine = true
+                        } else {
+                            carry = region
+                        }
+                        return nil
+                    }
+                    let fragmentLen = region.distance(from: region.startIndex, to: newline)
+                    if fragmentLen > maxCarryBytes {
+                        carry.removeAll(keepingCapacity: false)
+                        discardingOversizedLine = true
+                    } else {
+                        carry = Data(region[..<newline])
+                    }
+                    rowsStart = region.index(after: newline)
+                } else {
+                    carry.removeAll(keepingCapacity: true)
+                }
+                if let observation = lastTurnContext(in: region, from: rowsStart) {
+                    return .some(observation)
+                }
+                return nil
             }
-            if let observation = lastTurnContext(in: region[rows]) { return observation }
+            if let found = result {
+                return found
+            }
             chunkEnd = chunkStart
         }
         return nil
     }
 
-    private static let turnContextMarker = Data(#""type":"turn_context""#.utf8)
+    private static let turnContextMarkerBytes: [UInt8] = Array(#""type":"turn_context""#.utf8)
+    private static let claudeAssistantMarkerBytes: [UInt8] = Array(#""type":"assistant""#.utf8)
 
-    private static func lastTurnContext(in rows: Data.SubSequence) -> ModelObservation? {
-        guard rows.range(of: turnContextMarker) != nil else { return nil }
-        for row in rows.split(separator: 0x0A).reversed() where row.range(of: turnContextMarker) != nil {
-            guard let json = try? JSONSerialization.jsonObject(with: Data(row)) as? [String: Any],
-                  json["type"] as? String == "turn_context",
-                  let observation = fromCodexTurnContext(json) else { continue }
-            return observation
+    private static func containsBytes(
+        _ ptr: UnsafePointer<UInt8>,
+        length: Int,
+        marker: [UInt8]
+    ) -> Bool {
+        guard length >= marker.count, !marker.isEmpty else { return false }
+        return marker.withUnsafeBytes { needle in
+            guard let base = needle.baseAddress else { return false }
+            return memmem(ptr, length, base, needle.count) != nil
         }
-        return nil
+    }
+
+    private static func lastTurnContext(in region: Data, from startIndex: Data.Index) -> ModelObservation? {
+        let startOffset = region.distance(from: region.startIndex, to: startIndex)
+        guard startOffset < region.count else { return nil }
+        return region.withUnsafeBytes { raw -> ModelObservation? in
+            guard let base = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return nil }
+            let slicePtr = base + startOffset
+            let sliceLen = raw.count - startOffset
+            guard containsBytes(slicePtr, length: sliceLen, marker: turnContextMarkerBytes) else { return nil }
+            var lineEnd = sliceLen
+            while lineEnd > 0 {
+                var lineStart = lineEnd - 1
+                while lineStart >= 0 && slicePtr[lineStart] != 0x0A {
+                    lineStart -= 1
+                }
+                let start = lineStart + 1
+                let length = lineEnd - start
+                if length > 0, containsBytes(slicePtr + start, length: length, marker: turnContextMarkerBytes) {
+                    if let observation: ModelObservation = autoreleasepool(invoking: {
+                        let lineData = Data(bytes: slicePtr + start, count: length)
+                        guard let json = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
+                              json["type"] as? String == "turn_context" else { return nil }
+                        return fromCodexTurnContext(json)
+                    }) {
+                        return observation
+                    }
+                }
+                lineEnd = lineStart
+            }
+            return nil
+        }
     }
 
     /// Newest assistant model/effort in a Claude transcript blob, sidechain
@@ -119,18 +186,36 @@ public struct ModelObservation: Equatable, Sendable {
     /// parent transcript they belong to someone else.) Walks lines from the end
     /// and only parses the ones that mention an assistant type.
     public static func latestInClaudeTranscript(_ data: Data) -> ModelObservation? {
-        let marker = Data(#""type":"assistant""#.utf8)
-        for line in data.split(separator: 0x0A).reversed() where line.range(of: marker) != nil {
-            guard let json = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any],
-                  json["type"] as? String == "assistant",
-                  let message = json["message"] as? [String: Any],
-                  let observation = from(
-                      model: message["model"],
-                      effort: (json["perTurnEffort"] as? String) ?? (json["effort"] as? String)
-                  ) else { continue }
-            return observation
+        data.withUnsafeBytes { raw -> ModelObservation? in
+            guard let base = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return nil }
+            let total = raw.count
+            guard containsBytes(base, length: total, marker: claudeAssistantMarkerBytes) else { return nil }
+            var lineEnd = total
+            while lineEnd > 0 {
+                var lineStart = lineEnd - 1
+                while lineStart >= 0 && base[lineStart] != 0x0A {
+                    lineStart -= 1
+                }
+                let start = lineStart + 1
+                let length = lineEnd - start
+                if length > 0, containsBytes(base + start, length: length, marker: claudeAssistantMarkerBytes) {
+                    if let observation: ModelObservation = autoreleasepool(invoking: {
+                        let lineData = Data(bytes: base + start, count: length)
+                        guard let json = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
+                              json["type"] as? String == "assistant",
+                              let message = json["message"] as? [String: Any] else { return nil }
+                        return from(
+                            model: message["model"],
+                            effort: (json["perTurnEffort"] as? String) ?? (json["effort"] as? String)
+                        )
+                    }) {
+                        return observation
+                    }
+                }
+                lineEnd = lineStart
+            }
+            return nil
         }
-        return nil
     }
 }
 

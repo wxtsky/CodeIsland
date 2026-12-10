@@ -17,7 +17,16 @@ final class ESP32StatePublisher {
     private static let log = Logger(subsystem: "com.codeisland", category: "esp32-publisher")
 
     private weak var appState: AppState?
-    private let bridge: ESP32BridgeManager
+    /// Lazily resolved on first enable so `ESP32BridgeManager.shared` (and its
+    /// CoreBluetooth / Keychain setup) is never instantiated while disabled.
+    private var bridge: ESP32BridgeManager?
+    private(set) var enabled = false
+    var onFocusRequest: ((MascotID) -> Void)? {
+        didSet { bridge?.onFocusRequest = onFocusRequest }
+    }
+    var onControlCommand: ((BuddyControlCommand) -> Void)? {
+        didSet { bridge?.onControlCommand = onControlCommand }
+    }
     private var heartbeatTimer: Timer?
     private var heartbeatInterval: TimeInterval = 5.0
     private var brightnessPercent: Double = Double(ESP32Protocol.defaultBrightnessPercent)
@@ -31,18 +40,25 @@ final class ESP32StatePublisher {
         let status: MascotStatusCode
     }
 
-    private init() {
-        self.bridge = ESP32BridgeManager.shared
+    private init() {}
+
+    private func ensureBridge() -> ESP32BridgeManager {
+        if let bridge { return bridge }
+        let manager = ESP32BridgeManager.shared
+        manager.onFocusRequest = onFocusRequest
+        manager.onControlCommand = onControlCommand
+        manager.onConnected = { [weak self] in
+            self?.resetEventState()
+            self?.syncConfig()
+            self?.flush(reason: "connected")
+        }
+        bridge = manager
+        return manager
     }
 
     /// Called once from `AppDelegate.applicationDidFinishLaunching`.
     func attach(_ appState: AppState) {
         self.appState = appState
-        bridge.onConnected = { [weak self] in
-            self?.resetEventState()
-            self?.syncConfig()
-            self?.flush(reason: "connected")
-        }
     }
 
     /// Invoke when a knob that changes what the island displays may have
@@ -53,6 +69,7 @@ final class ESP32StatePublisher {
         brightnessPercent: Double,
         screenOrientation: BuddyScreenOrientation
     ) {
+        self.enabled = enabled
         self.heartbeatInterval = max(1.0, heartbeatSeconds)
         self.brightnessPercent = Double(ESP32Protocol.clampedBrightnessPercent(brightnessPercent))
         self.screenOrientation = screenOrientation
@@ -61,6 +78,7 @@ final class ESP32StatePublisher {
         interactiveRetryTask?.cancel()
         interactiveRetryTask = nil
         if enabled {
+            let bridge = ensureBridge()
             beginKeepAliveActivityIfNeeded()
             if bridge.status == .off {
                 bridge.start()
@@ -74,18 +92,20 @@ final class ESP32StatePublisher {
         } else {
             endKeepAliveActivity()
             resetEventState()
-            bridge.stop()
+            bridge?.stop()
         }
     }
 
     /// Called from `AppState.refreshDerivedState()` after session mutations.
+    /// O(1) no-op while disabled.
     func notifyDirty() {
+        guard enabled else { return }
         flush(reason: "change")
         scheduleInteractiveRetriesIfNeeded()
     }
 
     private func flush(reason: String) {
-        guard let appState else { return }
+        guard enabled, let appState, let bridge else { return }
         guard bridge.status == .connected else { return }
         guard bridge.selectedBuddyIdentifier != nil else { return }
         let session = appState.esp32DisplaySession()
@@ -140,8 +160,8 @@ final class ESP32StatePublisher {
     }
 
     private func syncConfig() {
-        bridge.sendBrightness(percent: brightnessPercent)
-        bridge.sendScreenOrientation(screenOrientation)
+        bridge?.sendBrightness(percent: brightnessPercent)
+        bridge?.sendScreenOrientation(screenOrientation)
     }
 
     private func beginKeepAliveActivityIfNeeded() {
@@ -164,7 +184,7 @@ final class ESP32StatePublisher {
         // Without one, computing the key re-segmented the whole message on the
         // main thread on every hook while a card was up: 140 ms a hook for a
         // 1 MB prompt, and the Buddy is off by default.
-        guard bridge.status == .connected, bridge.selectedBuddyIdentifier != nil else { return }
+        guard enabled, let bridge, bridge.status == .connected, bridge.selectedBuddyIdentifier != nil else { return }
         guard let appState, let deliveryKey = appState.esp32InteractiveDeliveryKey() else { return }
         interactiveRetryTask = Task { [weak self] in
             let delays: [UInt64] = [600_000_000, 1_800_000_000]
