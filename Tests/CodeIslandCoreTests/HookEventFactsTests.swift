@@ -125,6 +125,7 @@ final class HookEventFactsTests: XCTestCase {
             "terminationReason": "NO_TOOL_CALL",
             "error": "",
         ])
+        let sessionsBeforeMidStop = sessions
         let midReduction = reduceHookEvent(sessions: &sessions, event: midEvent, maxHistory: 20, replyCompletePlaceholder: "回复已完成")
         XCTAssertTrue(midReduction.facts.appliedToSession)
         XCTAssertFalse(midReduction.facts.endedTurn)
@@ -135,7 +136,8 @@ final class HookEventFactsTests: XCTestCase {
         XCTAssertEqual(sessions["agy"]?.recentMessages.count, 1)
 
         // Side-effect policy emits neither sound nor completion during background wait.
-        let midEffects = reduceEvent(sessions: &sessions, event: midEvent, maxHistory: 20)
+        var freshSessions = sessionsBeforeMidStop
+        let midEffects = reduceEvent(sessions: &freshSessions, event: midEvent, maxHistory: 20)
         XCTAssertFalse(midEffects.contains(where: isAttention))
 
         try reduce([

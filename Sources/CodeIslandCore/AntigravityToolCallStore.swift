@@ -62,6 +62,14 @@ public enum AntigravityToolCallStore {
         case running
         /// Nothing the store says settles it.
         case unknown
+
+        /// Whether the store explicitly confirms an open call is still live or waiting.
+        public var isActive: Bool {
+            switch self {
+            case .running, .waitingForUser: return true
+            case .turnCut, .unknown: return false
+            }
+        }
     }
 
     /// The database of conversation `conversationId`, by its transcript at
@@ -89,8 +97,15 @@ public enum AntigravityToolCallStore {
     ///
     /// A cut turn is only read off a trajectory that stops at those calls: a
     /// call that failed on its own is followed by the model's next step, and
-    /// its `PostToolUse` is merely on its way.
-    public static func state(openSteps: Set<Int>, steps: Steps) -> State {
+    /// its `PostToolUse` is merely on its way. Once a turn has already paused
+    /// on `Stop(fullyIdle: false)` (`waitingOnBackgroundWork`), intermediate
+    /// steps from before the pause may sit past `openSteps`, so a cancelled or
+    /// failed open call still cuts the wait immediately.
+    public static func state(
+        openSteps: Set<Int>,
+        steps: Steps,
+        waitingOnBackgroundWork: Bool = false
+    ) -> State {
         guard !openSteps.isEmpty else { return .unknown }
         if let waiting = openSteps.sorted().first(where: { steps.statuses[$0] == StepStatus.waitingForUser }) {
             return .waitingForUser(step: waiting)
@@ -100,6 +115,9 @@ public enum AntigravityToolCallStore {
         let ended: Set<Int> = [StepStatus.done, StepStatus.cancelled, StepStatus.failed]
         guard known.allSatisfy(ended.contains) else { return .running }
         let cut = known.contains(StepStatus.cancelled) || known.contains(StepStatus.failed)
+        if waitingOnBackgroundWork && cut {
+            return .turnCut
+        }
         guard cut, let last = steps.lastStepIndex, openSteps.contains(last) else { return .unknown }
         return .turnCut
     }

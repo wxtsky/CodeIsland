@@ -1770,13 +1770,14 @@ private func applyHookEvent(
             return effects
         }
         // Detect ESC/Ctrl+C or explicit Antigravity cancellation interruption
+        let stopSource = sessions[sessionId]?.source ?? (event.rawJSON["_source"] as? String)
         let stopReason = event.rawJSON["stop_reason"] as? String ?? ""
         let wasInterrupted = (stopReason == "user" || stopReason == "interrupted")
             || HermesHookPayload.endsInterruptedTurn(event)
-            || AntigravityHookContract.stopWasInterrupted(event)
+            || AntigravityHookContract.stopWasInterrupted(event, sessionSource: stopSource)
         let waitingOnBackgroundWork = !wasInterrupted
             && facts.turnError == nil
-            && AntigravityHookContract.stopWaitsOnBackgroundWork(event)
+            && AntigravityHookContract.stopWaitsOnBackgroundWork(event, sessionSource: stopSource)
         let hasActiveSubagents = sessions[sessionId]?.subagents.values.contains {
             $0.status != .idle
         } == true

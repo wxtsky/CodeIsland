@@ -102,5 +102,21 @@ final class AntigravityHookContractTests: XCTestCase {
             "fullyIdle": false,
             "terminationReason": "MAX_INVOCATIONS",
         ])))
+        XCTAssertFalse(AntigravityHookContract.stopWaitsOnBackgroundWork(try makeStop([
+            "is_truncation_recovery": true,
+            "terminationReason": "USER_CANCELED",
+        ])), "cancellation must take precedence over truncation recovery")
+        XCTAssertFalse(AntigravityHookContract.stopWaitsOnBackgroundWork(try makeStop([
+            "is_truncation_recovery": true,
+            "error": "boom",
+        ])), "errors must take precedence over truncation recovery")
+        XCTAssertFalse(AntigravityHookContract.stopWaitsOnBackgroundWork(try makeStop([
+            "is_truncation_recovery": true,
+            "fullyIdle": true,
+        ])), "fullyIdle=true must take precedence over truncation recovery")
+        XCTAssertFalse(AntigravityHookContract.stopWaitsOnBackgroundWork(try makeStop([
+            "_source": "claude",
+            "fullyIdle": false,
+        ])), "non-Antigravity sources must not use Antigravity background stop detection")
     }
 }
