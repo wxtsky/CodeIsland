@@ -122,7 +122,7 @@ final class GoogleAntigravity2Tests: XCTestCase {
         let fm = FileManager.default
         var cli = try XCTUnwrap(ConfigInstaller.allCLIs.first { $0.source == "google-antigravity" })
         let home = root!
-        cli.rootOverride = { home }
+        cli.rootOverride = { home + "/.gemini" }
 
         try fm.createDirectory(atPath: home + "/.gemini", withIntermediateDirectories: true)
         XCTAssertTrue(ConfigInstaller.installExternalHooks(cli: cli, fm: fm))

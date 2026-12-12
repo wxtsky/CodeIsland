@@ -321,6 +321,8 @@ CodeIsland shows a turn as soon as Antigravity calls the model, including replie
 
 Antigravity's `PreToolUse` hook can refuse a tool call but can't approve one, so the island *observes* Antigravity: it shows the running tool and hands every decision straight back to Antigravity's own permission prompt, so your grants and "Always Allow" keep working.
 
+For an isolated Antigravity profile, add its `GEMINI_HOME` directory under **Settings → Hooks → Extra Config Directories → Google Antigravity**. T3 Code uses a separate profile for each Antigravity provider instance. Select that profile root, the directory that contains `antigravity-acp`. CodeIsland will install its hooks in `config/hooks.json` inside the selected profile. T3 Code disables its Antigravity title and commit-message helpers for a profile with a nonempty global hook configuration, and can use another provider for those helpers.
+
 </details>
 
 <details>

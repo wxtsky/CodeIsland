@@ -984,7 +984,7 @@ private struct HooksPage: View {
             GeminiDesktopSettingsSection()
 
             Section(l10n["extra_config_dirs_title"]) {
-                Text(l10n["extra_config_dirs_desc"])
+                Text(l10n[newExtraDirCLI == .antigravity ? "extra_config_dirs_antigravity_desc" : "extra_config_dirs_desc"])
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1368,7 +1368,7 @@ private struct CLIStatusRow: View {
                         Text(l10n["not_detected"])
                             .font(.system(size: 11))
                             .foregroundStyle(.tertiary)
-                    } else if installed {
+                    } else if installed && FileManager.default.fileExists(atPath: fullPath) {
                         HStack(spacing: 2) {
                             Text(configPath)
                                 .font(.system(size: 11, design: .monospaced))

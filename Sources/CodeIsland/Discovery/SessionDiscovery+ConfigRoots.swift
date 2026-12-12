@@ -44,7 +44,7 @@ extension SessionDiscovery {
         guard sysctl(&mib, 3, nil, &size, nil, 0) == 0, size > 0 else { return nil }
         var buffer = [UInt8](repeating: 0, count: size)
         guard sysctl(&mib, 3, &buffer, &size, nil, 0) == 0 else { return nil }
-        let keys = Set(ConfigDirCLI.allCases.map(\.environmentKey))
+        let keys = Set([ConfigDirCLI.claude, .codex, .grok].map(\.environmentKey))
         return ProcArgsParser.completeEnvironment(Array(buffer.prefix(size)), keys: keys)
     }
 
@@ -56,6 +56,7 @@ extension SessionDiscovery {
         case .claude: defaultRoot = ClaudeConfigPaths.defaultDirForUnsetEnvironment()
         case .codex: defaultRoot = defaultCodexRoot
         case .grok: defaultRoot = defaultGrokRoot
+        case .antigravity: defaultRoot = ConfigInstaller.primaryConfigRoot(for: .antigravity)
         }
         return ConfigRootScan(
             cli: cli,
@@ -85,7 +86,9 @@ extension SessionDiscovery {
     static func extraConfigDirWatchRoots() -> [(source: String, path: String)] {
         ExtraConfigDirs.load()
             .filter(\.enabled)
-            .map { ($0.cli.source, "\($0.path)/\($0.cli.sessionStoreSubdirectory)") }
+            .compactMap { dir in
+                dir.cli.sessionStoreSubdirectory.map { (dir.cli.source, "\(dir.path)/\($0)") }
+            }
     }
 
     /// Codex roots whose state DB, rollouts and thread index may hold a given

@@ -543,10 +543,11 @@ struct ConfigInstaller {
         // hook_event_name, so each command needs --event <Event> (#215).
         CLIConfig(
             name: "Google Antigravity", source: "google-antigravity",
-            configPath: ".gemini/config/hooks.json", configKey: "codeisland",
+            configPath: "config/hooks.json", configKey: "codeisland",
             format: .antigravityNamed,
             events: defaultEvents(for: .antigravityNamed),
-            rootOverride: { NSHomeDirectory() }
+            rootOverride: { primaryConfigRoot(for: .antigravity) },
+            displayPathOverride: { "~/.gemini/config/hooks.json" }
         ),
         // WorkBuddy — Claude Code fork
         CLIConfig(
@@ -1239,7 +1240,12 @@ struct ConfigInstaller {
             return isClineHooksInstalled(cli: cli, fm: FileManager.default)
         }
         guard let cli = allCLIs.first(where: { $0.source == source }) else { return false }
-        return isHooksInstalled(for: cli, fm: FileManager.default)
+        let fm = FileManager.default
+        if source == "google-antigravity" {
+            return isHooksInstalled(for: cli, fm: fm)
+                || extraConfigDirCLIs().contains { $0.source == source && isHooksInstalled(for: $0, fm: fm) }
+        }
+        return isHooksInstalled(for: cli, fm: fm)
     }
 
     /// Check if CLI directory exists (tool is installed on this machine)
@@ -1262,7 +1268,10 @@ struct ConfigInstaller {
         if source == "grok" { return FileManager.default.fileExists(atPath: grokHome()) }
         if source == "copilot" { return FileManager.default.fileExists(atPath: NSHomeDirectory() + "/.copilot") }
         if source == "cline" { return clinePresenceDetected() }
-        if source == "google-antigravity" { return antigravityPresenceDetected() }
+        if source == "google-antigravity" {
+            return antigravityPresenceDetected() || ExtraConfigDirs.enabledPaths(for: .antigravity)
+                .contains { ExtraConfigDirs.inspect(path: $0, cli: .antigravity) == .ready }
+        }
         // ZCode's config lives one level below the app's real root (~/.zcode/cli/),
         // so detect against the root itself rather than cli.dirPath (#245).
         if source == "zcode" { return FileManager.default.fileExists(atPath: NSHomeDirectory() + "/.zcode") }
@@ -1297,7 +1306,7 @@ struct ConfigInstaller {
         geminiRoot: String = NSHomeDirectory() + "/.gemini",
         fm: FileManager = .default
     ) -> Bool {
-        ["config", "antigravity", "antigravity-ide", "antigravity-cli"].contains {
+        ["config", "antigravity", "antigravity-ide", "antigravity-cli", "antigravity-acp"].contains {
             fm.fileExists(atPath: (geminiRoot as NSString).appendingPathComponent($0))
         }
     }
@@ -1447,7 +1456,7 @@ struct ConfigInstaller {
     static func setEnabled(source: String, enabled: Bool) -> Bool {
         UserDefaults.standard.set(enabled, forKey: "cli_enabled_\(source)")
         let fm = FileManager.default
-        // Claude / Codex / Grok: the switch covers the extra config roots too.
+        // The switch covers the source's registered extra config roots too.
         applySourceToggleToExtraConfigDirs(source: source, enabled: enabled, fm: fm)
         if enabled {
             installHookScript(fm: fm)
@@ -1482,6 +1491,7 @@ struct ConfigInstaller {
                 return installZcodeHooks(fm: fm)
             } else {
                 guard installExternalHooks(cli: cli, fm: fm) else { return false }
+                if source == "google-antigravity" { return isInstalled(source: source) }
                 return isHooksInstalled(for: cli, fm: fm)
             }
         } else {
@@ -4617,6 +4627,7 @@ extension ConfigInstaller {
         case .claude: return ClaudeConfigPaths.configDir()
         case .codex: return codexHome()
         case .grok: return grokHome()
+        case .antigravity: return NSHomeDirectory() + "/.gemini"
         }
     }
 
@@ -4697,7 +4708,7 @@ extension ConfigInstaller {
             }
             ok = installExternalHooks(cli: cli, fm: fm)
                 && enableCodexFeatureFlag(inExtraRoot: root, primaryRoot: primary, peers: others, fm: fm)
-        case .grok:
+        case .grok, .antigravity:
             if let hooksOwner { return .shared(with: hooksOwner) }
             ok = installExternalHooks(cli: cli, fm: fm)
         }
