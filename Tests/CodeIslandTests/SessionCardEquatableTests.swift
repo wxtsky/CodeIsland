@@ -264,6 +264,11 @@ final class SessionCardEquatableTests: XCTestCase {
             self.state = state
             state.surface = .sessionList
             store = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+            // Tests without a synthetic usage snapshot must not depend on the
+            // host machine's ~/.claude scan finishing between live and fresh renders.
+            if state.claudeUsage == nil {
+                store.set(false, forKey: SettingsKey.showUsageStats)
+            }
             let view = NotchPanelView(appState: state, hasNotch: true, notchHeight: 32, notchW: 185, screenWidth: 1512)
                 .environment(\.mascotStaticTime, 5.2)
                 .defaultAppStorage(store)
