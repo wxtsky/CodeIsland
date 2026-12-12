@@ -30,14 +30,14 @@ enum DoubaoWork {
             case .expired: eventName = "SessionEnd"
             }
             return ["session_id": sessionID,
-                          "hook_event_name": eventName, "_source": DoubaoWork.source,
-                          "_term_bundle": DoubaoWork.bundleID]
+                    "hook_event_name": eventName, "_source": DoubaoWork.source,
+                    "_term_bundle": DoubaoWork.bundleID]
         }
 
         // These are the sender-side lifecycle records. The renderer also logs
         // resumed receiver-side ends for the same reply, without its turn ID.
         static func parse(_ line: Data.SubSequence) -> Event? {
-            guard line.range(of: sessionMarker) != nil || line.range(of: sendingMarker) != nil,
+            guard containsLifecycleMarker(line),
                   let separator = line.range(of: reportMarker) else { return nil }
             let body = line[separator.upperBound...]
             let end = body.range(of: reportTrailer, options: .backwards)?.lowerBound ?? body.endIndex
@@ -48,16 +48,22 @@ enum DoubaoWork {
                   let conversation = meta["conversation_id"] as? String,
                   (6...32).contains(conversation.utf8.count),
                   conversation.utf8.allSatisfy({ (48...57).contains($0) }),
-                  let turn = (meta["query_send_timestamp"] as? NSNumber)?.int64Value, turn > 0 else { return nil }
+                  let turn = nonBooleanInt64(meta["query_send_timestamp"]), turn > 0 else { return nil }
 
             let phase: Phase
             switch name {
             case "on_message_session_start", "on_message_sending_start":
                 phase = .started
             case "on_message_sending_end":
-                guard scalar(meta["send_success"]) == "1" else { return nil }
-                // A new conversation may only acquire its server ID on send.
-                phase = .started
+                switch scalar(meta["send_success"]) {
+                case "1":
+                    // A new conversation may only acquire its server ID on send.
+                    phase = .started
+                case "0":
+                    phase = .failed
+                default:
+                    return nil
+                }
             case "on_message_session_end":
                 guard scalar(meta["resumed"]) != "1",
                       let success = scalar(meta["session_success"]), ["0", "1"].contains(success) else { return nil }
@@ -75,13 +81,31 @@ enum DoubaoWork {
             return Event(conversation: conversation, turn: turn, phase: phase)
         }
 
+        static func containsLifecycleMarker(_ data: Data.SubSequence) -> Bool {
+            data.range(of: sessionMarker) != nil || data.range(of: sendingMarker) != nil
+        }
+
         private static let sessionMarker = Data("\"eventName\":\"on_message_session_".utf8)
         private static let sendingMarker = Data("\"eventName\":\"on_message_sending_".utf8)
         private static let reportMarker = Data("[logifier-report]: ".utf8)
         private static let reportTrailer = Data("\", source: ".utf8)
 
         private static func scalar(_ value: Any?) -> String? {
-            (value as? String) ?? (value as? NSNumber)?.stringValue
+            if let text = value as? String { return text }
+            if let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() {
+                return number.stringValue
+            }
+            return nil
+        }
+
+        private static func nonBooleanInt64(_ value: Any?) -> Int64? {
+            if let text = value as? String {
+                return Int64(text.trimmingCharacters(in: .whitespacesAndNewlines))
+            }
+            if let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() {
+                return number.int64Value
+            }
+            return nil
         }
     }
 
@@ -131,18 +155,18 @@ enum DoubaoWork {
                 return (recover(from: logs, newest: newest), [])
             }
             let limit = 2 * 1024 * 1024
-            let live = cursor?.read(limit: limit) ?? []
-            guard cursor?.hasUnreadBytes != true,
+            let step = cursor?.read(limit: limit) ?? (events: [], opened: false)
+            guard (cursor?.hasUnreadBytes != true || !step.opened),
                   let current = cursor?.url,
                   let next = logs.first(where: { Self.isEarlier(current, than: $0) }) else {
-                return ([], live)
+                return ([], step.events)
             }
             cursor = Cursor(url: next)
-            return ([], live + (cursor?.read(limit: limit) ?? []))
+            let nextStep = cursor?.read(limit: limit) ?? (events: [], opened: false)
+            return ([], step.events + nextStep.events)
         }
 
         private mutating func recover(from logs: [URL], newest: URL) -> [Event] {
-            initialized = true
             // The client can fill a 128 MiB log before a task finishes.
             var remaining = 512 * 1024 * 1024
             let cutoff = Date().addingTimeInterval(-DoubaoWork.activityWindow)
@@ -162,7 +186,10 @@ enum DoubaoWork {
                 history += file.readHistory(limit: bytes)
                 if url == newest { cursor = file }
             }
-            if cursor == nil { cursor = Cursor(url: newest) }
+            // Only mark initialized once we anchored a cursor on `newest`;
+            // falling back to offset 0 would replay historical completions as live.
+            guard cursor != nil else { return [] }
+            initialized = true
             return history
         }
 
@@ -190,25 +217,12 @@ enum DoubaoWork {
             var discarding = false
             var fileID: UInt64?
 
+            private static let maxPartialBytes = 1024 * 1024
+            private static let chunkBytes = 2 * 1024 * 1024
+
             var hasUnreadBytes: Bool { (status()?.size ?? 0) > offset }
 
             mutating func readHistory(limit: Int) -> [Event] {
-                guard let file = status() else { return [] }
-                fileID = file.id
-                offset = file.size > UInt64(limit) ? file.size - UInt64(limit) : 0
-                discarding = offset > 0
-                var events: [Event] = []
-                while offset < file.size, !Task.isCancelled {
-                    let before = offset
-                    events += read(limit: min(2 * 1024 * 1024, Int(file.size - offset)))
-                    if before == offset { break }
-                }
-                return events
-            }
-
-            mutating func read(limit: Int) -> [Event] {
-                guard limit > 0 else { return [] }
-                // A client can replace the path between enumeration and this read.
                 let fd = open(url.path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
                 guard fd >= 0 else { return [] }
                 let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
@@ -216,6 +230,33 @@ enum DoubaoWork {
                 var attributes = stat()
                 guard fstat(fd, &attributes) == 0,
                       (attributes.st_mode & S_IFMT) == S_IFREG, attributes.st_size >= 0 else { return [] }
+                let fileSize = UInt64(attributes.st_size)
+                fileID = UInt64(attributes.st_ino)
+                offset = fileSize > UInt64(limit) ? fileSize - UInt64(limit) : 0
+                discarding = offset > 0
+                partial.removeAll()
+                guard (try? handle.seek(toOffset: offset)) != nil else { return [] }
+
+                var events: [Event] = []
+                while offset < fileSize, !Task.isCancelled {
+                    let remaining = Int(min(UInt64(Self.chunkBytes), fileSize - offset))
+                    guard let bytes = try? handle.read(upToCount: remaining), !bytes.isEmpty else { break }
+                    offset += UInt64(bytes.count)
+                    events += consume(bytes)
+                }
+                return events
+            }
+
+            mutating func read(limit: Int) -> (events: [Event], opened: Bool) {
+                guard limit > 0 else { return ([], true) }
+                // A client can replace the path between enumeration and this read.
+                let fd = open(url.path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
+                guard fd >= 0 else { return ([], false) }
+                let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+                defer { try? handle.close() }
+                var attributes = stat()
+                guard fstat(fd, &attributes) == 0,
+                      (attributes.st_mode & S_IFMT) == S_IFREG, attributes.st_size >= 0 else { return ([], false) }
                 let file = (id: UInt64(attributes.st_ino), size: UInt64(attributes.st_size))
                 if fileID != file.id || file.size < offset {
                     offset = 0
@@ -225,21 +266,37 @@ enum DoubaoWork {
                 }
                 guard file.size > offset, (try? handle.seek(toOffset: offset)) != nil,
                       let bytes = try? handle.read(upToCount: min(limit, Int(file.size - offset))),
-                      !bytes.isEmpty else { return [] }
+                      !bytes.isEmpty else { return ([], true) }
                 offset += UInt64(bytes.count)
+                return (consume(bytes), true)
+            }
+
+            private mutating func consume(_ bytes: Data) -> [Event] {
                 partial.append(bytes)
                 guard let newline = partial.lastIndex(of: 10) else {
-                    if partial.count > 1024 * 1024 {
+                    if partial.count > Self.maxPartialBytes {
                         discarding = true
                         partial.removeAll()
                     }
                     return []
                 }
-                var lines = partial[...newline].split(separator: 10, omittingEmptySubsequences: false)
-                if discarding && !lines.isEmpty { lines.removeFirst() }
+                let complete = partial[...newline]
+                let events: [Event]
+                if Event.containsLifecycleMarker(complete) {
+                    var lines = complete.split(separator: 10, omittingEmptySubsequences: false)
+                    if discarding && !lines.isEmpty { lines.removeFirst() }
+                    events = lines.compactMap(Event.parse)
+                } else {
+                    events = []
+                }
                 discarding = false
-                let events = lines.compactMap(Event.parse)
-                partial = Data(partial[partial.index(after: newline)...])
+                let trailing = partial[partial.index(after: newline)...]
+                if trailing.count > Self.maxPartialBytes {
+                    discarding = true
+                    partial.removeAll()
+                } else {
+                    partial = Data(trailing)
+                }
                 return events
             }
 
@@ -253,28 +310,67 @@ enum DoubaoWork {
         }
     }
 
+    /// Seconds until the next log poll while Doubao Work runs: 1.5s while a
+    /// task is active or Doubao Work is frontmost, 6s while idle in the background.
+    static func pollInterval(appFrontmost: Bool, hasActiveTasks: Bool) -> TimeInterval {
+        (appFrontmost || hasActiveTasks) ? 1.5 : 6.0
+    }
+
+    /// While Doubao Work isn't running this does zero polling: NSWorkspace's
+    /// launch/terminate notifications wake it, matching GeminiDesktop.observe.
     static func observe(deliver: @escaping @Sendable ([Event], Bool) async -> Void) async {
+        let (launches, signal) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let center = NSWorkspace.shared.notificationCenter
+        let observers = [NSWorkspace.didLaunchApplicationNotification,
+                         NSWorkspace.didTerminateApplicationNotification].map { name in
+            center.addObserver(forName: name, object: nil, queue: nil) { note in
+                let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+                if app?.bundleIdentifier == bundleID { signal.yield() }
+            }
+        }
+        defer {
+            observers.forEach(center.removeObserver)
+            signal.finish()
+        }
+
+        var wake = launches.makeAsyncIterator()
         var reader = Reader(directory: logDirectory)
         var tracker = Tracker()
+        var app: NSRunningApplication?
+        var readPID: pid_t?
+
         while !Task.isCancelled {
-            let running = !NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).isEmpty
-            var events: [Event] = []
-            if running {
-                let (history, live) = reader.read()
-                for event in history { _ = tracker.update(event) }
-                if !history.isEmpty {
-                    _ = tracker.expire()
-                    let recovered = tracker.active
-                    if !recovered.isEmpty, !Task.isCancelled { await deliver(recovered, true) }
-                }
-                events = live.compactMap { tracker.update($0) }
-                events += tracker.expire()
-            } else if reader.initialized {
-                events = tracker.reset()
-                reader = Reader(directory: logDirectory)
+            if app?.isTerminated ?? true {
+                app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+                    .first { !$0.isTerminated }
             }
+            let pid = app?.processIdentifier
+            if pid != readPID {
+                // Doubao Work quit, crashed, or relaunched: clear any tasks
+                // from the old process without ringing completion chimes.
+                let removals = tracker.reset()
+                if !removals.isEmpty, !Task.isCancelled { await deliver(removals, false) }
+                reader = Reader(directory: logDirectory)
+                readPID = pid
+            }
+            guard let app else {
+                guard await wake.next() != nil else { return }
+                continue
+            }
+
+            let (history, live) = reader.read()
+            for event in history { _ = tracker.update(event) }
+            if !history.isEmpty {
+                _ = tracker.expire()
+                let recovered = tracker.active
+                if !recovered.isEmpty, !Task.isCancelled { await deliver(recovered, true) }
+            }
+            var events = live.compactMap { tracker.update($0) }
+            events += tracker.expire()
             if !events.isEmpty, !Task.isCancelled { await deliver(events, false) }
-            try? await Task.sleep(nanoseconds: running ? 1_500_000_000 : 8_000_000_000)
+
+            let interval = pollInterval(appFrontmost: app.isActive, hasActiveTasks: !tracker.active.isEmpty)
+            try? await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
         }
     }
 }

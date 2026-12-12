@@ -45,7 +45,7 @@ public struct SessionHeadline: Equatable, Sendable {
         session: SessionSnapshot?,
         showProjectName: Bool
     ) -> String? {
-        if let session, session.isGeminiDesktopConversation {
+        if let session, session.hasNoProjectFolder {
             return session.sessionLabel ?? session.sourceLabel
         }
         return contextLabel(projectName: projectName, sessionLabel: session?.sessionLabel, showProjectName: showProjectName)
@@ -53,14 +53,15 @@ public struct SessionHeadline: Equatable, Sendable {
 }
 
 extension SessionSnapshot {
-    // Gemini Desktop conversations have a title but no project folder. Gemini CLI
-    // still uses the user's project-name preference like the other CLI agents.
-    fileprivate var isGeminiDesktopConversation: Bool {
-        source == "gemini" && termBundleId == "com.google.GeminiMacOS"
+    // Gemini Desktop and Doubao Work conversations have no project folder.
+    // Gemini CLI still uses the user's project-name preference like other CLIs.
+    fileprivate var hasNoProjectFolder: Bool {
+        (source == "gemini" && termBundleId == "com.google.GeminiMacOS")
+            || source == "doubao-work"
     }
 
     public func headline(showProjectName: Bool) -> SessionHeadline {
-        if showProjectName && !isGeminiDesktopConversation {
+        if showProjectName && !hasNoProjectFolder {
             return SessionHeadline(
                 text: projectDisplayName,
                 kind: .project,

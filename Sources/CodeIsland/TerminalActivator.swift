@@ -102,6 +102,7 @@ struct TerminalActivator {
         // in a terminal, so it must fall through to terminal tab-matching instead
         // of raising — or launching — the IDE.
         "aiwork": "com.alipay.dtcoder.ide",
+        DoubaoWork.source: DoubaoWork.bundleID,
     ]
 
     /// The source's desktop app for a caller with no session to route, such as

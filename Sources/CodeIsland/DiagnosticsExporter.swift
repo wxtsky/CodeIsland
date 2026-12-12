@@ -142,6 +142,7 @@ struct DiagnosticsExporter {
                 "displayChoice": UserDefaults.standard.string(forKey: SettingsKey.displayChoice) ?? "auto",
                 "keepAwakeMode": UserDefaults.standard.string(forKey: SettingsKey.keepAwakeMode) ?? SettingsDefaults.keepAwakeMode,
                 "trackGeminiDesktop": UserDefaults.standard.bool(forKey: SettingsKey.trackGeminiDesktop),
+                "trackDoubaoWork": UserDefaults.standard.bool(forKey: SettingsKey.trackDoubaoWork),
             ],
             // Gemini Desktop and Warp's tab switching need it.
             "accessibilityTrusted": AXIsProcessTrusted(),

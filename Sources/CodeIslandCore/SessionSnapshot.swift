@@ -990,6 +990,7 @@ public struct SessionSnapshot: Equatable, Sendable {
         // DeepSeek Harness desktop: a session that carries the app's bundle id
         // shows the app's name instead of a terminal badge.
         "com.deepseek.dsh": "DeepSeek Harness",
+        "com.work.pc.doubao": "Doubao Work",
         "com.google.GeminiMacOS": "Gemini",
         "com.alipay.dtcoder.ide": "AiWork",
         // Xiaomi MiMo desktop — mainland and overseas ("AI") editions are

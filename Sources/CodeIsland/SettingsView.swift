@@ -984,13 +984,22 @@ private struct HooksPage: View {
             ClaudeDesktopCoworkSection(appState: appState)
             GeminiDesktopSettingsSection()
             Section(DoubaoWork.displayName) {
-                Toggle(l10n["doubao_work_tracking"], isOn: $trackDoubaoWork)
-                    .onChange(of: trackDoubaoWork) { _, _ in
-                        (NSApp.delegate as? AppDelegate)?.updateDoubaoWorkMonitor()
+                HStack(spacing: 8) {
+                    if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: DoubaoWork.bundleID) {
+                        Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
+                            .resizable()
+                            .frame(width: 20, height: 20)
                     }
-                Text(l10n["doubao_work_tracking_detail"])
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Toggle(l10n["doubao_work_tracking"], isOn: $trackDoubaoWork)
+                            .onChange(of: trackDoubaoWork) { _, _ in
+                                (NSApp.delegate as? AppDelegate)?.updateDoubaoWorkMonitor()
+                            }
+                        Text(l10n["doubao_work_tracking_detail"])
+                            .font(.system(size: 11))
+                            .foregroundStyle(.tertiary)
+                    }
+                }
             }
 
             Section(l10n["extra_config_dirs_title"]) {
@@ -1839,7 +1848,6 @@ private struct MascotsPage: View {
         ("MiMoBot", "mimo", "MiMo Code / Xiaomi MiMo", Color(red: 1.0, green: 0.41, blue: 0.0)),
         ("ClineBot", "cline", "Cline", Color(red: 0.00, green: 0.70, blue: 0.49)),
         ("AntiGravity", "google-antigravity", "Google Antigravity", Color(red: 0.424, green: 0.302, blue: 1.0)),
-        (DoubaoWork.displayName, DoubaoWork.source, DoubaoWork.displayName, Color(red: 0.64, green: 0.79, blue: 0.96)),
         ("AiWorkBot", "aiwork", "AiWork", Color(red: 0.12, green: 0.72, blue: 0.28)),
         ("AiWorkBot", "aiwork-cli", "AiWork CLI", Color(red: 0.12, green: 0.55, blue: 0.90)),
         ("DeepSeek", "dsh", "DeepSeek Harness", Color(red: 0.302, green: 0.42, blue: 0.996)),
