@@ -9,6 +9,30 @@ struct ProcessIdentity: Equatable {
     let startTime: Date?
 }
 
+/// Per-scan memo of process paths and arguments (see `ProcessTable.scanCache`).
+/// A process that execs, or a pid that a new process takes, while the scan
+/// runs keeps its first answer for the rest of that scan.
+final class ProcessScanCache: @unchecked Sendable {
+    private let lock = NSLock()
+    /// A present key holds the scan's answer, nil (no such process) included.
+    private var paths: [pid_t: String?] = [:]
+    private var arguments: [pid_t: [String]?] = [:]
+
+    func path(_ pid: pid_t, read: (pid_t) -> String?) -> String? {
+        if let cached = lock.withLock({ paths[pid] }) { return cached }
+        let value = read(pid)
+        lock.withLock { _ = paths.updateValue(value, forKey: pid) }
+        return value
+    }
+
+    func args(_ pid: pid_t, read: (pid_t) -> [String]?) -> [String]? {
+        if let cached = lock.withLock({ arguments[pid] }) { return cached }
+        let value = read(pid)
+        lock.withLock { _ = arguments.updateValue(value, forKey: pid) }
+        return value
+    }
+}
+
 /// Point reads of the local process table (libproc / sysctl), for session
 /// discovery and process liveness. Each is a syscall or two, callable from
 /// any thread; the whole-table scans built on them (`AgentProcessFinder`)
@@ -23,7 +47,23 @@ enum ProcessTable {
         return Array(pids.prefix(count)).filter { $0 > 0 }
     }
 
+    /// Memo for one discovery scan, bound with `withScanCache`. Every enabled
+    /// agent's scanner walks the whole process table, so without it one scan
+    /// reads the same process's path, and often its arguments, again for each
+    /// scanner. Inside the binding each is read once; outside it (liveness
+    /// checks, hook-time lookups) every read still goes to the kernel.
+    @TaskLocal static var scanCache: ProcessScanCache?
+
+    static func withScanCache<T>(_ body: () -> T) -> T {
+        $scanCache.withValue(ProcessScanCache()) { body() }
+    }
+
     static func executablePath(for pid: pid_t) -> String? {
+        guard let scanCache else { return readExecutablePath(pid) }
+        return scanCache.path(pid, read: readExecutablePath)
+    }
+
+    private static func readExecutablePath(_ pid: pid_t) -> String? {
         var pathBuffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
         let len = proc_pidpath(pid, &pathBuffer, UInt32(pathBuffer.count))
         guard len > 0 else { return nil }
@@ -53,6 +93,11 @@ enum ProcessTable {
 
     /// Get command-line arguments for a process via sysctl KERN_PROCARGS2.
     static func getProcessArgs(_ pid: pid_t) -> [String]? {
+        guard let scanCache else { return readProcessArgs(pid) }
+        return scanCache.args(pid, read: readProcessArgs)
+    }
+
+    private static func readProcessArgs(_ pid: pid_t) -> [String]? {
         var mib = [CTL_KERN, KERN_PROCARGS2, pid]
         var size = 0
         guard sysctl(&mib, 3, nil, &size, nil, 0) == 0, size > 0 else { return nil }
