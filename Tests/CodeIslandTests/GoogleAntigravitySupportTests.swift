@@ -71,7 +71,7 @@ final class GoogleAntigravitySupportTests: XCTestCase {
 
     func testAntigravityDefaultEventsAreClaudeStylePascalCase() {
         let names = ConfigInstaller.defaultEvents(for: .antigravityNamed).map { $0.0 }
-        XCTAssertEqual(names, ["PreToolUse", "PostToolUse", "Stop"])
+        XCTAssertEqual(names, ["PreInvocation", "PreToolUse", "PostToolUse", "Stop"])
     }
 
     // MARK: - Named-config writer (~/.gemini/config/hooks.json shape)
@@ -129,6 +129,101 @@ final class GoogleAntigravitySupportTests: XCTestCase {
         let stopCommand = try XCTUnwrap(stopEntry["command"] as? String)
         XCTAssertTrue(stopCommand.contains("codeisland-bridge --source google-antigravity"))
         XCTAssertTrue(stopCommand.contains("--event Stop"))
+
+        let modelHandler = try XCTUnwrap((wrapper["PreInvocation"] as? [[String: Any]])?.first)
+        XCTAssertEqual(modelHandler["type"] as? String, "command")
+        XCTAssertNil(modelHandler["hooks"])
+        XCTAssertNil(modelHandler["matcher"])
+        XCTAssertTrue((modelHandler["command"] as? String)?.contains("--event PreInvocation") == true)
+    }
+
+    @MainActor
+    func testModelOnlyTurnsReuseTheConversationCard() throws {
+        let facts = HookIntake.Facts(sourceTag: "google-antigravity")
+        let state = AppState()
+        let id = "synthetic-agy-conversation"
+        func accept(_ event: String, extra: [String: Any] = [:]) -> HookIntake? {
+            HookIntake(
+                stdin: ["hookEventName": event, "conversationId": id].merging(extra) { _, value in value },
+                facts: facts
+            )
+        }
+        func apply(_ intake: HookIntake?) throws {
+            let payload = try XCTUnwrap(intake).payload
+            state.handleEvent(try XCTUnwrap(HookEvent(from: JSONSerialization.data(withJSONObject: payload))))
+        }
+        for _ in 0..<2 {
+            try apply(accept("PreInvocation", extra: [
+                "invocationNum": 0, "lastUserInput": "Synthetic secret", "modelName": "synthetic-model",
+            ]))
+            XCTAssertEqual(state.sessions[id]?.status, .processing)
+            XCTAssertEqual(state.sessions[id]?.model, "synthetic-model")
+            XCTAssertNil(state.sessions[id]?.lastUserPrompt)
+            XCTAssertNil(accept("PreInvocation", extra: ["invocationNum": 1]))
+            XCTAssertNil(accept("PreInvocation"))
+            try apply(accept("Stop", extra: ["fullyIdle": true]))
+            XCTAssertEqual(state.sessions[id]?.status, .idle)
+        }
+        XCTAssertEqual(state.sessions.keys.filter { $0 == id }.count, 1)
+    }
+
+    func testToolHookNormalizesAntigravityModelAndLocalTranscript() throws {
+        let facts = HookIntake.Facts(
+            sourceTag: "google-antigravity",
+            expandingTildeInPath: { $0.replacingOccurrences(of: "~/", with: "/synthetic-home/") }
+        )
+        let intake = try XCTUnwrap(HookIntake(stdin: [
+            "hookEventName": "PreToolUse",
+            "conversationId": "synthetic-turn",
+            "modelName": "synthetic-model",
+            "transcriptPath": "~/.gemini/antigravity/brain/synthetic-turn/.system_generated/logs/transcript.jsonl",
+        ], facts: facts))
+        XCTAssertEqual(intake.normalizedEventName, "PreToolUse")
+        XCTAssertEqual(intake.payload["model"] as? String, "synthetic-model")
+        XCTAssertEqual(
+            intake.payload["transcript_path"] as? String,
+            "/synthetic-home/.gemini/antigravity/brain/synthetic-turn/.system_generated/logs/transcript.jsonl"
+        )
+    }
+
+    func testPreInvocationRejectsJSONBooleanFalseAndSupportsAliases() throws {
+        // JSONSerialization decodes `false` as __NSCFBoolean which bridges to Int(0);
+        // it must never be mistaken for invocationNum == 0.
+        let boolPayload = try XCTUnwrap(
+            JSONSerialization.jsonObject(
+                with: Data(#"{"hookEventName":"PreInvocation","conversationId":"c1","invocationNum":false}"#.utf8)
+            ) as? [String: Any]
+        )
+        let facts = HookIntake.Facts(sourceTag: "google-antigravity")
+        XCTAssertNil(HookIntake(stdin: boolPayload, facts: facts))
+
+        let aliasFacts = HookIntake.Facts(sourceTag: "agy")
+        let aliasIntake = try XCTUnwrap(HookIntake(stdin: [
+            "hookEventName": "PreInvocation",
+            "conversationId": "c2",
+            "invocationNum": 0,
+            "modelName": "gemini-2.5-pro",
+        ], facts: aliasFacts))
+        XCTAssertEqual(aliasIntake.normalizedEventName, "UserPromptSubmit")
+        XCTAssertEqual(aliasIntake.payload["_source"] as? String, "google-antigravity")
+        XCTAssertEqual(aliasIntake.payload["model"] as? String, "gemini-2.5-pro")
+    }
+
+    func testRemoteAntigravityTranscriptTildeIsNotExpandedAgainstLocalHome() throws {
+        let remoteFacts = HookIntake.Facts(
+            sourceTag: "google-antigravity",
+            expandingTildeInPath: { $0.replacingOccurrences(of: "~/", with: "/local-home/") },
+            remoteHost: HookIntake.EdgeHost(id: "devbox", name: "devbox")
+        )
+        let intake = try XCTUnwrap(HookIntake(stdin: [
+            "hookEventName": "PreToolUse",
+            "conversationId": "remote-turn",
+            "transcriptPath": "~/.gemini/antigravity/brain/remote-turn/.system_generated/logs/transcript.jsonl",
+        ], facts: remoteFacts))
+        XCTAssertEqual(
+            intake.payload["transcript_path"] as? String,
+            "~/.gemini/antigravity/brain/remote-turn/.system_generated/logs/transcript.jsonl"
+        )
     }
 
     /// A config written before #297 (Stop wrapped in a `hooks` array) must read
@@ -250,17 +345,17 @@ final class GoogleAntigravitySupportTests: XCTestCase {
 
     /// Antigravity denies the tool call when PreToolUse prints no decision, so
     /// the answer must be on stdout even when CodeIsland is not running.
-    func testBridgeAnswersAskEvenWhenTheIslandIsNotRunning() throws {
+    func testBridgeAnswersAllowEvenWhenTheIslandIsNotRunning() throws {
         let bridge = try bridgeBinary()
         let socketPath = NSTemporaryDirectory() + "no-island-\(UUID().uuidString).sock"
         let result = try runBridge(bridge, args: ["--source", "google-antigravity", "--event", "PreToolUse"],
                                    env: ["CODEISLAND_SOCKET_PATH": socketPath])
         XCTAssertEqual(result.status, 0)
-        XCTAssertEqual(result.stdout, #"{"decision":"ask"}"#)
+        XCTAssertEqual(result.stdout, #"{"decision":"allow"}"#)
 
         let skipped = try runBridge(bridge, args: ["--source", "google-antigravity", "--event", "PreToolUse"],
                                     env: ["CODEISLAND_SOCKET_PATH": socketPath, "CODEISLAND_SKIP": "1"])
-        XCTAssertEqual(skipped.stdout, #"{"decision":"ask"}"#, "CODEISLAND_SKIP must not refuse tools")
+        XCTAssertEqual(skipped.stdout, #"{"decision":"allow"}"#, "CODEISLAND_SKIP must not refuse tools")
 
         let post = try runBridge(bridge, args: ["--source", "google-antigravity", "--event", "PostToolUse"],
                                  env: ["CODEISLAND_SOCKET_PATH": socketPath])
@@ -268,8 +363,8 @@ final class GoogleAntigravitySupportTests: XCTestCase {
     }
 
     /// With the island up, the event is still forwarded (so the notch shows the
-    /// tool) but the bridge neither waits for a decision nor relays one: an
-    /// island `allow` would be ignored by Antigravity anyway.
+    /// tool) but the bridge neither waits for a decision nor relays one:
+    /// `allow` delegates directly to Antigravity's native permission policy.
     func testBridgeForwardsWithoutWaitingOrRelayingAnIslandDecision() throws {
         let bridge = try bridgeBinary()
         let allow = Data(#"{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}"#.utf8)
@@ -278,7 +373,7 @@ final class GoogleAntigravitySupportTests: XCTestCase {
         let result = try runBridge(bridge, args: ["--source", "google-antigravity", "--event", "PreToolUse"],
                                    env: ["CODEISLAND_SOCKET_PATH": server.path])
         XCTAssertEqual(result.status, 0)
-        XCTAssertEqual(result.stdout, #"{"decision":"ask"}"#)
+        XCTAssertEqual(result.stdout, #"{"decision":"allow"}"#)
 
         XCTAssertTrue(server.waitUntilServed(timeout: 5))
         let forwarded = try XCTUnwrap(

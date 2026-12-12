@@ -566,6 +566,8 @@ final class AppState {
     var antigravityStoreReads: [String: AntigravityStoreRead] = [:]
     @ObservationIgnored
     var antigravityStepReadsInFlight: Set<String> = []
+    @ObservationIgnored
+    var antigravityBackgroundPausedSessions: Set<String> = []
     /// The reads of the agents' own stores made for a known card, run off
     /// the main actor (see `SessionStoreReaders`). Inert in a test process;
     /// tests install their own.
@@ -776,7 +778,7 @@ final class AppState {
         return elapsed >= nativeTurnReadDelay ? .readTurnEnd : .wait
     }
 
-    private func cleanupIdleSessions() {
+    func cleanupIdleSessions() {
         // 1. Verify monitored PIDs are still alive (DispatchSource can silently miss exits)
         //    Also kill orphaned processes (ppid <= 1, terminal closed but process survived).
         let sweep = processMonitor.sweep()
@@ -816,20 +818,49 @@ final class AppState {
             && !session.isRemote
             && !key.hasPrefix(Self.coworkSessionPrefix)
             && !key.hasPrefix(GeminiDesktop.sessionPrefix) {
+            if antigravityOpenToolCalls[key]?.isEmpty == false,
+               antigravityStoreReads[key]?.lastState.isActive == true {
+                continue
+            }
             let elapsed = -session.lastActivity.timeIntervalSinceNow
             let threshold: TimeInterval
             switch session.status {
             case .waitingApproval, .waitingQuestion: threshold = 300
-            default: threshold = session.currentTool != nil ? 180 : 300
+            default:
+                if antigravityBackgroundPausedSessions.contains(key) {
+                    threshold = 600
+                } else {
+                    threshold = session.currentTool != nil ? 180 : 300
+                }
             }
             if elapsed > threshold {
                 sessions[key]?.status = .idle
                 sessions[key]?.currentTool = nil
                 sessions[key]?.toolDescription = nil
+                forgetAntigravityToolCalls(key)
             }
         }
         settleCoworkCards()
         checkAntigravityOpenToolCalls()
+
+        // 2a. Bounded safety ceiling for Antigravity cards paused on Stop(fullyIdle: false):
+        // if no follow-up hook arrives and the conversation DB is not confirming an active
+        // open tool call, settle back to idle after 600s even when a process monitor is active.
+        for key in antigravityBackgroundPausedSessions {
+            guard let session = sessions[key], session.status != .idle, !session.isRemote else {
+                antigravityBackgroundPausedSessions.remove(key)
+                continue
+            }
+            let confirmedLive = antigravityOpenToolCalls[key]?.isEmpty == false
+                && antigravityStoreReads[key]?.lastState.isActive == true
+            if confirmedLive { continue }
+            if -session.lastActivity.timeIntervalSinceNow > 600 {
+                sessions[key]?.status = .idle
+                sessions[key]?.currentTool = nil
+                sessions[key]?.toolDescription = nil
+                forgetAntigravityToolCalls(key)
+            }
+        }
 
         // 2b. Some CLIs keep their parent process alive across requests, so a missed Stop hook
         // can leave the UI stuck in bare "thinking" forever after an interrupt. If we've had no
@@ -838,7 +869,8 @@ final class AppState {
         for (key, session) in sessions
             where session.status == .processing
             && session.currentTool == nil
-            && session.toolDescription == nil {
+            && session.toolDescription == nil
+            && antigravityOpenToolCalls[key]?.isEmpty != false {
             let elapsed = -session.lastActivity.timeIntervalSinceNow
             // Daemon-backed agents settle on their own timeout whether or not we
             // hold a process monitor: their backend never exits, so a live PID
@@ -1196,6 +1228,7 @@ final class AppState {
         antigravityOpenToolCalls.removeValue(forKey: sessionId)
         antigravityPromptSteps.removeValue(forKey: sessionId)
         antigravityStoreReads.removeValue(forKey: sessionId)
+        antigravityBackgroundPausedSessions.remove(sessionId)
         subagentModelObservations.removeValue(forKey: sessionId)
         subagentModelReads.removeValue(forKey: sessionId)
         hermesStoreReads.removeValue(forKey: sessionId)
@@ -2184,7 +2217,13 @@ final class AppState {
 
         let reduction = reduceHookEvent(sessions: &sessions, event: event, maxHistory: maxHistory,
                                         replyCompletePlaceholder: L10n.shared["reply_complete_placeholder"])
-        noteAntigravityToolCall(event, normalizedEventName: normalizedEventName, sessionId: sessionId)
+        noteAntigravityToolCall(
+            event,
+            normalizedEventName: normalizedEventName,
+            sessionId: sessionId,
+            endedTurn: reduction.facts.endedTurn,
+            waitingOnBackgroundWork: reduction.facts.waitingOnBackgroundWork
+        )
         // Whose turn this was is read off the session as the event left it,
         // before the Cursor fold below can rebrand, fold or drop the card.
         let attentionSubject = AttentionSubject(sessions[sessionId])
@@ -2268,11 +2307,20 @@ final class AppState {
                     // Only the session's own Stop ends its turn. A subagent's
                     // (the StopFailure Claude Code sends in place of its
                     // SubagentStop) ends the subagent's: the parent goes on.
-                    let endedOwnTurn = normalizedEventName == "Stop" && event.agentId == nil
-                    sessions[sessionId]?.status = endedOwnTurn ? .idle : .processing
-                    sessions[sessionId]?.currentTool = nil
-                    sessions[sessionId]?.toolDescription = nil
-                    sessions[sessionId]?.nextStepQuestion = nil
+                    let endedOwnTurn = reduction.facts.endedTurn && event.agentId == nil
+                    if !endedOwnTurn && reduction.facts.waitingOnBackgroundWork {
+                        sessions[sessionId]?.status = .running
+                        if sessions[sessionId]?.currentTool == nil {
+                            sessions[sessionId]?.currentTool = AntigravityHookContract.backgroundTaskLabel
+                            sessions[sessionId]?.toolDescription = nil
+                        }
+                        sessions[sessionId]?.nextStepQuestion = nil
+                    } else {
+                        sessions[sessionId]?.status = endedOwnTurn ? .idle : .processing
+                        sessions[sessionId]?.currentTool = nil
+                        sessions[sessionId]?.toolDescription = nil
+                        sessions[sessionId]?.nextStepQuestion = nil
+                    }
                 }
                 showNextPending()
             }
@@ -3835,6 +3883,7 @@ final class AppState {
 
     func restoreSessions() {
         let persisted = SessionPersistence.load()
+        let excludedCwds = SettingsManager.shared.excludedHookCwdSubstrings
         let cutoff = Date().addingTimeInterval(-30 * 60) // 30 minutes
         // Two saved keys can now resolve to the same Desktop card. Prefer the
         // latest snapshot regardless of their order in the persisted file.
@@ -3854,6 +3903,7 @@ final class AppState {
             if restoredSessionId != p.sessionId {
                 log.debug("Restoring legacy Codex Desktop card under its canonical key")
             }
+            if let cwd = p.cwd, HookServer.cwdMatchesAnyPattern(cwd, patternsCSV: excludedCwds) { continue }
             var snapshot = SessionSnapshot(startTime: p.startTime)
             snapshot.cwd = p.cwd
             snapshot.source = source
@@ -3895,6 +3945,7 @@ final class AppState {
             snapshot.hooksFromAppServerDaemon = p.hooksFromAppServerDaemon ?? false
             snapshot.parentSessionId = p.parentSessionId
             snapshot.lastActivity = p.lastActivity
+            snapshot.idleSince = p.idleSince ?? p.lastActivity
             snapshot.transcriptPath = p.transcriptPath
             snapshot.recap = p.recap
             snapshot.reasoningEffort = p.reasoningEffort
@@ -4059,7 +4110,9 @@ final class AppState {
     /// Merge discovered sessions into current state (skip already-known ones)
     func integrateDiscovered(_ discovered: [DiscoveredSession]) {
         var didMutate = false
+        let excludedCwds = SettingsManager.shared.excludedHookCwdSubstrings
         for info in discovered {
+            if HookServer.cwdMatchesAnyPattern(info.cwd, patternsCSV: excludedCwds) { continue }
             guard shouldAdmitRemovedSession(
                 info.sessionId,
                 evidence: info.status.map { $0 == .idle ? .passive : .activeWork } ?? .passive,

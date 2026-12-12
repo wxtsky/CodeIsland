@@ -94,7 +94,20 @@ public struct SessionSnapshot: Equatable, Sendable {
         "doubao-work",
     ]
 
-    public var status: AgentStatus = .idle
+    public var status: AgentStatus = .idle {
+        didSet {
+            // Only a change between idle and not idle moves the clock: a second
+            // "idle" (an `idle_prompt` Notification, a cleanup pass) must not
+            // restart it, and neither refreshes or stales it through
+            // ``lastActivity``, which every hook bumps.
+            guard (oldValue == .idle) != (status == .idle) else { return }
+            idleSince = status == .idle ? Date() : nil
+        }
+    }
+    /// When the session last went idle; nil while it is not idle, and for a
+    /// session that has been idle since it was created (then ``lastActivity``
+    /// is the best answer there is).
+    public var idleSince: Date?
     public var currentTool: String? {
         didSet { if currentTool != oldValue { currentToolUseId = nil } }
     }
@@ -204,8 +217,8 @@ public struct SessionSnapshot: Equatable, Sendable {
     /// to a blank Terminal.app window.
     public var orcaWorktreeId: String?
     /// Claude Desktop's own id for a Code-tab session (`local_…`, from
-    /// CLAUDE_CODE_HOST_SESSION_ID) — what its `claude://code/continue` link
-    /// takes to open that exact session instead of just raising the app.
+    /// CLAUDE_CODE_HOST_SESSION_ID) — what its `claude://claude.ai/epitaxy/<id>`
+    /// link takes to open that exact session instead of just raising the app.
     public var claudeDesktopSessionId: String?
     public var cliPid: pid_t?            // CLI process PID (from bridge _ppid); this Mac's sessions only
     public var cliStartTime: Date?       // Start time of the tracked CLI PID (guards PID reuse)
@@ -1760,19 +1773,25 @@ private func applyHookEvent(
             effects.append(.removeSession(sessionId: sessionId))
             return effects
         }
-        // Detect ESC/Ctrl+C interruption
+        // Detect ESC/Ctrl+C or explicit Antigravity cancellation interruption
+        let stopSource = sessions[sessionId]?.source ?? (event.rawJSON["_source"] as? String)
         let stopReason = event.rawJSON["stop_reason"] as? String ?? ""
         let wasInterrupted = (stopReason == "user" || stopReason == "interrupted")
             || HermesHookPayload.endsInterruptedTurn(event)
+            || AntigravityHookContract.stopWasInterrupted(event, sessionSource: stopSource)
+        let waitingOnBackgroundWork = !wasInterrupted
+            && facts.turnError == nil
+            && AntigravityHookContract.stopWaitsOnBackgroundWork(event, sessionSource: stopSource)
         let hasActiveSubagents = sessions[sessionId]?.subagents.values.contains {
             $0.status != .idle
         } == true
+        let keepsTurnActive = hasActiveSubagents || waitingOnBackgroundWork
         // Separate-mode Cursor Tasks have no agent_id, so merge later must see
         // this id as closed — otherwise a still-live IDE `_ppid` resuscitates them.
         // Only self-tombstone foldable Task cards (transcript parent ≠ session id),
         // never the parent chat — that would suppress late Permission UI and wipe
         // the IDE `_ppid` monitor after a normal turn Stop.
-        if !hasActiveSubagents,
+        if !keepsTurnActive,
            let source = sessions[sessionId]?.source,
            source == "cursor" || source == "cursor-cli",
            CursorSessionFolding.foldTarget(
@@ -1805,7 +1824,8 @@ private func applyHookEvent(
             if !alreadyShown {
                 sessions[sessionId]?.addRecentMessage(ChatMessage(isUser: false, text: msg))
             }
-        } else if sessions[sessionId]?.lastAssistantMessage == nil,
+        } else if !keepsTurnActive,
+                  sessions[sessionId]?.lastAssistantMessage == nil,
                   sessions[sessionId]?.recentMessages.last?.isUser == true {
             // No reply content from hook (e.g. CodeBuddy) -- add placeholder
             sessions[sessionId]?.addRecentMessage(ChatMessage(isUser: false, text: replyCompletePlaceholder))
@@ -1819,13 +1839,18 @@ private func applyHookEvent(
             }
         }
 
-        // Parent chat Stop while folded Tasks are still working — keep the card
-        // active and do not pop a premature completion (same as AfterAgentResponse).
-        if hasActiveSubagents {
+        // Parent chat Stop while folded Tasks or background commands are still
+        // working — keep the card active and do not pop a premature completion.
+        if keepsTurnActive {
+            if waitingOnBackgroundWork {
+                facts.waitingOnBackgroundWork = true
+            }
             if !isWaiting {
                 sessions[sessionId]?.status = .running
                 if sessions[sessionId]?.currentTool == nil {
-                    sessions[sessionId]?.currentTool = "Agent"
+                    sessions[sessionId]?.currentTool = hasActiveSubagents
+                        ? "Agent"
+                        : AntigravityHookContract.backgroundTaskLabel
                 }
             }
             // Do not latch `interrupted` onto a still-active parent+Task card.
@@ -1969,6 +1994,14 @@ private func applyHookEvent(
                 // One that ended on a question in Claude Desktop's next-step
                 // box still waits on its answer (#418).
                 if sessions[sessionId]?.waitsOnNextStepQuestion != true {
+                    // A session that has been idle since creation/restore has
+                    // idleSince == nil; freeze it at the pre-notification
+                    // lastActivity before the reducer bumps lastActivity below.
+                    if let snapshot = sessions[sessionId],
+                       snapshot.status == .idle,
+                       snapshot.idleSince == nil {
+                        sessions[sessionId]?.idleSince = snapshot.lastActivity
+                    }
                     sessions[sessionId]?.status = .idle
                 }
             default:

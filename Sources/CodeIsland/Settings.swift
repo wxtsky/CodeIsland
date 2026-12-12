@@ -31,6 +31,8 @@ enum SettingsKey {
     // General - Behavior
     static let hideInFullscreen = "hideInFullscreen"
     static let hideWhenNoSession = "hideWhenNoSession"
+    static let autoHideScope = "autoHideScope"             // AutoHideScope raw value
+    static let autoHideIdleMinutes = "autoHideIdleMinutes" // 0 = until the session ends
     static let smartSuppress = "smartSuppress"
     static let permissionOnlyMode = "permissionOnlyMode"  // the island opens by itself only for a decision
     static let collapseOnMouseLeave = "collapseOnMouseLeave"
@@ -188,6 +190,8 @@ struct SettingsDefaults {
     static let panelHorizontalOffset = 0.0
     static let hideInFullscreen = true
     static let hideWhenNoSession = false
+    static let autoHideScope = AutoHideScope.default.rawValue
+    static let autoHideIdleMinutes = 0
     static let smartSuppress = true
     static let permissionOnlyMode = false
     static let collapseOnMouseLeave = true
@@ -304,6 +308,8 @@ class SettingsManager {
             SettingsKey.panelHorizontalOffset: SettingsDefaults.panelHorizontalOffset,
             SettingsKey.hideInFullscreen: SettingsDefaults.hideInFullscreen,
             SettingsKey.hideWhenNoSession: SettingsDefaults.hideWhenNoSession,
+            SettingsKey.autoHideScope: SettingsDefaults.autoHideScope,
+            SettingsKey.autoHideIdleMinutes: SettingsDefaults.autoHideIdleMinutes,
             SettingsKey.smartSuppress: SettingsDefaults.smartSuppress,
             SettingsKey.permissionOnlyMode: SettingsDefaults.permissionOnlyMode,
             SettingsKey.collapseOnMouseLeave: SettingsDefaults.collapseOnMouseLeave,
@@ -437,6 +443,16 @@ class SettingsManager {
     var hideWhenNoSession: Bool {
         get { defaults.bool(forKey: SettingsKey.hideWhenNoSession) }
         set { defaults.set(newValue, forKey: SettingsKey.hideWhenNoSession) }
+    }
+
+    var autoHideScope: AutoHideScope {
+        get { AutoHideScope(stored: defaults.string(forKey: SettingsKey.autoHideScope)) }
+        set { defaults.set(newValue.rawValue, forKey: SettingsKey.autoHideScope) }
+    }
+
+    var autoHideIdleMinutes: Int {
+        get { defaults.integer(forKey: SettingsKey.autoHideIdleMinutes) }
+        set { defaults.set(newValue, forKey: SettingsKey.autoHideIdleMinutes) }
     }
 
     var smartSuppress: Bool {

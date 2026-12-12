@@ -189,6 +189,9 @@ public enum AttentionPolicy {
         // server, a background run: its card follows along, but a bot
         // answering on Telegram isn't news at the desk (#364).
         guard !facts.heldElsewhere else { return AttentionIntents() }
+        // Antigravity emits Stop with `fullyIdle: false` when ending a turn to
+        // wait on a running background command — keep it quiet until done.
+        guard !facts.waitingOnBackgroundWork else { return AttentionIntents() }
 
         // A prompt the agent put to the user in its own terminal and only
         // reports (Kimi Code's PermissionRequest): the wait it opens rings
@@ -358,6 +361,9 @@ public struct HookEventFacts: Equatable, Sendable {
     /// own terminal (Kimi Code's PermissionRequest,
     /// `DisplayOnlyWait.reportsPrompt`): the island holds nothing to answer.
     public var askedElsewhere: Bool
+    /// The Stop hook only paused for background work (`fullyIdle: false` or
+    /// truncation recovery), so the turn is still waiting rather than done.
+    public var waitingOnBackgroundWork: Bool
 
     public init(
         rawEventName: String,
@@ -368,7 +374,8 @@ public struct HookEventFacts: Equatable, Sendable {
         turnError: PushSessionError? = nil,
         subagentTurn: Bool = false,
         endedTurnAsking: Bool = false,
-        askedElsewhere: Bool = false
+        askedElsewhere: Bool = false,
+        waitingOnBackgroundWork: Bool = false
     ) {
         self.rawEventName = rawEventName
         self.eventName = eventName ?? EventNormalizer.normalize(rawEventName)
@@ -379,6 +386,7 @@ public struct HookEventFacts: Equatable, Sendable {
         self.subagentTurn = subagentTurn
         self.endedTurnAsking = endedTurnAsking
         self.askedElsewhere = askedElsewhere
+        self.waitingOnBackgroundWork = waitingOnBackgroundWork
     }
 
     /// What the event says about itself, before the reducer has applied it.

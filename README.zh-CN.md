@@ -317,7 +317,11 @@ dsh plugin --profile desktop add github:cdxiaodong/dsh-island
 
 Antigravity 的应用、Antigravity IDE 和 `agy` CLI 都读取 `~/.gemini/config/hooks.json`，装一次三者都能用。
 
+Antigravity 开始调用模型时，岛上会显示任务运行中，纯文字回复也适用。已经安装过 Hook 的用户可在 **设置 → Hooks → 重新安装 Hooks** 中加入这个回合开始事件。
+
 Antigravity 的 `PreToolUse` hook 只能拒绝工具调用、不能批准，所以刘海对 Antigravity 只做**观察**：显示正在运行的工具，每一次决定都交还给 Antigravity 自己的权限弹窗，你设置的授权和「始终允许」照常生效。
+
+若 Antigravity 使用独立配置，请在 **设置 → Hooks → 额外配置目录 → Google Antigravity** 中添加它的 `GEMINI_HOME`。T3 Code 的 Antigravity 各实例使用各自的配置目录。请选择包含 `antigravity-acp` 的实例根目录，CodeIsland 会把 Hook 写入该目录下的 `config/hooks.json`。全局 Hook 配置非空时，T3 Code 会停用该实例的 Antigravity 标题与提交消息生成，可以改用其他提供方。
 
 </details>
 

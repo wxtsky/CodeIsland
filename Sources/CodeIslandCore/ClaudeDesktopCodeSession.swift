@@ -23,12 +23,14 @@ public enum ClaudeDesktopCodeSession {
         }
     }
 
-    /// `claude://code/continue?session=<id>` — Claude Desktop routes this to
-    /// that session's screen; its own Dock menu and Spotlight entries use the
-    /// same link. Nil for anything that is not a well-formed host id, so a
-    /// click never opens a guessed URL.
+    /// `claude://claude.ai/epitaxy/<id>` — Claude Desktop routes this to that
+    /// session's screen; it is the link Claude Desktop uses for its own
+    /// sessions. Claude Desktop 18.19841 no longer routes the older
+    /// `claude://code/continue?session=<id>`: it only raises the app. Nil for
+    /// anything that is not a well-formed host id, so a click never opens a
+    /// guessed URL.
     public static func deepLinkURL(hostSessionId: String) -> URL? {
         guard isValidHostSessionId(hostSessionId) else { return nil }
-        return URL(string: "claude://code/continue?session=\(hostSessionId)")
+        return URL(string: "claude://claude.ai/epitaxy/\(hostSessionId)")
     }
 }
