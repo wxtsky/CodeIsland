@@ -105,7 +105,7 @@ public struct SessionSnapshot: Equatable, Sendable {
     /// When the session last went idle; nil while it is not idle, and for a
     /// session that has been idle since it was created (then ``lastActivity``
     /// is the best answer there is).
-    public internal(set) var idleSince: Date?
+    public var idleSince: Date?
     public var currentTool: String? {
         didSet { if currentTool != oldValue { currentToolUseId = nil } }
     }
@@ -1978,6 +1978,14 @@ private func applyHookEvent(
                 // One that ended on a question in Claude Desktop's next-step
                 // box still waits on its answer (#418).
                 if sessions[sessionId]?.waitsOnNextStepQuestion != true {
+                    // A session that has been idle since creation/restore has
+                    // idleSince == nil; freeze it at the pre-notification
+                    // lastActivity before the reducer bumps lastActivity below.
+                    if let snapshot = sessions[sessionId],
+                       snapshot.status == .idle,
+                       snapshot.idleSince == nil {
+                        sessions[sessionId]?.idleSince = snapshot.lastActivity
+                    }
                     sessions[sessionId]?.status = .idle
                 }
             default:

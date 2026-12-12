@@ -3891,6 +3891,7 @@ final class AppState {
             snapshot.hooksFromAppServerDaemon = p.hooksFromAppServerDaemon ?? false
             snapshot.parentSessionId = p.parentSessionId
             snapshot.lastActivity = p.lastActivity
+            snapshot.idleSince = p.idleSince ?? p.lastActivity
             snapshot.transcriptPath = p.transcriptPath
             snapshot.recap = p.recap
             snapshot.reasoningEffort = p.reasoningEffort

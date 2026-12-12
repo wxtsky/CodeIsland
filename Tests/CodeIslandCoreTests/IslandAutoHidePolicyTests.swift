@@ -79,13 +79,13 @@ final class IslandAutoHidePolicyTests: XCTestCase {
 
     /// Cleanup settles a silent session to idle without touching `lastActivity`,
     /// so a session whose last hook came 6 minutes ago has only just gone idle.
-    func testASessionSettledToIdleByCleanupStartsItsTimeoutThen() {
+    func testASessionSettledToIdleByCleanupStartsItsTimeoutThen() throws {
         var settled = session(.running, idleFor: 6 * 60)   // last hook 6 min ago
         let before = Date()
         settled.status = .idle                              // what cleanupIdleSessions does
         let after = Date()
 
-        let since = try! XCTUnwrap(settled.idleSince)
+        let since = try XCTUnwrap(settled.idleSince)
         XCTAssertTrue(since >= before && since <= after)
         XCTAssertFalse(
             IslandAutoHidePolicy.shouldHide(
@@ -115,7 +115,7 @@ final class IslandAutoHidePolicyTests: XCTestCase {
                 now: now.addingTimeInterval(61)))
     }
 
-    func testIdleSinceFollowsTheStatus() {
+    func testIdleSinceFollowsTheStatus() throws {
         var s = session(.idle)
         XCTAssertNil(s.idleSince, "idle since creation has no entry time; lastActivity stands in")
 
@@ -126,7 +126,7 @@ final class IslandAutoHidePolicyTests: XCTestCase {
 
         let before = Date()
         s.status = .idle
-        let first = try! XCTUnwrap(s.idleSince)
+        let first = try XCTUnwrap(s.idleSince)
         XCTAssertGreaterThanOrEqual(first, before)
 
         s.status = .idle
@@ -140,5 +140,31 @@ final class IslandAutoHidePolicyTests: XCTestCase {
         var newer = session(.idle); newer.idleSince = now.addingTimeInterval(-60)
         let deadline = try XCTUnwrap(IslandAutoHidePolicy.idleDeadline(idleTimeoutMinutes: 10, sessions: [older, newer]))
         XCTAssertEqual(deadline, now.addingTimeInterval(-60 + 600))
+    }
+
+    func testIdlePromptAfterSessionStartDoesNotPostponeHiding() throws {
+        var sessions: [String: SessionSnapshot] = [:]
+        let startEvent = try XCTUnwrap(HookEvent(json: [
+            "hook_event_name": "SessionStart",
+            "session_id": "fresh-idle",
+            "_source": "claude",
+            "cwd": "/tmp/project",
+        ]))
+        _ = reduceHookEvent(sessions: &sessions, event: startEvent, maxHistory: 20)
+        let createdAt = Date().addingTimeInterval(-9 * 60)
+        sessions["fresh-idle"]?.lastActivity = createdAt
+
+        let idlePrompt = try XCTUnwrap(HookEvent(json: [
+            "hook_event_name": "Notification",
+            "notification_type": "idle_prompt",
+            "session_id": "fresh-idle",
+            "_source": "claude",
+        ]))
+        _ = reduceHookEvent(sessions: &sessions, event: idlePrompt, maxHistory: 20)
+
+        let card = try XCTUnwrap(sessions["fresh-idle"])
+        XCTAssertEqual(card.status, .idle)
+        XCTAssertEqual(card.idleSince, createdAt, "idle_prompt must lock the original idle start before bumping lastActivity")
+        XCTAssertGreaterThan(card.lastActivity, createdAt)
     }
 }

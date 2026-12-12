@@ -306,6 +306,7 @@ class PanelWindowController: NSObject, NSWindowDelegate {
     private var isSessionObservationArmed = false
     private var fullscreenHide = PanelFullscreenHide()
     private var settingsObservers: [NSObjectProtocol] = []
+    private var workspaceObservers: [NSObjectProtocol] = []
     private var globalClickMonitor: Any?
     private var lastChosenScreenSignature = ""
     private var isAnimatingScreenHop = false
@@ -437,7 +438,7 @@ class PanelWindowController: NSObject, NSWindowDelegate {
         }
 
         // Frontmost app change
-        NSWorkspace.shared.notificationCenter.addObserver(
+        let activateObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification,
             object: nil,
             queue: .main
@@ -448,6 +449,20 @@ class PanelWindowController: NSObject, NSWindowDelegate {
                 if !self.fullscreenHide.isLatched { self.updateVisibility() }
             }
         }
+        workspaceObservers.append(activateObserver)
+
+        // System wake: CFRunLoopTimer pauses during sleep, so re-evaluate
+        // idle auto-hide deadlines immediately on wake.
+        let wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.updateVisibility()
+            }
+        }
+        workspaceObservers.append(wakeObserver)
 
         // Observe session changes via @Observable tracking
         armSessionObservation()
@@ -790,6 +805,9 @@ class PanelWindowController: NSObject, NSWindowDelegate {
     private func updateVisibility() {
         guard let panel = panel else { return }
         let settings = SettingsManager.shared
+        autoHideTimer?.invalidate()
+        autoHideTimer = nil
+
         // A shortcut's reveal lasts while the island stays open.
         if !appState.surface.isExpanded { fullscreenHide.islandCollapsed() }
         if fullscreenHide.hidesIsland(hideInFullscreen: settings.hideInFullscreen) {
@@ -798,15 +816,17 @@ class PanelWindowController: NSObject, NSWindowDelegate {
             return
         }
 
-        autoHideTimer?.invalidate()
-        autoHideTimer = nil
         if settings.hideWhenNoSession {
             let sessions = appState.sessions.values
             let scope = settings.autoHideScope
             let idleMinutes = settings.autoHideIdleMinutes
-            if IslandAutoHidePolicy.shouldHide(
+            // Don't pull the panel out from under the user while they have it
+            // open in "no session is left" mode; collapsing re-runs this check.
+            let deferForOpenPanel = scope == .anySession && appState.surface.isExpanded && !sessions.isEmpty
+            if !deferForOpenPanel,
+               IslandAutoHidePolicy.shouldHide(
                 scope: scope, idleTimeoutMinutes: idleMinutes, sessions: sessions, now: Date()
-            ) {
+               ) {
                 panel.orderOut(nil)
                 MascotAnimationGate.shared.setPanelVisible(false)
                 return
@@ -814,6 +834,7 @@ class PanelWindowController: NSObject, NSWindowDelegate {
             // Idle sessions keep the island up until their timeout; nothing
             // else would re-run this check when it runs out.
             if scope == .anySession,
+               !deferForOpenPanel,
                let deadline = IslandAutoHidePolicy.idleDeadline(
                    idleTimeoutMinutes: idleMinutes, sessions: sessions) {
                 let timer = Timer(fire: deadline, interval: 0, repeats: false) { [weak self] _ in
@@ -950,8 +971,12 @@ class PanelWindowController: NSObject, NSWindowDelegate {
     deinit {
         autoScreenPoller?.invalidate()
         fullscreenPoller?.invalidate()
+        autoHideTimer?.invalidate()
         for observer in settingsObservers {
             NotificationCenter.default.removeObserver(observer)
+        }
+        for observer in workspaceObservers {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
         }
         if let monitor = globalClickMonitor {
             NSEvent.removeMonitor(monitor)
