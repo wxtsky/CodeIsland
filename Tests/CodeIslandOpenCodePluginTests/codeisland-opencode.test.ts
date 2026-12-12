@@ -403,6 +403,31 @@ describe("OpenCode 2 runtime round-trips", () => {
       session_title: "Adopted 2.4 run",
     });
   });
+
+  test("archived session clears lookup cache so an unarchived session can re-adopt its cwd", async () => {
+    const sent: any[] = [];
+    const lookups: string[] = [];
+    const handle = createV2Runtime({
+      base,
+      send: async (payload: unknown) => { sent.push(payload); return true; },
+      ask: async () => null,
+      replyPermission: async () => {},
+      replyForm: async () => true,
+      cancelForm: async () => true,
+      canAnswerForms: () => true,
+      lookupSession: async (id: string) => {
+        lookups.push(id);
+        return { data: { id, location: { directory: "/p/reopen" }, title: "Reopened" } };
+      },
+    });
+    await handle(ev("session.execution.started", { sessionID: "ses_reopen" }));
+    await handle(ev("session.archived", { sessionID: "ses_reopen" }));
+    // Archiving an unknown session should not trigger a lookup either.
+    await handle(ev("session.archived", { sessionID: "ses_never_seen" }));
+    await handle(ev("session.execution.started", { sessionID: "ses_reopen" }));
+    expect(lookups).toEqual(["ses_reopen", "ses_reopen"]);
+    expect(sent[sent.length - 1]).toMatchObject({ hook_event_name: "UserPromptSubmit", cwd: "/p/reopen" });
+  });
 });
 
 describe("OpenCode 2 server placement", () => {

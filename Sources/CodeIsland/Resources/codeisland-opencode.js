@@ -432,7 +432,11 @@ export function createV2Runtime({ base, send, ask, replyPermission, replyForm, c
 
   async function adoptUnknownSession(event) {
     const id = v2EventSessionId(event);
-    if (!id || !lookupSession || event.type === "session.created" || map.knows(id) || lookedUp.has(id)) return;
+    if (!id || !lookupSession
+        || event.type === "session.created"
+        || event.type === "session.deleted"
+        || event.type === "session.archived"
+        || map.knows(id) || lookedUp.has(id)) return;
     lookedUp.add(id);
     try {
       const result = await lookupSession(id);
@@ -456,6 +460,10 @@ export function createV2Runtime({ base, send, ask, replyPermission, replyForm, c
     if (!claimV2Event(event?.id)) return;
     await adoptUnknownSession(event);
     const mapped = map(event);
+    if (event?.type === "session.deleted" || event?.type === "session.archived") {
+      const id = v2EventSessionId(event);
+      if (id) lookedUp.delete(id);
+    }
     if (!mapped) return;
 
     if (mapped.hook_event_name === "PermissionRequest" && mapped._opencode_form) {
