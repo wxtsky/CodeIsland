@@ -1368,7 +1368,7 @@ private struct CLIStatusRow: View {
                         Text(l10n["not_detected"])
                             .font(.system(size: 11))
                             .foregroundStyle(.tertiary)
-                    } else if installed {
+                    } else if installed && FileManager.default.fileExists(atPath: fullPath) {
                         HStack(spacing: 2) {
                             Text(configPath)
                                 .font(.system(size: 11, design: .monospaced))

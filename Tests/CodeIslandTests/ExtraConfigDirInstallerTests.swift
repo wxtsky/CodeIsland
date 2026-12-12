@@ -64,8 +64,27 @@ final class ExtraConfigDirInstallerTests: XCTestCase {
         XCTAssertFalse(fm.fileExists(atPath: primary))
     }
 
+    func testAntigravityInspectionMatchesMarkersAndRejectsBareConfigDir() throws {
+        let acpRoot = try makeRoot("agy-acp", dirs: ["antigravity-acp"])
+        XCTAssertEqual(ExtraConfigDirs.inspect(path: acpRoot, cli: .antigravity), .ready)
+
+        let hooksRoot = try makeRoot("agy-hooks", dirs: ["config"])
+        XCTAssertEqual(
+            ExtraConfigDirs.inspect(path: hooksRoot, cli: .antigravity),
+            .unrecognized,
+            "a bare config/ folder without hooks.json is not an Antigravity profile"
+        )
+        XCTAssertTrue(fm.createFile(atPath: hooksRoot + "/config/hooks.json", contents: Data("{}".utf8)))
+        XCTAssertEqual(ExtraConfigDirs.inspect(path: hooksRoot, cli: .antigravity), .ready)
+    }
+
     func testExtraRootReusesTheBuiltInEntryReRootedAtTheDirectory() throws {
-        for (cli, file) in [(ConfigDirCLI.claude, "settings.json"), (.codex, "hooks.json"), (.grok, "hooks/codeisland.json")] {
+        for (cli, file) in [
+            (ConfigDirCLI.claude, "settings.json"),
+            (.codex, "hooks.json"),
+            (.grok, "hooks/codeisland.json"),
+            (.antigravity, "config/hooks.json"),
+        ] {
             let config = try XCTUnwrap(ConfigInstaller.extraConfigDirCLI(for: ExtraConfigDir(cli: cli, path: "/acct/\(cli)")))
             let builtIn = try XCTUnwrap(ConfigInstaller.allCLIs.first { $0.source == cli.source })
             XCTAssertEqual(config.source, cli.source, "events report as the ordinary \(cli) source")
