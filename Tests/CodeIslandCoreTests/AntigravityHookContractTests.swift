@@ -49,4 +49,74 @@ final class AntigravityHookContractTests: XCTestCase {
         XCTAssertNil(AntigravityHookContract.hookStdout(source: nil, eventName: "PreToolUse"))
         XCTAssertNil(AntigravityHookContract.hookStdout(source: "google-antigravity", eventName: nil))
     }
+
+    func testStopBackgroundDetectionRespectsFullyIdleAndTerminationReasons() throws {
+        func makeStop(_ payload: [String: Any]) throws -> HookEvent {
+            var full = payload
+            full["hook_event_name"] = "Stop"
+            full["session_id"] = "agy-stop"
+            let data = try JSONSerialization.data(withJSONObject: full)
+            return try XCTUnwrap(HookEvent(from: data))
+        }
+
+        XCTAssertTrue(AntigravityHookContract.stopWaitsOnBackgroundWork(try makeStop([
+            "fullyIdle": false,
+            "terminationReason": "NO_TOOL_CALL",
+            "error": "",
+        ])))
+        XCTAssertTrue(AntigravityHookContract.stopWaitsOnBackgroundWork(try makeStop([
+            "fullyIdle": false,
+        ])))
+        XCTAssertTrue(AntigravityHookContract.stopWaitsOnBackgroundWork(try makeStop([
+            "fully_idle": false,
+        ])))
+        XCTAssertTrue(AntigravityHookContract.stopWaitsOnBackgroundWork(try makeStop([
+            "is_truncation_recovery": true,
+        ])))
+
+        XCTAssertFalse(AntigravityHookContract.stopWaitsOnBackgroundWork(try makeStop([
+            "fullyIdle": true,
+            "terminationReason": "NO_TOOL_CALL",
+            "error": "",
+        ])))
+        XCTAssertFalse(AntigravityHookContract.stopWaitsOnBackgroundWork(try makeStop([
+            "fullyIdle": false,
+            "terminationReason": "USER_CANCELED",
+            "error": "",
+        ])))
+        XCTAssertTrue(AntigravityHookContract.stopWasInterrupted(try makeStop([
+            "fullyIdle": false,
+            "terminationReason": "USER_CANCELED",
+        ])))
+        XCTAssertFalse(AntigravityHookContract.stopWaitsOnBackgroundWork(try makeStop([
+            "fullyIdle": false,
+            "terminationReason": "ERROR",
+            "error": "",
+        ])))
+        XCTAssertFalse(AntigravityHookContract.stopWaitsOnBackgroundWork(try makeStop([
+            "fullyIdle": false,
+            "terminationReason": "NO_TOOL_CALL",
+            "error": "boom",
+        ])))
+        XCTAssertFalse(AntigravityHookContract.stopWaitsOnBackgroundWork(try makeStop([
+            "fullyIdle": false,
+            "terminationReason": "MAX_INVOCATIONS",
+        ])))
+        XCTAssertFalse(AntigravityHookContract.stopWaitsOnBackgroundWork(try makeStop([
+            "is_truncation_recovery": true,
+            "terminationReason": "USER_CANCELED",
+        ])), "cancellation must take precedence over truncation recovery")
+        XCTAssertFalse(AntigravityHookContract.stopWaitsOnBackgroundWork(try makeStop([
+            "is_truncation_recovery": true,
+            "error": "boom",
+        ])), "errors must take precedence over truncation recovery")
+        XCTAssertFalse(AntigravityHookContract.stopWaitsOnBackgroundWork(try makeStop([
+            "is_truncation_recovery": true,
+            "fullyIdle": true,
+        ])), "fullyIdle=true must take precedence over truncation recovery")
+        XCTAssertFalse(AntigravityHookContract.stopWaitsOnBackgroundWork(try makeStop([
+            "_source": "claude",
+            "fullyIdle": false,
+        ])), "non-Antigravity sources must not use Antigravity background stop detection")
+    }
 }

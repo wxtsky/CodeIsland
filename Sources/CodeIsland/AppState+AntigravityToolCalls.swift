@@ -14,6 +14,7 @@ struct AntigravityStoreRead: Equatable {
     var stamp: AntigravityStepReader.Stamp
     var lastActivity: Date
     var openSteps: Set<Int>
+    var lastState: AntigravityToolCallStore.State
 }
 
 /// Google Antigravity's tool calls that no hook ever closes.
@@ -35,9 +36,16 @@ extension AppState {
     nonisolated static let antigravityToolCallSettleTime: TimeInterval = 3
 
     /// Keep the calls `PreToolUse` opened until a hook closes them.
-    func noteAntigravityToolCall(_ event: HookEvent, normalizedEventName: String, sessionId: String) {
+    func noteAntigravityToolCall(
+        _ event: HookEvent,
+        normalizedEventName: String,
+        sessionId: String,
+        endedTurn: Bool = true,
+        waitingOnBackgroundWork: Bool = false
+    ) {
         switch normalizedEventName {
         case "PreToolUse":
+            antigravityBackgroundPausedSessions.remove(sessionId)
             guard let step = Self.antigravityStepIndex(of: event),
                   let session = sessions[sessionId],
                   Self.isAntigravityCard(session) else { return }
@@ -46,6 +54,7 @@ extension AppState {
                 description: event.toolDescription
             )
         case "PostToolUse", "PostToolUseFailure":
+            antigravityBackgroundPausedSessions.remove(sessionId)
             guard let step = Self.antigravityStepIndex(of: event),
                   antigravityOpenToolCalls[sessionId]?.removeValue(forKey: step) != nil else { return }
             if antigravityOpenToolCalls[sessionId]?.isEmpty == true {
@@ -55,8 +64,25 @@ extension AppState {
             if antigravityPromptSteps[sessionId] == step {
                 antigravityPromptSteps.removeValue(forKey: sessionId)
             }
-        case "Stop", "SessionStart", "SessionEnd", "UserPromptSubmit":
+        case "SessionStart", "SessionEnd", "UserPromptSubmit":
             forgetAntigravityToolCalls(sessionId)
+        case "Stop":
+            if endedTurn {
+                forgetAntigravityToolCalls(sessionId)
+            } else {
+                if waitingOnBackgroundWork {
+                    antigravityBackgroundPausedSessions.insert(sessionId)
+                }
+                if sessions[sessionId]?.status == .running,
+                   sessions[sessionId]?.currentTool == nil
+                       || sessions[sessionId]?.currentTool == AntigravityHookContract.backgroundTaskLabel,
+                   let openCall = antigravityOpenToolCalls[sessionId]?
+                       .sorted(by: { $0.key > $1.key })
+                       .first(where: { $0.value.tool != nil })?.value {
+                    sessions[sessionId]?.currentTool = openCall.tool
+                    sessions[sessionId]?.toolDescription = openCall.description
+                }
+            }
         default:
             break
         }
@@ -73,6 +99,8 @@ extension AppState {
         case "PreToolUse", "PostToolUse", "PostToolUseFailure":
             guard let step = Self.antigravityStepIndex(of: event) else { return false }
             return step != prompt
+        case "Stop":
+            return AntigravityHookContract.stopWaitsOnBackgroundWork(event)
         default:
             return false
         }
@@ -129,13 +157,20 @@ extension AppState {
                 guard let steps,
                       self.sessions[sessionId]?.lastActivity == lastActivity,
                       self.antigravityOpenToolCalls[sessionId] == openCalls else { return }
-                self.antigravityStoreReads[sessionId] = stamp.map {
-                    AntigravityStoreRead(stamp: $0, lastActivity: lastActivity, openSteps: openSteps)
-                }
-                self.applyAntigravityToolCallState(
-                    AntigravityToolCallStore.state(openSteps: openSteps, steps: steps),
-                    sessionId: sessionId
+                let state = AntigravityToolCallStore.state(
+                    openSteps: openSteps,
+                    steps: steps,
+                    waitingOnBackgroundWork: self.antigravityBackgroundPausedSessions.contains(sessionId)
                 )
+                self.antigravityStoreReads[sessionId] = stamp.map {
+                    AntigravityStoreRead(
+                        stamp: $0,
+                        lastActivity: lastActivity,
+                        openSteps: openSteps,
+                        lastState: state
+                    )
+                }
+                self.applyAntigravityToolCallState(state, sessionId: sessionId)
             }
         }
     }
@@ -194,10 +229,11 @@ extension AppState {
         refreshDerivedState()
     }
 
-    private func forgetAntigravityToolCalls(_ sessionId: String) {
+    func forgetAntigravityToolCalls(_ sessionId: String) {
         antigravityOpenToolCalls.removeValue(forKey: sessionId)
         antigravityPromptSteps.removeValue(forKey: sessionId)
         antigravityStoreReads.removeValue(forKey: sessionId)
+        antigravityBackgroundPausedSessions.remove(sessionId)
     }
 
     /// Antigravity's own hooks, or `agy` reading hooks wired with

@@ -229,29 +229,130 @@ final class AntigravityOpenToolCallTests: XCTestCase {
         XCTAssertEqual(appState.antigravityPromptSteps[sessionId], 4)
     }
 
-    func testATurnsStopClosesItsCalls() async throws {
+    func testABackgroundCommandStopKeepsCallsOpenAndResumesToolLabel() async throws {
         let appState = appStateReadingNothing()
         let probe = StepReadProbe()
         appState.storeReaders.antigravitySteps = { path, steps in
             probe.record(path: path, steps: steps)
             return .init(statuses: [9: 2], lastStepIndex: 11)
         }
-        // A command sent to the background: the turn ends while it runs.
+        // A command sent to the background: the turn pauses while it runs.
         try openQuietToolCall(in: appState, step: 9)
-        appState.handleEvent(try agyEvent("Stop", step: nil, extra: ["fullyIdle": false]))
+        appState.handleEvent(try agyEvent("Stop", step: nil, extra: [
+            "fullyIdle": false,
+            "terminationReason": "NO_TOOL_CALL",
+            "error": "",
+        ]))
+        XCTAssertNotNil(appState.antigravityOpenToolCalls[sessionId]?[9])
+        XCTAssertEqual(appState.sessions[sessionId]?.status, .running)
+        XCTAssertEqual(appState.sessions[sessionId]?.currentTool, "run_command")
+
+        // An unrelated tool check runs and completes while the command keeps running.
+        appState.handleEvent(try agyEvent("PreToolUse", step: 10, tool: "manage_task", args: [:]))
+        appState.handleEvent(try agyEvent("PostToolUse", step: 10, tool: "manage_task", args: [:]))
+        appState.handleEvent(try agyEvent("Stop", step: nil, extra: [
+            "fullyIdle": false,
+            "terminationReason": "NO_TOOL_CALL",
+            "error": "",
+        ]))
+        XCTAssertEqual(appState.sessions[sessionId]?.status, .running)
+        XCTAssertEqual(appState.sessions[sessionId]?.currentTool, "run_command")
+        XCTAssertEqual(appState.sessions[sessionId]?.toolDescription, "touch /tmp/outside.txt")
+
+        // The background command stays monitored through cleanup ticks while running.
         appState.sessions[sessionId]?.lastActivity = Date().addingTimeInterval(-10)
-
         appState.checkAntigravityOpenToolCalls()
-        XCTAssertFalse(appState.antigravityStepReadsInFlight.contains(sessionId), "no read was started")
-        XCTAssertNil(appState.antigravityOpenToolCalls[sessionId])
-        XCTAssertEqual(appState.sessions[sessionId]?.status, .idle)
+        await waitUntil("the background command store read never landed") {
+            probe.calls == 1 && !appState.antigravityStepReadsInFlight.contains(self.sessionId)
+        }
+        XCTAssertEqual(appState.sessions[sessionId]?.status, .running)
 
-        // The command finishes: its PostToolUse, the model's word on it, Stop.
+        // The command finishes: its PostToolUse, the model's word on it, final Stop.
         appState.handleEvent(try agyEvent("PostToolUse", step: 9))
-        appState.handleEvent(try agyEvent("Stop", step: nil, extra: ["fullyIdle": true]))
+        appState.handleEvent(try agyEvent("Stop", step: nil, extra: [
+            "fullyIdle": true,
+            "terminationReason": "NO_TOOL_CALL",
+            "error": "",
+        ]))
         XCTAssertNil(appState.antigravityOpenToolCalls[sessionId])
         XCTAssertEqual(appState.sessions[sessionId]?.status, .idle)
-        XCTAssertEqual(probe.calls, 0)
+    }
+
+    func testACanceledStopClosesOpenCalls() throws {
+        let appState = appStateReadingNothing()
+        try openQuietToolCall(in: appState, step: 9)
+        appState.handleEvent(try agyEvent("Stop", step: nil, extra: [
+            "fullyIdle": false,
+            "terminationReason": "USER_CANCELED",
+            "error": "",
+        ]))
+        XCTAssertNil(appState.antigravityOpenToolCalls[sessionId])
+        XCTAssertEqual(appState.sessions[sessionId]?.status, .idle)
+        XCTAssertTrue(appState.sessions[sessionId]?.interrupted == true)
+    }
+
+    func testCanceledBackgroundCommandSettlesEvenWhenLaterStepsExist() async throws {
+        let appState = appStateReadingNothing()
+        let probe = StepReadProbe()
+        appState.storeReaders.antigravitySteps = { path, steps in
+            probe.record(path: path, steps: steps)
+            // Step 9 was cancelled (6) after later steps (10, 11) had already run.
+            return .init(statuses: [9: 6], lastStepIndex: 11)
+        }
+        try openQuietToolCall(in: appState, step: 9)
+        appState.handleEvent(try agyEvent("Stop", step: nil, extra: [
+            "fullyIdle": false,
+            "terminationReason": "NO_TOOL_CALL",
+            "error": "",
+        ]))
+        appState.sessions[sessionId]?.lastActivity = Date().addingTimeInterval(-10)
+        appState.checkAntigravityOpenToolCalls()
+        await waitUntil("canceled background command never settled") {
+            probe.calls == 1 && !appState.antigravityStepReadsInFlight.contains(self.sessionId)
+        }
+        XCTAssertEqual(appState.sessions[sessionId]?.status, .idle)
+        XCTAssertTrue(appState.sessions[sessionId]?.interrupted == true)
+        XCTAssertNil(appState.antigravityOpenToolCalls[sessionId])
+    }
+
+    func testBackgroundWaitWithoutOpenToolCallsEventuallyTimesOut() throws {
+        let appState = appStateReadingNothing()
+        defer { appState.removeSession(sessionId) }
+        // Start with the current PID so processMonitor watches the session,
+        // exercising Section 2a's watched-process safety net directly.
+        appState.handleEvent(try agyEvent("SessionStart", step: nil, extra: [
+            "_ppid": Int(getpid()),
+        ]))
+        appState.handleEvent(try agyEvent("Stop", step: nil, extra: [
+            "fullyIdle": false,
+            "terminationReason": "NO_TOOL_CALL",
+            "error": "",
+        ]))
+
+        XCTAssertEqual(appState.sessions[sessionId]?.status, .running)
+        XCTAssertEqual(appState.sessions[sessionId]?.currentTool, AntigravityHookContract.backgroundTaskLabel)
+
+        appState.sessions[sessionId]?.lastActivity = Date().addingTimeInterval(-300)
+        appState.cleanupIdleSessions()
+        XCTAssertEqual(appState.sessions[sessionId]?.status, .running, "within the 600s background wait ceiling")
+
+        appState.sessions[sessionId]?.lastActivity = Date().addingTimeInterval(-601)
+        appState.cleanupIdleSessions()
+        XCTAssertEqual(appState.sessions[sessionId]?.status, .idle)
+        XCTAssertNil(appState.sessions[sessionId]?.currentTool)
+    }
+
+    func testNonAntigravityUnwatchedToolStillTimesOutAt180Seconds() throws {
+        let appState = appStateReadingNothing()
+        var claude = SessionSnapshot(startTime: Date().addingTimeInterval(-300))
+        claude.source = "claude"
+        claude.status = .running
+        claude.currentTool = "Bash"
+        claude.lastActivity = Date().addingTimeInterval(-200)
+        appState.sessions["claude-stuck"] = claude
+
+        appState.cleanupIdleSessions()
+        XCTAssertEqual(appState.sessions["claude-stuck"]?.status, .idle)
     }
 
     func testAHookThatLandsWhileTheStoreIsReadWins() async throws {
