@@ -3939,6 +3939,8 @@ final class AppState {
             snapshot.herdrPaneId = p.herdrPaneId
             snapshot.herdrSocketPath = p.herdrSocketPath
             snapshot.herdrBinaryPath = p.herdrBinaryPath
+            snapshot.herdrCoreTerminalId = p.herdrCoreTerminalId
+            snapshot.herdrCoreSocketPath = p.herdrCoreSocketPath
             snapshot.claudeDesktopSessionId = p.claudeDesktopSessionId
             snapshot.hermesChatElsewhere = p.hermesChatElsewhere ?? false
             snapshot.cliInAppTerminal = p.cliInAppTerminal ?? false
@@ -5195,6 +5197,8 @@ final class AppState {
                 child.herdrPaneId = child.herdrPaneId ?? parent.session.herdrPaneId
                 child.herdrSocketPath = child.herdrSocketPath ?? parent.session.herdrSocketPath
                 child.herdrBinaryPath = child.herdrBinaryPath ?? parent.session.herdrBinaryPath
+                child.herdrCoreTerminalId = child.herdrCoreTerminalId ?? parent.session.herdrCoreTerminalId
+                child.herdrCoreSocketPath = child.herdrCoreSocketPath ?? parent.session.herdrCoreSocketPath
                 child.claudeDesktopSessionId = child.claudeDesktopSessionId ?? parent.session.claudeDesktopSessionId
                 child.remoteHostId = child.remoteHostId ?? parent.session.remoteHostId
                 child.remoteHostName = child.remoteHostName ?? parent.session.remoteHostName

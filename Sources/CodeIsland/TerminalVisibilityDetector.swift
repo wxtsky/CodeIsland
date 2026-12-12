@@ -113,6 +113,12 @@ struct TerminalVisibilityDetector {
         guard let frontApp = NSWorkspace.shared.frontmostApplication else { return false }
         let frontBundleId = frontApp.bundleIdentifier?.lowercased() ?? ""
 
+        // Herdr desktop embeds libghostty (TERM_PROGRAM=ghostty, no __CFBundleIdentifier):
+        // check Herdr.app before Ghostty so Ghostty.app never spoofs frontmost (#438).
+        if session.hasHerdrCoreRoute, session.termBundleId == nil {
+            return frontBundleId == HerdrController.desktopBundleId
+        }
+
         if isGhosttySessionVisibleInAnyWindow(session) {
             return true
         }

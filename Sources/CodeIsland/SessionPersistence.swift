@@ -37,6 +37,10 @@ struct PersistedSession: Codable {
     let herdrPaneId: String?
     let herdrSocketPath: String?
     let herdrBinaryPath: String?
+    /// Herdr desktop / `herdr-core` terminal id and socket (`HC_TERMINAL_ID`, `HC_TERMINAL_SOCKET`).
+    /// Defaulted so older sessions.json files keep decoding cleanly (#438).
+    var herdrCoreTerminalId: String? = nil
+    var herdrCoreSocketPath: String? = nil
     let cliPid: Int32?
     let cliStartTime: Date?
     let startTime: Date
@@ -180,6 +184,8 @@ enum SessionPersistence {
                 herdrPaneId: s.herdrPaneId,
                 herdrSocketPath: s.herdrSocketPath,
                 herdrBinaryPath: s.herdrBinaryPath,
+                herdrCoreTerminalId: s.herdrCoreTerminalId,
+                herdrCoreSocketPath: s.herdrCoreSocketPath,
                 cliPid: s.cliPid,
                 cliStartTime: s.cliStartTime,
                 startTime: s.startTime,

@@ -184,6 +184,7 @@ public struct HookIntake {
         "WEZTERM_PANE",
         "TERN_PANE", "TERN_WINDOW_KEY",
         "HERDR_ENV", "HERDR_PANE_ID", "HERDR_SOCKET_PATH", "HERDR_BIN_PATH",
+        "HC_TERMINAL_ID", "HC_TERMINAL_SOCKET",
         "SUPERSET_WORKSPACE_ID", "SUPERSET_PANE_ID", "SUPERSET_TERMINAL_ID",
         "ORCA_TERMINAL_HANDLE", "ORCA_WORKTREE_ID",
         ClaudeDesktopCodeSession.hostSessionEnvKey,
@@ -832,6 +833,14 @@ public struct HookIntake {
             if let binary = env["HERDR_BIN_PATH"]?.trimmingCharacters(in: .whitespacesAndNewlines), !binary.isEmpty {
                 json["_herdr_bin_path"] = binary
             }
+        }
+
+        // Herdr desktop / herdr-core exports HC_TERMINAL_ID + HC_TERMINAL_SOCKET
+        // (and no HERDR_* vars). Require the complete pair, same as legacy Herdr (#438).
+        if let terminalId = env["HC_TERMINAL_ID"]?.trimmingCharacters(in: .whitespacesAndNewlines), !terminalId.isEmpty,
+           let socket = env["HC_TERMINAL_SOCKET"]?.trimmingCharacters(in: .whitespacesAndNewlines), !socket.isEmpty {
+            json["_hc_terminal_id"] = terminalId
+            json["_hc_terminal_socket"] = socket
         }
 
         // Superset (Electron agent-orchestration terminal) — TERM_PROGRAM is spoofed to "kitty"

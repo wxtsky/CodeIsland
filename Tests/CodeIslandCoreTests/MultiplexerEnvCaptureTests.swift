@@ -357,6 +357,67 @@ final class MultiplexerEnvCaptureTests: XCTestCase {
         XCTAssertEqual(sessions["parent"]?.herdrBinaryPath, "/tmp/herdr")
     }
 
+    // MARK: - Herdr desktop (herdr-core / HC_TERMINAL_ID)
+
+    func testHookIntakeCapturesHerdrCoreEnvironmentPair() throws {
+        var intake = try XCTUnwrap(HookIntake(
+            stdin: ["hook_event_name": "SessionStart", "session_id": "hc-1"],
+            facts: HookIntake.Facts(environment: [
+                "TERM_PROGRAM": "ghostty",
+                "HC_TERMINAL_ID": "t4n",
+                "HC_TERMINAL_SOCKET": "/Users/me/.local/state/herdr-core/default/default.sock",
+            ])
+        ))
+        intake.addTerminalContext()
+        XCTAssertEqual(intake.payload["_hc_terminal_id"] as? String, "t4n")
+        XCTAssertEqual(intake.payload["_hc_terminal_socket"] as? String, "/Users/me/.local/state/herdr-core/default/default.sock")
+
+        // Half a pair must not be captured.
+        var incomplete = try XCTUnwrap(HookIntake(
+            stdin: ["hook_event_name": "SessionStart", "session_id": "hc-2"],
+            facts: HookIntake.Facts(environment: ["HC_TERMINAL_ID": "t4n"])
+        ))
+        incomplete.addTerminalContext()
+        XCTAssertNil(incomplete.payload["_hc_terminal_id"])
+        XCTAssertNil(incomplete.payload["_hc_terminal_socket"])
+    }
+
+    func testSessionStartCapturesHerdrCoreRouteAndLabelsHerdrNotGhostty() {
+        let event = makeEvent([
+            "hook_event_name": "SessionStart",
+            "session_id": "sess-hc",
+            "_term_app": "ghostty",
+            "_hc_terminal_id": "t4n",
+            "_hc_terminal_socket": "/Users/me/.local/state/herdr-core/default/default.sock",
+        ])
+
+        var sessions: [String: SessionSnapshot] = [:]
+        _ = reduceEvent(sessions: &sessions, event: event, maxHistory: 100)
+
+        XCTAssertEqual(sessions["sess-hc"]?.herdrCoreTerminalId, "t4n")
+        XCTAssertEqual(sessions["sess-hc"]?.herdrCoreSocketPath, "/Users/me/.local/state/herdr-core/default/default.sock")
+        XCTAssertTrue(sessions["sess-hc"]?.hasHerdrCoreRoute == true)
+        XCTAssertTrue(sessions["sess-hc"]?.hasHerdrRoute == true)
+        XCTAssertEqual(sessions["sess-hc"]?.multiplexerLabel, "herdr")
+        XCTAssertEqual(sessions["sess-hc"]?.terminalName, "Herdr")
+    }
+
+    func testRemoteHookNeverRecordsHerdrCoreRoute() {
+        let event = makeEvent([
+            "hook_event_name": "SessionStart",
+            "session_id": "sess-hc-remote",
+            "_remote_host_id": "devbox",
+            "_hc_terminal_id": "t4n",
+            "_hc_terminal_socket": "/home/me/.local/state/herdr-core/default/default.sock",
+        ])
+        var sessions: [String: SessionSnapshot] = [:]
+        _ = reduceEvent(sessions: &sessions, event: event, maxHistory: 100)
+
+        XCTAssertNil(sessions["sess-hc-remote"]?.herdrCoreTerminalId)
+        XCTAssertNil(sessions["sess-hc-remote"]?.herdrCoreSocketPath)
+        XCTAssertFalse(sessions["sess-hc-remote"]?.hasHerdrRoute == true)
+    }
+
     // MARK: - Helpers
 
     private func makeEvent(_ payload: [String: Any]) -> HookEvent {

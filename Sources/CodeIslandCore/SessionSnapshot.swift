@@ -205,6 +205,8 @@ public struct SessionSnapshot: Equatable, Sendable {
     public var herdrPaneId: String?       // Herdr pane identifier (wN:pN)
     public var herdrSocketPath: String?   // Owning Herdr server socket
     public var herdrBinaryPath: String?   // Herdr executable captured from pane env
+    public var herdrCoreTerminalId: String? // Herdr desktop / herdr-core terminal id (HC_TERMINAL_ID)
+    public var herdrCoreSocketPath: String? // Owning herdr-core socket (HC_TERMINAL_SOCKET)
     public var supersetWorkspaceId: String? // Superset workspace UUID (from SUPERSET_WORKSPACE_ID env var); presence means running inside Superset
     public var supersetPaneId: String?  // Superset pane/terminal id (from SUPERSET_PANE_ID / SUPERSET_TERMINAL_ID env var)
     /// Orca terminal handle (ORCA_TERMINAL_HANDLE) — the argument `orca terminal
@@ -1169,15 +1171,30 @@ public struct SessionSnapshot: Equatable, Sendable {
         return nil
     }
 
-    /// Herdr routing needs both halves: a pane id aimed at the wrong server is
-    /// worse than no routing at all, so an incomplete pair is treated as absent.
-    public var hasHerdrRoute: Bool {
+    /// Legacy Herdr TUI routing (`HERDR_ENV=1` + `HERDR_PANE_ID` + `HERDR_SOCKET_PATH`).
+    /// Needs both halves: a pane id aimed at the wrong server is worse than no routing.
+    public var hasLegacyHerdrRoute: Bool {
         guard let pane = herdrPaneId?.trimmingCharacters(in: .whitespacesAndNewlines), !pane.isEmpty,
               let socket = herdrSocketPath?.trimmingCharacters(in: .whitespacesAndNewlines),
               socket.hasPrefix("/") else {
             return false
         }
         return true
+    }
+
+    /// Herdr desktop / `herdr-core` routing (`HC_TERMINAL_ID` + `HC_TERMINAL_SOCKET`).
+    public var hasHerdrCoreRoute: Bool {
+        guard let terminalId = herdrCoreTerminalId?.trimmingCharacters(in: .whitespacesAndNewlines), !terminalId.isEmpty,
+              let socket = herdrCoreSocketPath?.trimmingCharacters(in: .whitespacesAndNewlines),
+              socket.hasPrefix("/") else {
+            return false
+        }
+        return true
+    }
+
+    /// Whether this session can route through either legacy Herdr TUI or Herdr desktop.
+    public var hasHerdrRoute: Bool {
+        hasLegacyHerdrRoute || hasHerdrCoreRoute
     }
 
     /// Short terminal/app name for display tag
@@ -1203,6 +1220,7 @@ public struct SessionSnapshot: Equatable, Sendable {
             if lower.contains("alacritty") { return "Alacritty" }
             if lower.contains("wezterm") { return "WezTerm" }
             if lower == "so.stencil.tern" { return "Tern" }
+            if lower == "dev.herdr.app" { return "Herdr" }
             // IDE integrated terminals
             if lower.contains("vscode") || lower.contains("vscodium") { return "VS Code" }
             if lower == "com.trae.app" { return "TRAE" }
@@ -1233,6 +1251,9 @@ public struct SessionSnapshot: Equatable, Sendable {
         // Orca strips TERM_PROGRAM for Claude Agent Teams sessions, so its own
         // ORCA_* vars are the only label that survives every launch path (#302).
         if orcaTerminalHandle != nil || orcaWorktreeId != nil { return "Orca" }
+        // Herdr desktop embeds libghostty (TERM_PROGRAM=ghostty, no __CFBundleIdentifier),
+        // so without this check it would mislabel as Ghostty (#438).
+        if hasHerdrCoreRoute, termBundleId == nil { return "Herdr" }
         // Fallback to TERM_PROGRAM
         guard let app = termApp else { return nil }
         let lower = app.lowercased()
@@ -2320,6 +2341,14 @@ private func applyHerdrRoute(
     if let binary = event.rawJSON["_herdr_bin_path"] as? String, !binary.isEmpty,
        !fillingOnly || sessions[sessionId]?.herdrBinaryPath == nil {
         sessions[sessionId]?.herdrBinaryPath = binary
+    }
+    if let terminalId = event.rawJSON["_hc_terminal_id"] as? String, !terminalId.isEmpty,
+       !fillingOnly || sessions[sessionId]?.herdrCoreTerminalId == nil {
+        sessions[sessionId]?.herdrCoreTerminalId = terminalId
+    }
+    if let socket = event.rawJSON["_hc_terminal_socket"] as? String, !socket.isEmpty,
+       !fillingOnly || sessions[sessionId]?.herdrCoreSocketPath == nil {
+        sessions[sessionId]?.herdrCoreSocketPath = socket
     }
 }
 

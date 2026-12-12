@@ -216,4 +216,94 @@ final class HerdrControllerTests: XCTestCase {
             XCTAssertFalse(HerdrController.shouldRoute(card), "\(name) \(extra)")
         }
     }
+
+    // MARK: - Herdr desktop (herdr-core / herdr-app)
+
+    func testDesktopIdentityRequiresTerminalIdAndAbsoluteSocket() {
+        var session = SessionSnapshot()
+        session.herdrCoreTerminalId = " t4n "
+        session.herdrCoreSocketPath = " /Users/me/.local/state/herdr-core/default/default.sock "
+
+        XCTAssertEqual(
+            HerdrController.identity(from: session),
+            HerdrRoutingIdentity(
+                desktopTerminalId: "t4n",
+                socketPath: "/Users/me/.local/state/herdr-core/default/default.sock"
+            )
+        )
+        XCTAssertTrue(HerdrController.shouldRoute(session))
+
+        session.herdrCoreSocketPath = "relative.sock"
+        XCTAssertNil(HerdrController.identity(from: session))
+
+        session.herdrCoreSocketPath = "/tmp/default.sock"
+        session.herdrCoreTerminalId = "--flag"
+        XCTAssertNil(HerdrController.identity(from: session))
+
+        session.herdrCoreTerminalId = "t4n"
+        session.remoteHostId = "devbox"
+        XCTAssertNil(HerdrController.identity(from: session))
+    }
+
+    func testDesktopFocusRunsHerdrAppAndRejectsErrorPayload() {
+        var invocation: Invocation?
+        let identity = HerdrRoutingIdentity(
+            desktopTerminalId: "t4n",
+            socketPath: "/Users/me/.local/state/herdr-core/default/default.sock"
+        )
+        let appBinary = "/Applications/Herdr.app/Contents/MacOS/herdr-app"
+
+        let focused = HerdrController.focus(identity, isExecutable: { $0 == appBinary }) { path, args, env, timeout in
+            invocation = Invocation(path: path, args: args, env: env, timeout: timeout)
+            return Data(#"{"ok":true}"#.utf8)
+        }
+        XCTAssertTrue(focused)
+        XCTAssertEqual(invocation?.path, appBinary)
+        XCTAssertEqual(invocation?.args, ["do", "agent.focus", "--terminal", "t4n"])
+        XCTAssertEqual(invocation?.env["HC_TERMINAL_SOCKET"], identity.socketPath)
+        XCTAssertEqual(invocation?.timeout, 2)
+
+        // A stale terminal id returns an error JSON object — must fall back rather than pretend success.
+        let stale = HerdrController.focus(identity, isExecutable: { $0 == appBinary }) { _, _, _, _ in
+            Data(#"{"error":"no running terminal t4n"}"#.utf8)
+        }
+        XCTAssertFalse(stale)
+    }
+
+    func testDesktopIsFocusedParsesStatusJSONShapes() {
+        let identity = HerdrRoutingIdentity(
+            desktopTerminalId: "t4n",
+            socketPath: "/tmp/default.sock"
+        )
+        let appBinary = "/opt/homebrew/bin/herdr-app"
+        let matchingPayloads = [
+            #"{"focused_terminal_id":"t4n"}"#,
+            #"{"focused":{"terminal_id":"t4n"}}"#,
+            #"{"focused":{"pane":{"terminal":"t4n"}}}"#,
+            #"{"result":{"focused":{"terminalId":"t4n"}}}"#,
+            #"{"agent":{"terminal_id":"t4n","focused":true}}"#,
+        ]
+        for payload in matchingPayloads {
+            var seenArgs: [String] = []
+            let focused = HerdrController.isFocused(identity, isExecutable: { $0 == appBinary }) { _, args, _, _ in
+                seenArgs = args
+                return Data(payload.utf8)
+            }
+            XCTAssertTrue(focused, payload)
+            XCTAssertEqual(seenArgs, ["status"])
+        }
+
+        let nonMatchingPayloads = [
+            #"{"focused":{"terminal_id":"other"}}"#,
+            #"{"agent":{"terminal_id":"t4n","focused":false}}"#,
+            #"{"error":"not running"}"#,
+            #"not-json"#,
+        ]
+        for payload in nonMatchingPayloads {
+            XCTAssertFalse(
+                HerdrController.isFocused(identity, isExecutable: { $0 == appBinary }) { _, _, _, _ in Data(payload.utf8) },
+                payload
+            )
+        }
+    }
 }

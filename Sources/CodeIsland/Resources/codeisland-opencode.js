@@ -520,6 +520,7 @@ const APP_LEVEL_ENV_KEYS = ["TERM_PROGRAM", "__CFBundleIdentifier"];
 const TAB_LEVEL_ENV_KEYS = [
   "ITERM_SESSION_ID", "TERM_SESSION_ID", "TMUX", "TMUX_PANE", "KITTY_WINDOW_ID", "KITTY_LISTEN_ON",
   "HERDR_ENV", "HERDR_PANE_ID", "HERDR_SOCKET_PATH", "HERDR_BIN_PATH",
+  "HC_TERMINAL_ID", "HC_TERMINAL_SOCKET",
 ];
 const TAB_LEVEL_ENV_PREFIXES = ["ZELLIJ", "CMUX_", "WEZTERM_", "SUPERSET_", "ORCA_"];
 
@@ -646,6 +647,7 @@ export default {
       "TERM_PROGRAM", "ITERM_SESSION_ID", "TERM_SESSION_ID",
       "TMUX", "TMUX_PANE", "KITTY_WINDOW_ID", "KITTY_LISTEN_ON", "__CFBundleIdentifier",
       "HERDR_ENV", "HERDR_PANE_ID", "HERDR_SOCKET_PATH", "HERDR_BIN_PATH",
+      "HC_TERMINAL_ID", "HC_TERMINAL_SOCKET",
     ];
 
     let detectedTty = null;
@@ -668,15 +670,22 @@ export default {
     }
 
     function herdrMetadata(env) {
+      const out = {};
       const pane = env.HERDR_PANE_ID?.trim();
       const socket = env.HERDR_SOCKET_PATH?.trim();
-      if (env.HERDR_ENV !== "1" || !pane || !socket) return {};
-      const binary = env.HERDR_BIN_PATH?.trim();
-      return {
-        _herdr_pane_id: pane,
-        _herdr_socket_path: socket,
-        ...(binary ? { _herdr_bin_path: binary } : {}),
-      };
+      if (env.HERDR_ENV === "1" && pane && socket) {
+        out._herdr_pane_id = pane;
+        out._herdr_socket_path = socket;
+        const binary = env.HERDR_BIN_PATH?.trim();
+        if (binary) out._herdr_bin_path = binary;
+      }
+      const hcTerminal = env.HC_TERMINAL_ID?.trim();
+      const hcSocket = env.HC_TERMINAL_SOCKET?.trim();
+      if (hcTerminal && hcSocket) {
+        out._hc_terminal_id = hcTerminal;
+        out._hc_terminal_socket = hcSocket;
+      }
+      return out;
     }
 
     // Ghostty tab title (OSC 2)

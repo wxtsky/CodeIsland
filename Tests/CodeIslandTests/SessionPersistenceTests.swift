@@ -361,6 +361,8 @@ final class SessionPersistenceTests: XCTestCase {
             herdrPaneId: "w1:p2",
             herdrSocketPath: "/tmp/herdr.sock",
             herdrBinaryPath: "/opt/homebrew/bin/herdr",
+            herdrCoreTerminalId: "t4n",
+            herdrCoreSocketPath: "/Users/me/.local/state/herdr-core/default/default.sock",
             cliPid: nil,
             cliStartTime: nil,
             startTime: startTime,
@@ -375,6 +377,8 @@ final class SessionPersistenceTests: XCTestCase {
         XCTAssertEqual(decoded.herdrPaneId, "w1:p2")
         XCTAssertEqual(decoded.herdrSocketPath, "/tmp/herdr.sock")
         XCTAssertEqual(decoded.herdrBinaryPath, "/opt/homebrew/bin/herdr")
+        XCTAssertEqual(decoded.herdrCoreTerminalId, "t4n")
+        XCTAssertEqual(decoded.herdrCoreSocketPath, "/Users/me/.local/state/herdr-core/default/default.sock")
     }
 
     /// A file written by a newer version, read back after a downgrade: one

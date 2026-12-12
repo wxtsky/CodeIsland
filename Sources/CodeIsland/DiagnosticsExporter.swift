@@ -184,9 +184,9 @@ struct DiagnosticsExporter {
             if let model = s.model { dict["model"] = model }
             if let term = s.terminalName { dict["terminal"] = term }
             if let pid = s.cliPid { dict["pid"] = pid }
-            let hasHerdrRouting = s.herdrPaneId?.isEmpty == false && s.herdrSocketPath?.isEmpty == false
-            dict["hasHerdrRouting"] = hasHerdrRouting
+            dict["hasHerdrRouting"] = s.hasHerdrRoute
             if let pane = s.herdrPaneId, !pane.isEmpty { dict["herdrPaneId"] = pane }
+            if let terminalId = s.herdrCoreTerminalId, !terminalId.isEmpty { dict["herdrCoreTerminalId"] = terminalId }
             dict["subagentCount"] = s.subagents.count
             dict["toolHistoryCount"] = s.toolHistory.count
             return dict

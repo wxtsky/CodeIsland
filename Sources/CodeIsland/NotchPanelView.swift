@@ -6026,7 +6026,9 @@ private struct TerminalBadge: View {
            let icon = cliIcon(source: src, size: 13) {
             return icon
         }
-        let bid = session.termBundleId ?? Self.sourceBundleIds[session.mascotSource]
+        let bid = session.termBundleId
+            ?? (session.hasHerdrCoreRoute ? HerdrController.desktopBundleId : nil)
+            ?? Self.sourceBundleIds[session.mascotSource]
         guard let bid else { return nil }
         if let cached = Self.termIconCache[bid] { return cached }
         guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bid) else { return nil }
@@ -6046,7 +6048,8 @@ private struct TerminalBadge: View {
     /// vocabulary as the queue counter and the AskUserQuestion header.
     @ViewBuilder
     private func multiplexerChip(fg: Color, bg: Color) -> some View {
-        if let mux = session.multiplexerLabel {
+        if let mux = session.multiplexerLabel,
+           badgeLabel?.caseInsensitiveCompare(mux) != .orderedSame {
             Text(mux)
                 .font(.system(size: 8, weight: .bold, design: .monospaced))
                 // A squeezed badge cuts its host name, not this word: Text

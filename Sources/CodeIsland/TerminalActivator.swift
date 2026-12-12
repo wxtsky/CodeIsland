@@ -453,6 +453,17 @@ struct TerminalActivator {
         }
 
         if lower == "ghostty" {
+            // Herdr desktop embeds libghostty (TERM_PROGRAM=ghostty, no __CFBundleIdentifier).
+            // When nested in tmux or when pane focus was skipped, raise Herdr.app if running
+            // rather than opening Ghostty.app (#438).
+            if session.hasHerdrCoreRoute,
+               session.termBundleId == nil,
+               NSWorkspace.shared.runningApplications.contains(where: {
+                   $0.bundleIdentifier == HerdrController.desktopBundleId
+               }) {
+                activateByBundleId(HerdrController.desktopBundleId)
+                return
+            }
             activateGhostty(
                 cwd: session.cwd,
                 tty: effectiveTty,
@@ -1613,7 +1624,14 @@ struct TerminalActivator {
         }
         DispatchQueue.global(qos: .userInitiated).async {
             if HerdrController.focus(identity) {
-                if let bundleId = herdrHostBundleId(for: session) {
+                let targetBundleId: String?
+                switch identity.kind {
+                case .desktop:
+                    targetBundleId = HerdrController.desktopBundleId
+                case .legacy:
+                    targetBundleId = herdrHostBundleId(for: session)
+                }
+                if let bundleId = targetBundleId {
                     DispatchQueue.main.async {
                         raiseAppWithoutQuickTerminal(bundleId: bundleId)
                     }
