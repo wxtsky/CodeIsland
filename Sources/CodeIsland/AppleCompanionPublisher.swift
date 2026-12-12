@@ -52,14 +52,15 @@ final class AppleCompanionPublisher: NSObject, ObservableObject {
         return decoder
     }()
 
-    private override init() {
+    override init() {
         let hostName = Host.current().localizedName ?? "Mac"
         let displayName = "CodeIsland \(hostName)"
         self.peerID = MCPeerID(displayName: String(displayName.prefix(63)))
         super.init()
     }
 
-    private func startTransport() -> (session: MCSession, advertiser: MCNearbyServiceAdvertiser) {
+    @discardableResult
+    func startTransport() -> (session: MCSession, advertiser: MCNearbyServiceAdvertiser) {
         if let session, let advertiser { return (session, advertiser) }
         let session = MCSession(peer: peerID, securityIdentity: nil, encryptionPreference: .required)
         let advertiser = MCNearbyServiceAdvertiser(
@@ -74,11 +75,11 @@ final class AppleCompanionPublisher: NSObject, ObservableObject {
         return (session, advertiser)
     }
 
-    private func stopTransport() {
-        advertiser?.stopAdvertisingPeer()
+    func stopTransport() {
         advertiser?.delegate = nil
-        session?.disconnect()
+        advertiser?.stopAdvertisingPeer()
         session?.delegate = nil
+        session?.disconnect()
         advertiser = nil
         session = nil
     }
@@ -121,11 +122,9 @@ final class AppleCompanionPublisher: NSObject, ObservableObject {
 
     func reconnect() {
         guard enabled else { return }
-        let transport = startTransport()
-        transport.advertiser.stopAdvertisingPeer()
-        transport.session.disconnect()
+        stopTransport()
         connectedPeerNames = []
-        transport.advertiser.startAdvertisingPeer()
+        startTransport().advertiser.startAdvertisingPeer()
         advertising = true
         bluetooth.configure(enabled: true)
         flush(reason: "reconnect")
@@ -187,7 +186,7 @@ extension AppleCompanionPublisher: MCNearbyServiceAdvertiserDelegate {
         invitationHandler: @escaping (Bool, MCSession?) -> Void
     ) {
         Task { @MainActor in
-            guard self.enabled, let session = self.session else {
+            guard self.enabled, self.advertiser === advertiser, let session = self.session else {
                 invitationHandler(false, nil)
                 return
             }
@@ -198,6 +197,7 @@ extension AppleCompanionPublisher: MCNearbyServiceAdvertiserDelegate {
 
     nonisolated func advertiser(_ advertiser: MCNearbyServiceAdvertiser, didNotStartAdvertisingPeer error: Error) {
         Task { @MainActor in
+            guard self.enabled, self.advertiser === advertiser else { return }
             self.advertising = false
             self.lastError = error.localizedDescription
             Self.log.error("advertising failed: \(error.localizedDescription)")
@@ -208,6 +208,7 @@ extension AppleCompanionPublisher: MCNearbyServiceAdvertiserDelegate {
 extension AppleCompanionPublisher: MCSessionDelegate {
     nonisolated func session(_ session: MCSession, peer peerID: MCPeerID, didChange state: MCSessionState) {
         Task { @MainActor in
+            guard self.enabled, self.session === session else { return }
             self.refreshConnectedPeers()
             if state == .connected {
                 self.flush(reason: "peer-connected")
@@ -217,6 +218,7 @@ extension AppleCompanionPublisher: MCSessionDelegate {
 
     nonisolated func session(_ session: MCSession, didReceive data: Data, fromPeer peerID: MCPeerID) {
         Task { @MainActor in
+            guard self.enabled, self.session === session else { return }
             do {
                 let command = try self.decoder.decode(AppleCompanionCommandPayload.self, from: data)
                 self.handleCommand(command)
