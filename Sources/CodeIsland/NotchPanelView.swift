@@ -119,7 +119,14 @@ struct NotchPanelView: View {
     let notchHeight: CGFloat
     let notchW: CGFloat
     let screenWidth: CGFloat
+    var screenFrame: CGRect = .zero
+    var visibleFrame: CGRect = .zero
+    var panelWindowHeight: CGFloat = 510
 
+    @AppStorage(SettingsKey.dockEdge) private var dockEdgeRaw = SettingsDefaults.dockEdge
+    @AppStorage(SettingsKey.sideVerticalPosition) private var sideVerticalPosition = SettingsDefaults.sideVerticalPosition
+    @AppStorage(SettingsKey.sidePanelWidth) private var sidePanelWidth = SettingsDefaults.sidePanelWidth
+    @AppStorage(SettingsKey.sidePanelHeight) private var sidePanelHeight = SettingsDefaults.sidePanelHeight
     @AppStorage(SettingsKey.contentFontSize) private var contentFontSize = SettingsDefaults.contentFontSize
     @AppStorage(SettingsKey.showAgentDetails) private var showAgentDetails = SettingsDefaults.showAgentDetails
     @AppStorage(SettingsKey.smartSuppress) private var smartSuppress = SettingsDefaults.smartSuppress
@@ -158,6 +165,51 @@ struct NotchPanelView: View {
     @State private var quotaChipWidth: CGFloat = 0
     /// Measured width of the collapsed right wing (0 until first laid out).
     @State private var rightWingWidth: CGFloat = 0
+    /// Measured height of the side-docked card so expansion covers the collapsed pill.
+    @State private var measuredSideCardHeight: CGFloat = SideDockLayout.collapsedPillEstimatedHeight
+    /// Live window height so interactive vertical resize re-anchors immediately.
+    @State private var measuredWindowHeight: CGFloat = 0
+    @State private var isResizingSidePanel = false
+    @State private var resizeHUDText: String? = nil
+
+    private var dockEdge: DockEdge { DockEdge(rawValue: dockEdgeRaw) ?? .top }
+    private var isSideDocked: Bool {
+        dockEdge.isSide && screenFrame.width > 0 && screenFrame.height > 0
+    }
+    private var effectiveHasNotch: Bool { isSideDocked ? false : hasNotch }
+    private var sideHeaderHeight: CGFloat { max(notchHeight, 40) }
+    private var effectiveWindowHeight: CGFloat {
+        measuredWindowHeight > 0 ? measuredWindowHeight : panelWindowHeight
+    }
+    private var sidePlacement: SideDockLayout.PanelPlacement {
+        SideDockLayout.panelPlacement(
+            edge: dockEdge,
+            panelSize: CGSize(width: maxPanelWidth, height: effectiveWindowHeight),
+            screenFrame: screenFrame,
+            visibleFrame: visibleFrame.width > 0 ? visibleFrame : screenFrame,
+            verticalPosition: sideVerticalPosition
+        )
+    }
+    private var sideDrawerHeight: CGFloat {
+        SideDockLayout.clampedSideHeight(
+            CGFloat(sidePanelHeight),
+            maxHeight: effectiveWindowHeight
+        )
+    }
+    private var sideTopSpacerHeight: CGFloat {
+        guard isSideDocked else { return 0 }
+        if !shouldShowExpanded {
+            return sidePlacement.collapsedPillTopOffset
+        }
+        let targetCardHeight = appState.surface == .sessionList
+            ? sideDrawerHeight
+            : min(measuredSideCardHeight, sideDrawerHeight)
+        return SideDockLayout.expandedCardTopOffset(
+            collapsedPillTopOffset: sidePlacement.collapsedPillTopOffset,
+            panelHeight: effectiveWindowHeight,
+            measuredCardHeight: targetCardHeight
+        )
+    }
 
     private var isActive: Bool { appState.hasSessions }
     /// First launch / no-session state should still render a visible marker so the app
@@ -198,16 +250,31 @@ struct NotchPanelView: View {
         NotchWidthMetrics.effectiveNotchWidth(
             notchW: notchW,
             collapsedWidthScale: collapsedWidthScale,
-            hasNotch: hasNotch
+            hasNotch: effectiveHasNotch
         )
     }
 
+    private var sideExpandedWidth: CGFloat {
+        SideDockLayout.clampedSideWidth(CGFloat(sidePanelWidth), maxWidth: maxPanelWidth)
+    }
+
     private var expandedPanelWidth: CGFloat {
-        min(max(effectiveNotchW + 200, 580), maxPanelWidth)
+        if isSideDocked { return sideExpandedWidth }
+        return min(max(effectiveNotchW + 200, 580), maxPanelWidth)
     }
 
     /// Total panel width — adapts based on state and screen geometry
     private var panelWidth: CGFloat {
+        if isSideDocked {
+            if shouldShowExpanded { return expandedPanelWidth }
+            if showBar {
+                return SideDockLayout.collapsedPillWidth + (shouldShowPrehover ? SideDockLayout.prehoverWidthDelta : 0)
+            }
+            if showIdleIndicator {
+                return idleHovered ? 160 : SideDockLayout.collapsedPillWidth
+            }
+            return 0
+        }
         let nw = effectiveNotchW
         if showIdleIndicator { return idleHovered ? nw + compactWingWidth * 2 + 80 : nw + compactWingWidth * 2 }
         if !isActive { return hasNotch ? nw - 20 : nw }
@@ -217,7 +284,7 @@ struct NotchPanelView: View {
 
     /// Room the collapsed right wing lacks to clear the notch; 0 whenever it fits.
     private var rightWingReserve: CGFloat {
-        guard showBar, !shouldShowExpanded else { return 0 }
+        guard !isSideDocked, showBar, !shouldShowExpanded else { return 0 }
         return CompactRightWingLayout.missing(
             contentWidth: rightWingWidth,
             wing: compactWingWidth,
@@ -320,7 +387,7 @@ struct NotchPanelView: View {
                     appState: appState,
                     onlySessionId: nil,
                     reservedHeight: pending == nil ? 0 : removalBannerHeight,
-                    heightAbove: notchHeight + 0.5
+                    heightAbove: (isSideDocked ? sideHeaderHeight : notchHeight) + 0.5
                 )
                 .equatable()
             }
@@ -333,13 +400,40 @@ struct NotchPanelView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
+        VStack(
+            alignment: isSideDocked ? (dockEdge == .right ? .trailing : .leading) : .center,
+            spacing: 0
+        ) {
+            if isSideDocked && sideTopSpacerHeight > 0 {
+                Color.clear
+                    .frame(width: 1, height: sideTopSpacerHeight)
+                    .allowsHitTesting(false)
+            }
+
             VStack(spacing: 0) {
-                if showBar {
+                if isSideDocked && !shouldShowExpanded {
+                    if showBar {
+                        SideCollapsedPill(appState: appState, edge: dockEdge)
+                            .help(collapsedRecapTooltip)
+                            .contentShape(Rectangle())
+                            .gesture(
+                                TapGesture().onEnded {
+                                    hoverTimer?.invalidate()
+                                    hoverTimer = nil
+                                    appState.openPendingQuestionCard()
+                                },
+                                including: appState.hiddenPendingQuestionSessionId != nil ? .all : .subviews
+                            )
+                    } else if showIdleIndicator {
+                        SideIdlePill(hovered: idleHovered)
+                    } else {
+                        EmptyView()
+                    }
+                } else if showBar {
                     // Active: compact bar — wider version when expanded
                     HStack(spacing: 0) {
-                        CompactLeftWing(appState: appState, expanded: shouldShowExpanded, mascotSize: mascotSize, hasNotch: hasNotch, showToolStatus: showToolStatus)
-                        if hasNotch && !shouldShowExpanded {
+                        CompactLeftWing(appState: appState, expanded: shouldShowExpanded, mascotSize: mascotSize, hasNotch: effectiveHasNotch, showToolStatus: showToolStatus)
+                        if effectiveHasNotch && !shouldShowExpanded {
                             Spacer(minLength: effectiveNotchW)
                         } else if !shouldShowExpanded && showToolStatus {
                             CompactToolStatus(appState: appState)
@@ -347,9 +441,9 @@ struct NotchPanelView: View {
                         } else {
                             Spacer(minLength: 0)
                         }
-                        CompactRightWing(appState: appState, expanded: shouldShowExpanded, hasNotch: hasNotch)
+                        CompactRightWing(appState: appState, expanded: shouldShowExpanded, hasNotch: effectiveHasNotch)
                     }
-                    .frame(height: notchHeight)
+                    .frame(height: isSideDocked ? sideHeaderHeight : notchHeight)
                     // Recap on hover while collapsed — shows whenever hover
                     // doesn't expand the panel (smart suppress with the
                     // terminal frontmost); expanded cards show it inline.
@@ -379,7 +473,7 @@ struct NotchPanelView: View {
                         compactWingWidth: compactWingWidth,
                         notchW: effectiveNotchW,
                         notchHeight: notchHeight,
-                        hasNotch: hasNotch,
+                        hasNotch: effectiveHasNotch,
                         hovered: idleHovered
                     )
                 } else {
@@ -481,22 +575,65 @@ struct NotchPanelView: View {
                 }
             }
             .recordsCompletionCardChrome(in: cardSpace)
-            .frame(width: panelWidth)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+                if isSideDocked { measuredSideCardHeight = $0 }
+            }
+            .frame(
+                width: panelWidth,
+                height: (isSideDocked && shouldShowExpanded && appState.surface == .sessionList) ? sideDrawerHeight : nil,
+                alignment: .top
+            )
+            .frame(
+                maxHeight: (isSideDocked && shouldShowExpanded && appState.surface != .sessionList) ? sideDrawerHeight : nil,
+                alignment: .top
+            )
             .clipped()
             // Colours are read from the theme as views draw; a theme change
             // rebuilds the tree so every one of them reads the new palette.
             .id(islandTheme)
-            .background(
-                NotchPanelShape(
-                    topExtension: shouldShowExpanded ? 14 : 3,
-                    bottomRadius: shouldShowExpanded ? 24 : 12,
-                    minHeight: notchHeight
-                )
-                .fill(IslandTheme(storedValue: islandTheme).palette.panel)
-            )
-            .offset(y: curtainOffset)
-            .opacity(curtainOpacity)
+            .background {
+                if isSideDocked {
+                    SidePanelShape(edge: dockEdge, cornerRadius: shouldShowExpanded ? 18 : 14)
+                        .fill(IslandTheme(storedValue: islandTheme).palette.panel)
+                        .overlay(
+                            SidePanelShape(edge: dockEdge, cornerRadius: shouldShowExpanded ? 18 : 14)
+                                .stroke(Palette.ink(0.14), lineWidth: 0.5)
+                        )
+                        .shadow(
+                            color: .black.opacity(shouldShowExpanded ? 0.30 : 0.18),
+                            radius: shouldShowExpanded ? 12 : 6,
+                            x: dockEdge == .right ? -2 : 2,
+                            y: 1
+                        )
+                } else {
+                    NotchPanelShape(
+                        topExtension: shouldShowExpanded ? 14 : 3,
+                        bottomRadius: shouldShowExpanded ? 24 : 12,
+                        minHeight: notchHeight
+                    )
+                    .fill(IslandTheme(storedValue: islandTheme).palette.panel)
+                }
+            }
+            .overlay {
+                if isSideDocked && shouldShowExpanded {
+                    SidePanelResizeHandles(
+                        edge: dockEdge,
+                        maxWidth: maxPanelWidth,
+                        maxScreenHeight: effectiveWindowHeight,
+                        sidePanelWidth: $sidePanelWidth,
+                        sidePanelHeight: $sidePanelHeight,
+                        isResizing: $isResizingSidePanel,
+                        resizeHUDText: $resizeHUDText
+                    )
+                }
+            }
+            .offset(y: isSideDocked ? 0 : curtainOffset)
+            .opacity(isSideDocked ? 1 : curtainOpacity)
             .onChange(of: showToolStatus) { _, newValue in
+                guard !isSideDocked else {
+                    displayedToolStatus = newValue
+                    return
+                }
                 // Phase 1: entire bar slides up and fades out
                 withAnimation(.easeIn(duration: 0.2)) {
                     curtainOffset = -notchHeight
@@ -515,9 +652,14 @@ struct NotchPanelView: View {
                 }
             }
             .onAppear { displayedToolStatus = showToolStatus }
-            .scaleEffect(shouldShowPrehover ? NotchHoverInteraction.prehoverScale : 1, anchor: .top)
+            .scaleEffect(
+                shouldShowPrehover ? NotchHoverInteraction.prehoverScale : 1,
+                anchor: isSideDocked ? (dockEdge == .right ? .trailing : .leading) : .top
+            )
             .contentShape(Rectangle())
             .onHover { hovering in
+                // Keep the expanded drawer pinned while dragging an edge resize handle.
+                if !hovering && isResizingSidePanel { return }
                 // The pointer is on the island itself — what follow-up
                 // reminders count as "reading this card" — whatever the
                 // hover then does to the surface below.
@@ -619,23 +761,34 @@ struct NotchPanelView: View {
                 }
             }
             // Outside onHover on purpose: the hover region moves with the bar.
-            .offset(x: quotaReserve.shift + rightWingReserve / 2)
+            .offset(x: isSideDocked ? 0 : (quotaReserve.shift + rightWingReserve / 2))
 
-            Spacer()
+            Spacer(minLength: 0)
+                .frame(width: 1)
                 .allowsHitTesting(false)
         }
         // minHeight 0: the frame is the window's height even when the content
         // runs taller (without it the frame grows with its content), so the
         // measurement below is the window, and any overflow runs off the
         // bottom instead of pushing the notch bar off the top.
-        .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top)
+        .frame(
+            maxWidth: .infinity,
+            minHeight: 0,
+            maxHeight: .infinity,
+            alignment: isSideDocked ? (dockEdge == .right ? .topTrailing : .topLeading) : .top
+        )
         // The hosting view fills the panel window, whose height is already
         // clamped to the screen.
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { cardSpace.recordWindowHeight($0) }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+            measuredWindowHeight = $0
+            cardSpace.recordWindowHeight($0)
+        }
         .environment(cardSpace)
+        .environment(\.isSideDocked, isSideDocked)
+        .environment(\.sideDrawerHeight, isSideDocked ? sideDrawerHeight : nil)
         // The expanded header's grouping tabs stay clear of the physical notch.
         .environment(\.sessionGroupingTabsRoom, SessionGroupingTabsLayout.room(
-            panelWidth: panelWidth, notchWidth: notchW, hasNotch: hasNotch
+            panelWidth: panelWidth, notchWidth: notchW, hasNotch: effectiveHasNotch
         ))
         .animation(NotchAnimation.open, value: appState.surface)
     }
@@ -840,12 +993,30 @@ private struct SessionGroupingTabsRoomKey: EnvironmentKey {
     static let defaultValue: CGFloat = .infinity
 }
 
+private struct IsSideDockedKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+private struct SideDrawerHeightKey: EnvironmentKey {
+    static let defaultValue: CGFloat? = nil
+}
+
 extension EnvironmentValues {
     /// Width the expanded header leaves the grouping tabs
     /// (SessionGroupingTabsLayout.room), set by NotchPanelView.
     var sessionGroupingTabsRoom: CGFloat {
         get { self[SessionGroupingTabsRoomKey.self] }
         set { self[SessionGroupingTabsRoomKey.self] = newValue }
+    }
+
+    var isSideDocked: Bool {
+        get { self[IsSideDockedKey.self] }
+        set { self[IsSideDockedKey.self] = newValue }
+    }
+
+    var sideDrawerHeight: CGFloat? {
+        get { self[SideDrawerHeightKey.self] }
+        set { self[SideDrawerHeightKey.self] = newValue }
     }
 }
 
@@ -3084,6 +3255,8 @@ private struct SessionListView: View, Equatable {
     @State private var measuredHeight = MeasuredHeight()
     /// The measured height up to the budget it was measured against
     /// (`countedContentHeight`): what redraws the list when it changes.
+    @Environment(\.isSideDocked) private var isSideDocked
+    @Environment(\.sideDrawerHeight) private var sideDrawerHeight
     @State private var contentHeight: CGFloat = 0
 
     private final class MeasuredHeight {
@@ -3140,8 +3313,10 @@ private struct SessionListView: View, Equatable {
     /// screen) less what sits above them and the footer. Unbounded until the
     /// window is measured, and for the completion card, which sizes its reply.
     private var cardRoom: CGFloat {
-        guard onlySessionId == nil, let windowHeight = space?.windowHeight, windowHeight > 0 else { return .infinity }
-        return max(0, windowHeight - heightAbove - reservedHeight - footerHeight)
+        guard onlySessionId == nil else { return .infinity }
+        let budgetHeight = isSideDocked ? (sideDrawerHeight ?? space?.windowHeight) : space?.windowHeight
+        guard let budgetHeight, budgetHeight > 0 else { return .infinity }
+        return max(0, budgetHeight - heightAbove - reservedHeight - footerHeight)
     }
 
     private var density: SessionListDensity {
@@ -3221,15 +3396,16 @@ private struct SessionListView: View, Equatable {
         // A second footer line comes out of the list's room, like the banner.
         let reserved = reservedHeight + footerExtraHeight
         let cardRoom = self.cardRoom
+        let effectiveMaxVisible = isSideDocked ? max(maxVisibleSessions, 99) : maxVisibleSessions
         let needsScroll = SessionListMetrics.needsScroll(
             isCompletionCard: onlySessionId != nil,
             sessionCount: totalSessionCount,
             // Counted again against the budget now: one that has since grown
             // can't make a list that runs past it stop scrolling.
             contentHeight: SessionListMetrics.decidingContentHeight(
-                measured: measuredHeight.value, counted: contentHeight, maxVisibleSessions: maxVisibleSessions
+                measured: measuredHeight.value, counted: contentHeight, maxVisibleSessions: effectiveMaxVisible
             ) + reserved,
-            maxVisibleSessions: maxVisibleSessions,
+            maxVisibleSessions: effectiveMaxVisible,
             density: density,
             room: cardRoom + reserved
         )
@@ -3311,7 +3487,7 @@ private struct SessionListView: View, Equatable {
         // list decides: it isn't handed the new height to redraw over.
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
             measuredHeight.value = height
-            let counted = SessionListMetrics.countedContentHeight(height, maxVisibleSessions: maxVisibleSessions)
+            let counted = SessionListMetrics.countedContentHeight(height, maxVisibleSessions: effectiveMaxVisible)
             if contentHeight != counted { contentHeight = counted }
         }
         // Cards needing you sort to the top — but not while the pointer is on
@@ -3338,20 +3514,33 @@ private struct SessionListView: View, Equatable {
             }
         }
 
+        let sideListTargetHeight: CGFloat? = (isSideDocked && onlySessionId == nil && sideDrawerHeight != nil)
+            ? max(0, (sideDrawerHeight ?? 0) - heightAbove - reservedHeight)
+            : nil
+
         VStack(spacing: 0) {
             if needsScroll {
-                ThinScrollView(maxHeight: min(SessionListMetrics.scrollHeight(maxVisibleSessions: maxVisibleSessions) - reserved, cardRoom)) {
+                let scrollMaxH = isSideDocked
+                    ? cardRoom
+                    : min(SessionListMetrics.scrollHeight(maxVisibleSessions: maxVisibleSessions) - reserved, cardRoom)
+                ThinScrollView(maxHeight: scrollMaxH) {
                     content
                 }
                 .clipShape(
                     UnevenRoundedRectangle(
-                        topLeadingRadius: 0, bottomLeadingRadius: 20,
-                        bottomTrailingRadius: 20, topTrailingRadius: 0,
+                        topLeadingRadius: 0,
+                        bottomLeadingRadius: isSideDocked ? 16 : 20,
+                        bottomTrailingRadius: isSideDocked ? 16 : 20,
+                        topTrailingRadius: 0,
                         style: .continuous
                     )
                 )
             } else {
                 content
+            }
+
+            if sideListTargetHeight != nil {
+                Spacer(minLength: 0)
             }
 
             // Full session list only — the completion card stays focused on
@@ -3370,6 +3559,7 @@ private struct SessionListView: View, Equatable {
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { footerHeight = $0 }
             }
         }
+        .frame(height: sideListTargetHeight, alignment: .top)
         .onChange(of: isHidden, initial: true) { _, hidden in
             hiddenSnapshot = hidden
                 ? HiddenSnapshot(
@@ -4885,6 +5075,7 @@ private struct SessionCard: View, Equatable {
     @AppStorage(SettingsKey.showSessionRecap) private var showSessionRecap = SettingsDefaults.showSessionRecap
     @AppStorage(SettingsKey.showModelLabel) private var showModelLabel = SettingsDefaults.showModelLabel
     @AppStorage(SettingsKey.showProjectName) private var showProjectName = SettingsDefaults.showProjectName
+    @Environment(\.isSideDocked) private var isSideDocked
     private var fontSize: CGFloat { CGFloat(contentFontSize) }
     private var aiLineLimit: Int? { aiMessageLines > 0 ? aiMessageLines : nil }
     private var approvalQueueIndex: Int? {
@@ -5000,7 +5191,7 @@ private struct SessionCard: View, Equatable {
     // MARK: Comfortable card
 
     private var comfortableBody: some View {
-        HStack(alignment: .top, spacing: 10) {
+        HStack(alignment: .top, spacing: isSideDocked ? 8 : 10) {
             mascotColumn
 
             VStack(alignment: .leading, spacing: 5) {
@@ -5032,7 +5223,7 @@ private struct SessionCard: View, Equatable {
 
                 // Session title: first user prompt (hide when detailed mode shows chat history)
                 if let prompt = session.lastUserPrompt, session.recentMessages.isEmpty {
-                    SessionGlyphLine(kind: .prompt, text: prompt, fontSize: fontSize)
+                    SessionGlyphLine(kind: .prompt, text: prompt, fontSize: fontSize, promptLineLimit: isSideDocked ? 2 : 1)
                 }
 
                 chatAndLiveRows
@@ -5045,7 +5236,7 @@ private struct SessionCard: View, Equatable {
                         fontSize: fontSize,
                         lineLimit: isCompletion
                             ? CompletionReplyMetrics.recapLineLimit
-                            : aiLineLimit.map { max($0, 2) }
+                            : aiLineLimit.map { max($0, isSideDocked ? 3 : 2) }
                     )
                     .equatable()
                     // On the completion card the reply's scroll area is sized
@@ -5055,17 +5246,17 @@ private struct SessionCard: View, Equatable {
                 }
             }
         }
-        .padding(.leading, 14)
-        .padding(.trailing, 14)
-        .padding(.vertical, 10)
+        .padding(.leading, isSideDocked ? 10 : 14)
+        .padding(.trailing, isSideDocked ? 10 : 14)
+        .padding(.vertical, isSideDocked ? 9 : 10)
         .background(cardBackground(cornerRadius: 10))
-        .padding(.horizontal, 6)
+        .padding(.horizontal, isSideDocked ? 5 : 6)
     }
 
     /// Character + subagent icons.
     private var mascotColumn: some View {
         VStack(spacing: 3) {
-            MascotView(source: session.mascotSource, status: session.status, size: 32)
+            MascotView(source: session.mascotSource, status: session.status, size: isSideDocked ? 26 : 32)
             if showAgentDetails && !session.subagents.isEmpty {
                 let sorted = session.subagents.values.sorted { $0.startTime < $1.startTime }
                 // Grid: 4 per row, 8px icons
@@ -5084,7 +5275,7 @@ private struct SessionCard: View, Equatable {
                 }
             }
         }
-        .frame(width: 36)
+        .frame(width: isSideDocked ? 28 : 36)
     }
 
     /// Status word, project name + optional session label + short ID, tags.
@@ -5092,40 +5283,80 @@ private struct SessionCard: View, Equatable {
     /// so much that the rest get less than they need: with long names and
     /// every tag up, an HStack ran the card past the panel (#395). The
     /// status word can't shrink, so it is always placed first.
+    @ViewBuilder
     private var comfortableHeader: some View {
-        FairShareHStack(spacing: 6) {
-            SessionStatusChip(status: cardStatus, fontSize: chipFontSize)
-            SessionIdentityLine(
-                session: session,
-                sessionId: sessionId,
-                projectFontSize: fontSize + 2,
-                projectColor: Palette.ink(0.95),
-                sessionFontSize: fontSize,
-                sessionColor: Palette.ink(0.76),
-                dividerColor: Palette.ink(0.28)
-            )
-            .equatable()
-            // The line itself fills the gap up to the tags: a Spacer here took
-            // a share of the row and truncated a short name beside blank space.
-            .frame(maxWidth: .infinity, alignment: .leading)
+        if isSideDocked {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 5) {
+                    SessionStatusChip(status: cardStatus, fontSize: chipFontSize)
+                    SessionIdentityLine(
+                        session: session,
+                        sessionId: sessionId,
+                        projectFontSize: fontSize + 1.5,
+                        projectColor: Palette.ink(0.95),
+                        sessionFontSize: fontSize,
+                        sessionColor: Palette.ink(0.76),
+                        dividerColor: Palette.ink(0.28)
+                    )
+                    .equatable()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
 
-            FairShareHStack(spacing: 4) {
-                if let remote = session.remoteDisplayName {
-                    SessionTag("@\(remote)", color: Palette.current.link, maxWidth: 110)
-                        .help("@\(remote)")
+                HStack(spacing: 4) {
+                    if let remote = session.remoteDisplayName {
+                        SessionTag("@\(remote)", color: Palette.current.link, maxWidth: 96)
+                            .help("@\(remote)")
+                    }
+                    if !session.subagents.isEmpty {
+                        SessionTag("+\(session.subagents.count) Sub", color: Color(red: 0.65, green: 0.55, blue: 0.95))
+                    }
+                    if session.isYoloMode == true {
+                        SessionTag("YOLO", color: Color(red: 1.0, green: 0.35, blue: 0.35))
+                    }
+                    if showModelLabel, let modelLabel = session.modelLabel {
+                        SessionTag(modelLabel, color: SessionMetadataStyle.modelTagColor, maxWidth: 96)
+                            .help(session.model ?? modelLabel)
+                    }
+                    SessionAgeTag(start: session.startTime)
+                    TerminalBadge(session: session)
+                    Spacer(minLength: 0)
                 }
-                if !session.subagents.isEmpty {
-                    SessionTag("+\(session.subagents.count) Sub", color: Color(red: 0.65, green: 0.55, blue: 0.95))
+            }
+        } else {
+            FairShareHStack(spacing: 6) {
+                SessionStatusChip(status: cardStatus, fontSize: chipFontSize)
+                SessionIdentityLine(
+                    session: session,
+                    sessionId: sessionId,
+                    projectFontSize: fontSize + 2,
+                    projectColor: Palette.ink(0.95),
+                    sessionFontSize: fontSize,
+                    sessionColor: Palette.ink(0.76),
+                    dividerColor: Palette.ink(0.28)
+                )
+                .equatable()
+                // The line itself fills the gap up to the tags: a Spacer here took
+                // a share of the row and truncated a short name beside blank space.
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                FairShareHStack(spacing: 4) {
+                    if let remote = session.remoteDisplayName {
+                        SessionTag("@\(remote)", color: Palette.current.link, maxWidth: 110)
+                            .help("@\(remote)")
+                    }
+                    if !session.subagents.isEmpty {
+                        SessionTag("+\(session.subagents.count) Sub", color: Color(red: 0.65, green: 0.55, blue: 0.95))
+                    }
+                    if session.isYoloMode == true {
+                        SessionTag("YOLO", color: Color(red: 1.0, green: 0.35, blue: 0.35))
+                    }
+                    if showModelLabel, let modelLabel = session.modelLabel {
+                        SessionTag(modelLabel, color: SessionMetadataStyle.modelTagColor, maxWidth: 120)
+                            .help(session.model ?? modelLabel)
+                    }
+                    SessionAgeTag(start: session.startTime)
+                    TerminalBadge(session: session)
                 }
-                if session.isYoloMode == true {
-                    SessionTag("YOLO", color: Color(red: 1.0, green: 0.35, blue: 0.35))
-                }
-                if showModelLabel, let modelLabel = session.modelLabel {
-                    SessionTag(modelLabel, color: SessionMetadataStyle.modelTagColor, maxWidth: 120)
-                        .help(session.model ?? modelLabel)
-                }
-                SessionAgeTag(start: session.startTime)
-                TerminalBadge(session: session)
             }
         }
     }
@@ -5141,9 +5372,10 @@ private struct SessionCard: View, Equatable {
                     ? Array(session.recentMessages.suffix(2))
                     : session.recentMessages
                 let fullReplyId = CompletionReplyMetrics.fullReplyId(in: visibleMessages, isCompletionCard: isCompletion)
+                let sideAiLimit = aiLineLimit.map { isSideDocked ? max($0, 3) : $0 }
                 let olderReplyLimit = isCompletion
-                    ? CompletionReplyMetrics.olderReplyLineLimit(aiLineLimit)
-                    : aiLineLimit
+                    ? CompletionReplyMetrics.olderReplyLineLimit(sideAiLimit)
+                    : sideAiLimit
                 ForEach(visibleMessages) { msg in
                     // Extracted to separate view so SwiftUI skips re-rendering
                     // when only the parent's hover state changes (#52 perf).
@@ -5152,6 +5384,7 @@ private struct SessionCard: View, Equatable {
                         isUser: msg.isUser,
                         fontSize: fontSize,
                         aiLineLimit: olderReplyLimit,
+                        promptLineLimit: isSideDocked ? 2 : 1,
                         isCompletionReply: msg.id == fullReplyId,
                         pinsHeight: isCompletion
                     )
@@ -5266,16 +5499,15 @@ private struct SessionCard: View, Equatable {
     private func inlineApprovalActions(tool: String, alwaysScope: ApprovalAlwaysScope) -> some View {
         let enabled = isActiveApproval
         let queuedHint = enabled ? nil : L10n.shared["session_inline_queued_hint"]
-        return HStack(spacing: 8) {
-            SessionInlineButton(
-                title: ApprovalCopy.inlineAlwaysTitle(tool: tool, scope: alwaysScope),
-                style: .link,
-                fontSize: buttonFontSize,
-                enabled: enabled,
-                help: queuedHint ?? ApprovalHints.always(scope: alwaysScope),
-                action: { appState.approvePermission(always: true, expectedSessionId: sessionId) }
-            )
-            Spacer(minLength: 8)
+        let alwaysButton = SessionInlineButton(
+            title: ApprovalCopy.inlineAlwaysTitle(tool: tool, scope: alwaysScope),
+            style: .link,
+            fontSize: buttonFontSize,
+            enabled: enabled,
+            help: queuedHint ?? ApprovalHints.always(scope: alwaysScope),
+            action: { appState.approvePermission(always: true, expectedSessionId: sessionId) }
+        )
+        let trailingButtons = HStack(spacing: 8) {
             SessionInlineButton(
                 title: showApprovalDetails ? L10n.shared["approval_details_collapse"] : L10n.shared["approval_details_expand"],
                 style: .quiet,
@@ -5298,6 +5530,20 @@ private struct SessionCard: View, Equatable {
                 help: queuedHint,
                 action: { appState.approvePermission(always: false, expectedSessionId: sessionId) }
             )
+        }
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                alwaysButton
+                Spacer(minLength: 8)
+                trailingButtons
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                alwaysButton
+                HStack(spacing: 8) {
+                    Spacer(minLength: 0)
+                    trailingButtons
+                }
+            }
         }
     }
 
@@ -5682,6 +5928,7 @@ private struct SessionGlyphLine: View {
     let kind: Kind
     let text: String
     let fontSize: CGFloat
+    var promptLineLimit: Int = 1
 
     var body: some View {
         HStack(alignment: .top, spacing: 5) {
@@ -5691,7 +5938,7 @@ private struct SessionGlyphLine: View {
                 Text(ChatMessageTextFormatter.literalText(text))
                     .font(.system(size: fontSize, design: .monospaced))
                     .foregroundStyle(SessionGlyph.promptTextColor)
-                    .lineLimit(1)
+                    .lineLimit(promptLineLimit)
                     .truncationMode(.tail)
             case .reply:
                 AssistantReplyText(text: stripDirectives(text), fontSize: fontSize, lineLimit: 1)
@@ -5986,6 +6233,468 @@ private struct NotchPanelShape: Shape {
         )
         p.closeSubpath()
         return p
+    }
+}
+
+// MARK: - Side Dock Views & Shape
+
+/// Rounded inner corners flush against either the right or left screen edge.
+private struct SidePanelShape: Shape {
+    let edge: DockEdge
+    var cornerRadius: CGFloat
+
+    var animatableData: CGFloat {
+        get { cornerRadius }
+        set { cornerRadius = newValue }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        let r = min(cornerRadius, rect.width / 2, rect.height / 2)
+        var p = Path()
+
+        if edge == .left {
+            p.move(to: CGPoint(x: rect.minX, y: rect.minY))
+            p.addLine(to: CGPoint(x: rect.maxX - r, y: rect.minY))
+            p.addQuadCurve(
+                to: CGPoint(x: rect.maxX, y: rect.minY + r),
+                control: CGPoint(x: rect.maxX, y: rect.minY)
+            )
+            p.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - r))
+            p.addQuadCurve(
+                to: CGPoint(x: rect.maxX - r, y: rect.maxY),
+                control: CGPoint(x: rect.maxX, y: rect.maxY)
+            )
+            p.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+            p.closeSubpath()
+        } else {
+            p.move(to: CGPoint(x: rect.maxX, y: rect.minY))
+            p.addLine(to: CGPoint(x: rect.minX + r, y: rect.minY))
+            p.addQuadCurve(
+                to: CGPoint(x: rect.minX, y: rect.minY + r),
+                control: CGPoint(x: rect.minX, y: rect.minY)
+            )
+            p.addLine(to: CGPoint(x: rect.minX, y: rect.maxY - r))
+            p.addQuadCurve(
+                to: CGPoint(x: rect.minX + r, y: rect.maxY),
+                control: CGPoint(x: rect.minX, y: rect.maxY)
+            )
+            p.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+            p.closeSubpath()
+        }
+
+        return p
+    }
+}
+
+private struct SideCollapsedPill: View {
+    var appState: AppState
+    let edge: DockEdge
+
+    @ObservedObject private var l10n = L10n.shared
+    @AppStorage(SettingsKey.defaultSource) private var settingsDefaultSource = SettingsDefaults.defaultSource
+    @AppStorage(SettingsKey.mascotStyle) private var mascotStyle = SettingsDefaults.mascotStyle
+    @AppStorage(SettingsKey.soundEnabled) private var soundEnabled = SettingsDefaults.soundEnabled
+    @AppStorage(SettingsKey.quietHoursEnabled) private var quietHoursEnabled = SettingsDefaults.quietHoursEnabled
+    @AppStorage(SettingsKey.quietHoursStart) private var quietHoursStart = SettingsDefaults.quietHoursStart
+    @AppStorage(SettingsKey.quietHoursEnd) private var quietHoursEnd = SettingsDefaults.quietHoursEnd
+
+    private var displaySession: SessionSnapshot? {
+        let sid = appState.rotatingSessionId ?? appState.activeSessionId ?? appState.sessions.keys.sorted().first
+        guard let sid else { return nil }
+        return appState.sessions[sid]
+    }
+
+    private var displayStatus: AgentStatus { displaySession?.status ?? .idle }
+
+    private var displaySource: String {
+        if displayStatus == .idle { return settingsDefaultSource }
+        if let s = displaySession {
+            let resolved = s.mascotSource
+            if !resolved.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return resolved
+            }
+        }
+        return appState.primarySource
+    }
+
+    private var displayOutcome: MascotOutcome? {
+        guard MascotStyle(setting: mascotStyle) == .critter else { return nil }
+        return MascotOutcome.collapsed(
+            status: displayStatus,
+            lastTurnFailed: displaySession?.lastTurnFailed == true,
+            completionGlance: appState.glanceCompletionActive
+        )
+    }
+
+    private var inQuietHours: Bool {
+        guard soundEnabled, quietHoursEnabled else { return false }
+        let c = Calendar.current.dateComponents([.hour, .minute], from: Date())
+        return SoundManager.isInQuietHours(
+            minutesSinceMidnight: (c.hour ?? 0) * 60 + (c.minute ?? 0),
+            start: quietHoursStart,
+            end: quietHoursEnd
+        )
+    }
+
+    private var hasAttentionBadge: Bool {
+        inQuietHours
+            || appState.glanceCompletionActive
+            || appState.hiddenPendingQuestionSessionId != nil
+            || appState.followUps.hintActive
+            || appState.status == .waitingApproval
+            || appState.status == .waitingQuestion
+    }
+
+    var body: some View {
+        VStack(spacing: 4) {
+            // Subtle drag handle indicating vertical repositioning
+            HStack(spacing: 2) {
+                ForEach(0..<3, id: \.self) { _ in
+                    Circle()
+                        .fill(Palette.ink(0.24))
+                        .frame(width: 2, height: 2)
+                }
+            }
+
+            MascotView(source: displaySource, status: displayStatus, size: 22, outcome: displayOutcome)
+                .id(displaySource)
+
+            if hasAttentionBadge {
+                HStack(spacing: 3) {
+                    if inQuietHours {
+                        Image(systemName: "moon.fill")
+                            .font(.system(size: 8, weight: .bold))
+                            .foregroundStyle(Palette.ink(0.5))
+                            .help(l10n["quiet_hours"])
+                    }
+                    if appState.glanceCompletionActive {
+                        Circle()
+                            .fill(Palette.current.workingBright)
+                            .frame(width: 7, height: 7)
+                            .shadow(color: Palette.current.workingBright.opacity(0.7), radius: 3)
+                    }
+                    if appState.hiddenPendingQuestionSessionId != nil {
+                        Image(systemName: "questionmark.bubble.fill")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(Palette.current.caution)
+                            .modifier(WaitingBadgePulse())
+                            .symbolEffect(.bounce, value: appState.followUps.hintPulse)
+                            .help(l10n["question_waiting_hint"])
+                    } else if appState.followUps.hintActive {
+                        Image(systemName: "bell.badge.fill")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(Palette.current.caution)
+                            .symbolEffect(.bounce, value: appState.followUps.hintPulse)
+                            .help(l10n["follow_up_hint"])
+                    } else if appState.status == .waitingApproval || appState.status == .waitingQuestion {
+                        Image(systemName: "bell.fill")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(Palette.current.caution)
+                            .modifier(WaitingBadgePulse())
+                    }
+                }
+            }
+
+            HStack(spacing: 0) {
+                let active = appState.activeSessionCount
+                let total = appState.totalSessionCount
+                if active > 0 {
+                    Text("\(active)")
+                        .foregroundStyle(Palette.current.workingBright)
+                    Text("/")
+                        .foregroundStyle(Palette.ink(0.5))
+                }
+                Text("\(total)")
+                    .foregroundStyle(Palette.ink(0.9))
+            }
+            .font(.system(size: 11, weight: .bold, design: .monospaced))
+            .lineLimit(1)
+            .minimumScaleFactor(0.75)
+        }
+        .padding(.vertical, 8)
+        .padding(.horizontal, 4)
+        .frame(minHeight: SideDockLayout.collapsedPillEstimatedHeight)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private struct SideIdlePill: View {
+    let hovered: Bool
+    @ObservedObject private var l10n = L10n.shared
+    @AppStorage(SettingsKey.soundEnabled) private var soundEnabled = SettingsDefaults.soundEnabled
+    @AppStorage(SettingsKey.defaultSource) private var defaultSource = SettingsDefaults.defaultSource
+    @StateObject private var quit = QuitConfirmation()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Group {
+            if hovered {
+                HStack(spacing: 6) {
+                    MascotView(source: defaultSource, status: .idle, size: 22)
+                        .opacity(0.9)
+                    if !quit.isArmed {
+                        Text("0")
+                            .font(.system(size: 12, weight: .bold, design: .monospaced))
+                            .foregroundStyle(Palette.ink(0.5))
+                    }
+                    HStack(spacing: 4) {
+                        NotchIconButton(
+                            icon: soundEnabled ? "speaker.wave.2" : "speaker.slash",
+                            tooltip: soundEnabled ? l10n["mute"] : l10n["enable_sound_tooltip"]
+                        ) {
+                            soundEnabled.toggle()
+                        }
+                        NotchIconButton(icon: "gearshape", tooltip: l10n["settings"]) {
+                            SettingsWindowController.shared.show()
+                        }
+                        QuitConfirmButton(confirmation: quit)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .frame(height: 40)
+            } else {
+                VStack(spacing: 4) {
+                    HStack(spacing: 2) {
+                        ForEach(0..<3, id: \.self) { _ in
+                            Circle()
+                                .fill(Palette.ink(0.22))
+                                .frame(width: 2, height: 2)
+                        }
+                    }
+                    MascotView(source: defaultSource, status: .idle, size: 22)
+                        .opacity(0.55)
+                    Text("0")
+                        .font(.system(size: 11, weight: .bold, design: .monospaced))
+                        .foregroundStyle(Palette.ink(0.45))
+                }
+                .padding(.vertical, 8)
+                .padding(.horizontal, 4)
+                .frame(minHeight: SideDockLayout.collapsedPillEstimatedHeight)
+            }
+        }
+        .animation(NotchAnimation.micro, value: hovered)
+        .animation(reduceMotion ? nil : NotchAnimation.micro, value: quit.isArmed)
+    }
+}
+
+/// Interactive resize handles along the inner vertical edge, bottom edge,
+/// and inner-bottom corner of the expanded side panel.
+private struct SidePanelResizeHandles: View {
+    let edge: DockEdge
+    let maxWidth: CGFloat
+    let maxScreenHeight: CGFloat
+    @Binding var sidePanelWidth: Double
+    @Binding var sidePanelHeight: Double
+    @Binding var isResizing: Bool
+    @Binding var resizeHUDText: String?
+
+    @State private var widthDragStart: (mouseX: CGFloat, width: CGFloat)?
+    @State private var heightDragStart: (mouseY: CGFloat, height: CGFloat)?
+    @State private var cornerDragStart: (mouse: CGPoint, width: CGFloat, height: CGFloat)?
+    @State private var hoveringInner = false
+    @State private var hoveringBottom = false
+    @State private var hoveringCorner = false
+    @State private var pushedHorizontalCursor = false
+    @State private var pushedVerticalCursor = false
+
+    private func setHorizontalCursor(_ active: Bool) {
+        if active && !pushedHorizontalCursor {
+            NSCursor.resizeLeftRight.push()
+            pushedHorizontalCursor = true
+        } else if !active && pushedHorizontalCursor {
+            NSCursor.pop()
+            pushedHorizontalCursor = false
+        }
+    }
+
+    private func setVerticalCursor(_ active: Bool) {
+        if active && !pushedVerticalCursor {
+            NSCursor.resizeUpDown.push()
+            pushedVerticalCursor = true
+        } else if !active && pushedVerticalCursor {
+            NSCursor.pop()
+            pushedVerticalCursor = false
+        }
+    }
+
+    private func updateHUD() {
+        let w = Int(SideDockLayout.clampedSideWidth(CGFloat(sidePanelWidth), maxWidth: maxWidth).rounded())
+        let h = Int(SideDockLayout.clampedSideHeight(CGFloat(sidePanelHeight), maxHeight: maxScreenHeight).rounded())
+        resizeHUDText = "\(w) × \(h)"
+    }
+
+    var body: some View {
+        ZStack {
+            // Inner vertical edge (width)
+            HStack(spacing: 0) {
+                if edge == .left { Spacer(minLength: 0) }
+                ZStack {
+                    Color.clear
+                    Capsule()
+                        .fill(Palette.ink(hoveringInner || widthDragStart != nil ? 0.45 : 0.16))
+                        .frame(width: 3, height: 28)
+                }
+                .frame(width: 10)
+                .contentShape(Rectangle())
+                .onHover { hovering in
+                    hoveringInner = hovering
+                    setHorizontalCursor(hovering || widthDragStart != nil)
+                }
+                .gesture(
+                    DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                        .onChanged { _ in
+                            let mouseX = NSEvent.mouseLocation.x
+                            if widthDragStart == nil {
+                                widthDragStart = (
+                                    mouseX,
+                                    SideDockLayout.clampedSideWidth(CGFloat(sidePanelWidth), maxWidth: maxWidth)
+                                )
+                                isResizing = true
+                                setHorizontalCursor(true)
+                            }
+                            if let start = widthDragStart {
+                                let newW = SideDockLayout.resizedWidth(
+                                    startWidth: start.width,
+                                    deltaX: mouseX - start.mouseX,
+                                    edge: edge,
+                                    maxWidth: maxWidth
+                                )
+                                sidePanelWidth = Double(newW)
+                                updateHUD()
+                            }
+                        }
+                        .onEnded { _ in
+                            widthDragStart = nil
+                            isResizing = false
+                            resizeHUDText = nil
+                            setHorizontalCursor(hoveringInner)
+                        }
+                )
+                if edge == .right { Spacer(minLength: 0) }
+            }
+            .padding(.vertical, 18)
+
+            // Bottom edge (max height)
+            VStack(spacing: 0) {
+                Spacer(minLength: 0)
+                ZStack {
+                    Color.clear
+                    Capsule()
+                        .fill(Palette.ink(hoveringBottom || heightDragStart != nil ? 0.45 : 0.16))
+                        .frame(width: 28, height: 3)
+                }
+                .frame(height: 10)
+                .contentShape(Rectangle())
+                .onHover { hovering in
+                    hoveringBottom = hovering
+                    setVerticalCursor(hovering || heightDragStart != nil)
+                }
+                .gesture(
+                    DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                        .onChanged { _ in
+                            let mouseY = NSEvent.mouseLocation.y
+                            if heightDragStart == nil {
+                                heightDragStart = (
+                                    mouseY,
+                                    SideDockLayout.clampedSideHeight(CGFloat(sidePanelHeight), maxHeight: maxScreenHeight)
+                                )
+                                isResizing = true
+                                setVerticalCursor(true)
+                            }
+                            if let start = heightDragStart {
+                                let newH = SideDockLayout.resizedHeight(
+                                    startHeight: start.height,
+                                    deltaY: mouseY - start.mouseY,
+                                    maxHeight: maxScreenHeight
+                                )
+                                sidePanelHeight = Double(newH)
+                                updateHUD()
+                            }
+                        }
+                        .onEnded { _ in
+                            heightDragStart = nil
+                            isResizing = false
+                            resizeHUDText = nil
+                            setVerticalCursor(hoveringBottom)
+                        }
+                )
+            }
+            .padding(.horizontal, 18)
+
+            // Inner-bottom corner (width + height)
+            VStack(spacing: 0) {
+                Spacer(minLength: 0)
+                HStack(spacing: 0) {
+                    if edge == .left { Spacer(minLength: 0) }
+                    RoundedRectangle(cornerRadius: 3)
+                        .fill(Palette.ink(hoveringCorner || cornerDragStart != nil ? 0.42 : 0.14))
+                        .frame(width: 7, height: 7)
+                        .padding(4)
+                        .frame(width: 16, height: 16)
+                        .contentShape(Rectangle())
+                        .onHover { hovering in
+                            hoveringCorner = hovering
+                            setHorizontalCursor(hovering || cornerDragStart != nil)
+                        }
+                        .gesture(
+                            DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                                .onChanged { _ in
+                                    let mouse = NSEvent.mouseLocation
+                                    if cornerDragStart == nil {
+                                        cornerDragStart = (
+                                            mouse,
+                                            SideDockLayout.clampedSideWidth(CGFloat(sidePanelWidth), maxWidth: maxWidth),
+                                            SideDockLayout.clampedSideHeight(CGFloat(sidePanelHeight), maxHeight: maxScreenHeight)
+                                        )
+                                        isResizing = true
+                                        setHorizontalCursor(true)
+                                    }
+                                    if let start = cornerDragStart {
+                                        sidePanelWidth = Double(SideDockLayout.resizedWidth(
+                                            startWidth: start.width,
+                                            deltaX: mouse.x - start.mouse.x,
+                                            edge: edge,
+                                            maxWidth: maxWidth
+                                        ))
+                                        sidePanelHeight = Double(SideDockLayout.resizedHeight(
+                                            startHeight: start.height,
+                                            deltaY: mouse.y - start.mouse.y,
+                                            maxHeight: maxScreenHeight
+                                        ))
+                                        updateHUD()
+                                    }
+                                }
+                                .onEnded { _ in
+                                    cornerDragStart = nil
+                                    isResizing = false
+                                    resizeHUDText = nil
+                                    setHorizontalCursor(hoveringCorner)
+                                }
+                        )
+                    if edge == .right { Spacer(minLength: 0) }
+                }
+            }
+
+            if let hud = resizeHUDText {
+                VStack {
+                    Spacer()
+                    Text(hud)
+                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(Palette.ink(0.9))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(Palette.ink(0.14)))
+                        .padding(.bottom, 14)
+                }
+                .allowsHitTesting(false)
+            }
+        }
+        .onDisappear {
+            setHorizontalCursor(false)
+            setVerticalCursor(false)
+            isResizing = false
+            resizeHUDText = nil
+        }
     }
 }
 
@@ -6599,6 +7308,7 @@ private struct ChatMessageRow: View, Equatable {
     let isUser: Bool
     let fontSize: CGFloat
     let aiLineLimit: Int?
+    var promptLineLimit: Int = 1
     /// The finished reply on the completion card: rendered in full, ignoring
     /// aiLineLimit.
     var isCompletionReply = false
@@ -6610,6 +7320,7 @@ private struct ChatMessageRow: View, Equatable {
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.text == rhs.text && lhs.isUser == rhs.isUser
         && lhs.fontSize == rhs.fontSize && lhs.aiLineLimit == rhs.aiLineLimit
+        && lhs.promptLineLimit == rhs.promptLineLimit
         && lhs.isCompletionReply == rhs.isCompletionReply && lhs.pinsHeight == rhs.pinsHeight
     }
 
@@ -6626,7 +7337,7 @@ private struct ChatMessageRow: View, Equatable {
                 Text(ChatMessageTextFormatter.literalText(text))
                     .font(.system(size: fontSize, design: .monospaced))
                     .foregroundStyle(SessionGlyph.promptTextColor)
-                    .lineLimit(1)
+                    .lineLimit(promptLineLimit)
                     .truncationMode(.tail)
             }
         } else {
