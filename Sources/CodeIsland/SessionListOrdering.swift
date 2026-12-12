@@ -241,6 +241,7 @@ enum SessionListGrouping {
         ("codex", "Codex"),
         ("gemini", "Gemini"),
         ("google-antigravity", "Google Antigravity"),
+        (DoubaoWork.source, DoubaoWork.displayName),
         ("cursor", "Grok Build (Cursor)"),
         ("trae", "TRAE"),
         ("traecn", "TRAE CN"),

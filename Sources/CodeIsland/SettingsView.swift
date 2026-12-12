@@ -797,6 +797,7 @@ private struct BehaviorPage: View {
 // MARK: - Hooks Page
 
 private struct HooksPage: View {
+    @AppStorage(SettingsKey.trackDoubaoWork) private var trackDoubaoWork = SettingsDefaults.trackDoubaoWork
     var appState: AppState?
     @ObservedObject private var l10n = L10n.shared
     @ObservedObject private var socketHealth = HookSocketHealth.shared
@@ -982,6 +983,24 @@ private struct HooksPage: View {
 
             ClaudeDesktopCoworkSection(appState: appState)
             GeminiDesktopSettingsSection()
+            Section(DoubaoWork.displayName) {
+                HStack(spacing: 8) {
+                    if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: DoubaoWork.bundleID) {
+                        Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
+                            .resizable()
+                            .frame(width: 20, height: 20)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Toggle(l10n["doubao_work_tracking"], isOn: $trackDoubaoWork)
+                            .onChange(of: trackDoubaoWork) { _, _ in
+                                (NSApp.delegate as? AppDelegate)?.updateDoubaoWorkMonitor()
+                            }
+                        Text(l10n["doubao_work_tracking_detail"])
+                            .font(.system(size: 11))
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+            }
 
             Section(l10n["extra_config_dirs_title"]) {
                 Text(l10n[newExtraDirCLI == .antigravity ? "extra_config_dirs_antigravity_desc" : "extra_config_dirs_desc"])

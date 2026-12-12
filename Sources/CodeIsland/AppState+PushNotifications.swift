@@ -174,6 +174,7 @@ extension AppState {
     ///   back and the deferred one already went out.
     @discardableResult
     func pushFollowUpReminder(_ reminder: FollowUpReminder) -> PushDecision {
+        guard !reminder.sessionId.hasPrefix(DoubaoWork.sessionPrefix) else { return .disabled }
         let notifier = PushNotifier.shared
         guard notifier.isEnabled else { return .disabled }
         if reminder.delivery == .catchUp { return .skipped(.userPresent) }

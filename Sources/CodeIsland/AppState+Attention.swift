@@ -28,7 +28,7 @@ extension AppState {
             // at a row that isn't there. Its sound and push are as before; its
             // requests still surface.
             completionStyle: Self.permissionOnlyMode() || !isInSessionList(sessionId) ? .off : Self.completionStyle(),
-            pushEnabled: PushNotifier.shared.isEnabled,
+            pushEnabled: !sessionId.hasPrefix(DoubaoWork.sessionPrefix) && PushNotifier.shared.isEnabled,
             sessionInFront: { [weak self] in
                 guard let self else { return false }
                 return self.isSmartSuppressed(sessionId: sessionId, isTerminalFrontmost: terminalFrontmost)

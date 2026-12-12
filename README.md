@@ -354,6 +354,13 @@ Google's Gemini app for Mac runs no hooks, so CodeIsland reads its window throug
 
 </details>
 
+<details>
+<summary><b>Doubao Work</b></summary>
+
+Enable **Settings → Hooks → Doubao Work** to show active tasks and get local completion cues. CodeIsland reads recent task lifecycle records from the app’s local frontend logs only while Doubao Work is running. On launch it recovers active tasks across log rotations, reading up to four hours and 512 MiB. This integration keeps no saved cards, reads no prompt or reply fields, and sends no completion pushes to phone or chat channels. Click a card to bring Doubao Work forward.
+
+</details>
+
 <a name="push"></a>
 <details>
 <summary><b>Phone & chat pushes</b></summary>

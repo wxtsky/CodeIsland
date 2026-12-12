@@ -812,7 +812,8 @@ final class AppState {
         //    clock right after: their session store stays silent through a long
         //    tool run and for as long as a permission card is left open.
         for (key, session) in sessions
-            where !processMonitor.isWatching(key)
+            where !key.hasPrefix(DoubaoWork.sessionPrefix)
+            && !processMonitor.isWatching(key)
             && session.status != .idle
             && !session.isRemote
             && !key.hasPrefix(Self.coworkSessionPrefix)
@@ -2098,7 +2099,7 @@ final class AppState {
         providerTitleGenerations[cardId, default: 0] += 1
     }
 
-    func handleEvent(_ event: HookEvent) {
+    func handleEvent(_ event: HookEvent, notify: Bool = true) {
         // Cursor ran both of CodeIsland's hooks for this step, or Kiro both of
         // its for this event: the second copy is the same prompt or finished
         // turn, not another one to chime for.
@@ -2344,7 +2345,9 @@ final class AppState {
         if sessions[sessionId] == nil {
             subject.isChild = true
         }
-        let attention = decideAttention(.hookEvent(reduction.facts), sessionId: sessionId, subject: subject)
+        let attention = notify
+            ? decideAttention(.hookEvent(reduction.facts), sessionId: sessionId, subject: subject)
+            : AttentionDecision()
         if let push = attention.push {
             pushTurnEnded(
                 push,
@@ -3885,7 +3888,8 @@ final class AppState {
         // Two saved keys can now resolve to the same Desktop card. Prefer the
         // latest snapshot regardless of their order in the persisted file.
         for p in persisted.sorted(by: { $0.lastActivity > $1.lastActivity }) where p.lastActivity > cutoff {
-            guard let source = SessionSnapshot.normalizedSupportedSource(p.source) else { continue }
+            guard let source = SessionSnapshot.normalizedSupportedSource(p.source),
+                  source != DoubaoWork.source else { continue }
             let isGeminiConversation = source == "gemini" && p.termBundleId == GeminiDesktop.bundleID
                 && p.sessionId.hasPrefix(GeminiDesktop.conversationSessionPrefix)
             let restoredSessionId = CodexDiscovery.canonicalRestoredCodexSessionId(

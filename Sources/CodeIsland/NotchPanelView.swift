@@ -6271,6 +6271,7 @@ let cliIconFiles: [String: String] = [
 /// to present in a way that suggests endorsement, so CodeIsland does not
 /// ship it: DeepSeek Harness Desktop supplies it, and dsh.png stands in.
 let cliIconAppBundleIds: [String: String] = [
+    DoubaoWork.source: DoubaoWork.bundleID,
     "aiwork": "com.alipay.dtcoder.ide",
     "aiwork-cli": "com.alipay.dtcoder.ide",
     "dsh": "com.deepseek.dsh",

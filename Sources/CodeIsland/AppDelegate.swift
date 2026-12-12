@@ -10,6 +10,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     var panelController: PanelWindowController?
     private var hookServer: HookServer?
     private var geminiMonitor: Task<Void, Never>?
+    private var doubaoWorkMonitor: Task<Void, Never>?
     private var hookRecoveryTimer: Timer?
     private var lastHookCheck: Date = .distantPast
     private let hotKeyManager = GlobalHotKeyManager()
@@ -120,6 +121,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             appState.startAiWorkWatcher()
             appState.startCoworkWatcher()
             updateGeminiMonitor()
+            updateDoubaoWorkMonitor()
             RemoteManager.shared.startup()
         }
 
@@ -255,8 +257,37 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         hookServer?.stop()
         appState.stopCodexAppServerWatcher()
         geminiMonitor?.cancel()
+        doubaoWorkMonitor?.cancel()
         appState.stopAiWorkWatcher()
         appState.stopSessionDiscovery()
+    }
+
+    func updateDoubaoWorkMonitor() {
+        doubaoWorkMonitor?.cancel()
+        doubaoWorkMonitor = nil
+        guard UserDefaults.standard.bool(forKey: SettingsKey.trackDoubaoWork),
+              !RuntimeEnvironment.isIsolated, !RuntimeEnvironment.isRunningTests else {
+            for id in appState.sessions.keys where id.hasPrefix(DoubaoWork.sessionPrefix) {
+                appState.removeSession(id)
+            }
+            return
+        }
+        doubaoWorkMonitor = Task.detached(priority: .utility) { [weak appState] in
+            await DoubaoWork.observe { @MainActor [weak appState] changes, recovered in
+                guard !Task.isCancelled, let appState else { return }
+                for change in changes {
+                    var payload = change.payload
+                    // A completion for an unknown turn has no observed start.
+                    guard change.phase == .started || appState.sessions[change.sessionID] != nil else { continue }
+                    if change.phase == .completed {
+                        payload["last_assistant_message"] = L10n.shared["reply_complete_placeholder"]
+                    }
+                    if let event = HookEvent(json: payload) {
+                        appState.handleEvent(event, notify: !recovered)
+                    }
+                }
+            }
+        }
     }
 
     func updateGeminiMonitor() {
