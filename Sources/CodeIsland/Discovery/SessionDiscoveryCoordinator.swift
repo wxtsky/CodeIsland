@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 import CoreServices
 import os.log
 import CodeIslandCore
@@ -20,12 +21,12 @@ private final class ProjectsWatcherBox: @unchecked Sendable {
         lock.unlock()
     }
 
-    func handleChange() {
+    func handleChange(paths: [String], needsFullRescan: Bool) {
         lock.lock()
         let isCancelled = cancelled
         lock.unlock()
         guard !isCancelled else { return }
-        coordinator?.handleProjectsDirChange()
+        coordinator?.handleProjectsDirChange(paths: paths, needsFullRescan: needsFullRescan)
     }
 }
 
@@ -44,15 +45,22 @@ final class SessionDiscoveryCoordinator {
     struct Scanners: Sendable {
         /// The full scan, over every enabled source.
         var sessions: @Sendable () -> [DiscoveredSession]
+        /// Targeted scan for a specific subset of sources changed via FSEvents.
+        /// Nil in test/inert scanners (falls back to `sessions`).
+        var sessionsForSources: (@Sendable (Set<String>) -> [DiscoveredSession])? = nil
         /// Codex Desktop threads from Codex's state database.
         var codexDesktopSessions: @Sendable () -> [DiscoveredSession]
         /// The Cursor Agent Task index: a walk of `~/.cursor/projects`.
         var cursorSubagentIndex: @Sendable () -> CursorSubagentTranscriptIndex
         /// The session stores the watcher follows (none: no watcher).
         var watchRoots: @Sendable () -> [String]
+        /// Source-tagged session store roots so FSEvents changed paths map back to
+        /// only the affected provider(s). Nil in test/inert scanners.
+        var watchRootEntries: (@Sendable () -> [SessionDiscovery.WatchRootEntry])? = nil
 
         static let live = Scanners(
             sessions: { SessionDiscovery.findDiscoveredSessions() },
+            sessionsForSources: { SessionDiscovery.findDiscoveredSessions(sources: $0) },
             codexDesktopSessions: {
                 ConfigInstaller.isEnabled(source: "codex")
                     ? CodexDiscovery.findRecentCodexDesktopSessions()
@@ -61,7 +69,8 @@ final class SessionDiscoveryCoordinator {
             cursorSubagentIndex: {
                 CursorSubagentTranscriptIndex.scan(home: FileManager.default.homeDirectoryForCurrentUser.path)
             },
-            watchRoots: { SessionDiscovery.discoveryWatchRoots() }
+            watchRoots: { SessionDiscovery.discoveryWatchRoots() },
+            watchRootEntries: { SessionDiscovery.discoveryWatchRootEntries() }
         )
 
         static let inert = Scanners(
@@ -83,8 +92,10 @@ final class SessionDiscoveryCoordinator {
     // released there by async XCTest ARC). Only mutated on the main actor.
     nonisolated(unsafe) private var fsEventStream: FSEventStreamRef?
     nonisolated(unsafe) private var projectsWatcherBox: ProjectsWatcherBox?
+    private var activeWatchEntries: [SessionDiscovery.WatchRootEntry] = []
     nonisolated(unsafe) private var scanTask: Task<Void, Never>?
-    private var pendingRescan = false
+    private var pendingFullRescan = false
+    private var pendingSources: Set<String> = []
     nonisolated(unsafe) private var codexDesktopScanTask: Task<Void, Never>?
     private var lastCodexDesktopPollAt: Date?
     /// Bumped by `stop()`: a scan from before it lands dropped, and leaves
@@ -114,20 +125,33 @@ final class SessionDiscoveryCoordinator {
         startProjectsWatcher()
     }
 
-    /// Scan every enabled source; a request made while a scan runs is
-    /// coalesced into one rescan after it.
-    func requestScan() {
+    /// Scan every enabled source (or only `sources` when targeted by FSEvents);
+    /// requests made while a scan runs are coalesced into one rescan after it.
+    func requestScan(sources: Set<String>? = nil) {
         guard !isStopped else { return }
         if scanTask != nil {
-            pendingRescan = true
+            if let sources {
+                if !pendingFullRescan {
+                    pendingSources.formUnion(sources)
+                }
+            } else {
+                pendingFullRescan = true
+                pendingSources.removeAll()
+            }
             return
         }
 
-        pendingRescan = false
-        let scan = scanners.sessions
+        let targetedScan: (@Sendable () -> [DiscoveredSession])? = sources.flatMap { set in
+            scanners.sessionsForSources.map { fn in { @Sendable in fn(set) } }
+        }
+        let scan: @Sendable () -> [DiscoveredSession] = targetedScan ?? scanners.sessions
         let generation = self.generation
+        let shouldRelieveMalloc = !RuntimeEnvironment.isRunningTests
         scanTask = Task.detached { [weak self] in
             let discovered = scan()
+            if shouldRelieveMalloc {
+                _ = Darwin.malloc_zone_pressure_relief(nil, 0)
+            }
             guard !Task.isCancelled else { return }
             await MainActor.run { [weak self] in
                 guard let self, self.generation == generation else { return }
@@ -137,9 +161,14 @@ final class SessionDiscoveryCoordinator {
                 }
                 self.onDiscovered(discovered)
                 self.scanTask = nil
-                if self.pendingRescan {
-                    self.pendingRescan = false
+                if self.pendingFullRescan {
+                    self.pendingFullRescan = false
+                    self.pendingSources.removeAll()
                     self.requestScan()
+                } else if !self.pendingSources.isEmpty {
+                    let nextSources = self.pendingSources
+                    self.pendingSources.removeAll()
+                    self.requestScan(sources: nextSources)
                 }
             }
         }
@@ -186,8 +215,12 @@ final class SessionDiscoveryCoordinator {
         guard !isStopped, codexDesktopScanTask == nil else { return }
         let scan = scanners.codexDesktopSessions
         let generation = self.generation
+        let shouldRelieveMalloc = !RuntimeEnvironment.isRunningTests
         codexDesktopScanTask = Task.detached { [weak self] in
             let discovered = scan()
+            if shouldRelieveMalloc {
+                _ = Darwin.malloc_zone_pressure_relief(nil, 0)
+            }
             guard !Task.isCancelled else { return }
             await MainActor.run { [weak self] in
                 guard let self, self.generation == generation else { return }
@@ -204,8 +237,10 @@ final class SessionDiscoveryCoordinator {
     /// FSEventStream on known session-store roots — fires when transcript/event files change.
     func startProjectsWatcher() {
         guard !isStopped, fsEventStream == nil else { return }
-        let watchRoots = scanners.watchRoots()
+        let entries = scanners.watchRootEntries?() ?? []
+        let watchRoots = entries.isEmpty ? scanners.watchRoots() : entries.map(\.path)
         guard !watchRoots.isEmpty else { return }
+        activeWatchEntries = entries
 
         let box = ProjectsWatcherBox()
         box.coordinator = self
@@ -218,10 +253,28 @@ final class SessionDiscoveryCoordinator {
 
         let stream = FSEventStreamCreate(
             nil,
-            { (_, info, _, _, _, _) in
+            { (_, info, numEvents, eventPaths, eventFlags, _) in
                 guard let info = info else { return }
                 let box = Unmanaged<ProjectsWatcherBox>.fromOpaque(info).takeUnretainedValue()
-                box.handleChange()
+                let rescanFlags = FSEventStreamEventFlags(
+                    kFSEventStreamEventFlagMustScanSubDirs
+                        | kFSEventStreamEventFlagUserDropped
+                        | kFSEventStreamEventFlagKernelDropped
+                        | kFSEventStreamEventFlagRootChanged
+                )
+                let cfPaths = unsafeBitCast(eventPaths, to: NSArray.self)
+                var paths: [String] = []
+                paths.reserveCapacity(numEvents)
+                var needsFullRescan = false
+                for index in 0..<numEvents {
+                    if eventFlags[index] & rescanFlags != 0 {
+                        needsFullRescan = true
+                    }
+                    if let path = cfPaths[index] as? String {
+                        paths.append(path)
+                    }
+                }
+                box.handleChange(paths: paths, needsFullRescan: needsFullRescan)
             },
             &context,
             watchRoots as CFArray,
@@ -258,23 +311,34 @@ final class SessionDiscoveryCoordinator {
         isStopped = true
         generation += 1
         tearDownProjectsWatcher()
+        activeWatchEntries = []
         scanTask?.cancel()
         scanTask = nil
-        pendingRescan = false
+        pendingFullRescan = false
+        pendingSources.removeAll()
         codexDesktopScanTask?.cancel()
         codexDesktopScanTask = nil
         lastCodexDesktopPollAt = nil
     }
 
     /// Called by FSEventStream when a known session-store directory changes.
-    nonisolated fileprivate func handleProjectsDirChange() {
+    nonisolated fileprivate func handleProjectsDirChange(paths: [String], needsFullRescan: Bool) {
         Task { @MainActor [weak self] in
             guard let self = self else { return }
             // FSEvents already coalesces writes with a two-second latency, and
             // requestScan() coalesces events that arrive during a scan.
-            // Dropping events in an additional time window can miss the final
-            // lifecycle write and leave the island showing stale state.
-            self.requestScan()
+            // Map changed paths back to ONLY the affected provider(s) instead
+            // of scanning all 13 providers on every transcript write.
+            if !needsFullRescan,
+               !self.activeWatchEntries.isEmpty,
+               let affected = SessionDiscovery.affectedSources(
+                   forChangedPaths: paths,
+                   watchEntries: self.activeWatchEntries
+               ) {
+                self.requestScan(sources: affected)
+            } else {
+                self.requestScan()
+            }
         }
     }
 

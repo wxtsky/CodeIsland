@@ -133,6 +133,10 @@ class HookServer {
     }
 
     func stop() {
+        for context in connectionContexts.values {
+            context.watchdogTask?.cancel()
+            context.watchdogTask = nil
+        }
         let listener = listener
         listener?.stop()
         self.listener = nil
@@ -716,6 +720,7 @@ class HookServer {
     private final class ConnectionContext {
         let id = UUID()
         var responded: Bool = false
+        var watchdogTask: Task<Void, Never>?
     }
 
     private var connectionContexts: [ObjectIdentifier: ConnectionContext] = [:]
@@ -761,6 +766,8 @@ class HookServer {
         connection.onClose { [weak self, connection] in
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
+                    context.watchdogTask?.cancel()
+                    context.watchdogTask = nil
                     guard let self else { return }
                     if !context.responded {
                         self.appState.handleHookGone(connectionId: context.id)
@@ -778,10 +785,13 @@ class HookServer {
         // dropped. A hook still there is never cut off: it waits as long as
         // its agent lets it (the bridge up to 86400 s), for someone who
         // stepped away (#306), and its request stays answerable.
+        // Stored on `context` and cancelled immediately in `sendResponse` / `onClose`
+        // so completed hooks never leave 300s sleeping Tasks + dispatch_source_t timers behind.
         let interval = UInt64(heldRequestCheckInterval * 1_000_000_000)
-        Task { @MainActor [weak self, weak connection] in
+        context.watchdogTask = Task { @MainActor [weak self, weak connection] in
             while (try? await Task.sleep(nanoseconds: interval)) != nil {
-                guard let self, let connection,
+                guard !Task.isCancelled,
+                      let self, let connection,
                       self.connectionContexts[connId] === context,
                       !context.responded else { return }
                 connection.closeIfPeerGone()
@@ -795,6 +805,8 @@ class HookServer {
         // ignores our own teardown.
         if let context = connectionContexts[ObjectIdentifier(connection)] {
             context.responded = true
+            context.watchdogTask?.cancel()
+            context.watchdogTask = nil
         }
         // An edge that sent facts gets what the bridge would have printed.
         var data = data

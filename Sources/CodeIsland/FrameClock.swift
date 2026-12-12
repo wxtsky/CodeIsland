@@ -51,23 +51,40 @@ private struct FrameClockFace<Content: View>: View {
     let enabled: Bool
     let content: (TimeInterval) -> Content
     @State private var heldTime = Date.timeIntervalSinceReferenceDate
+    @State private var attachedBeat: FrameBeat?
 
     var body: some View {
         content(enabled ? beat.time : heldTime)
-            // The ticker runs while some clock is on screen, and stops with the
-            // last one: a still island schedules nothing. A clock moving to
-            // another rate leaves the old beat for the new one.
-            .task(id: Attachment(enabled: enabled, steps: beat.steps)) {
-                guard enabled else {
-                    heldTime = Date.timeIntervalSinceReferenceDate
-                    return
-                }
-                beat.attach()
-                defer { beat.detach() }
-                while !Task.isCancelled {
-                    try? await Task.sleep(for: .seconds(3600))
-                }
+            // Attach/detach synchronously via view lifecycle instead of holding a
+            // sleeping `.task { Task.sleep(3600s) }` per mounted clock, so idle
+            // clocks allocate zero Tasks and zero dispatch_source_t timers.
+            .onAppear {
+                syncAttachment()
             }
+            .onChange(of: Attachment(enabled: enabled, steps: beat.steps)) { _, _ in
+                syncAttachment()
+            }
+            .onDisappear {
+                detachIfNeeded()
+            }
+    }
+
+    private func syncAttachment() {
+        guard enabled else {
+            detachIfNeeded()
+            heldTime = Date.timeIntervalSinceReferenceDate
+            return
+        }
+        if attachedBeat === beat { return }
+        detachIfNeeded()
+        beat.attach()
+        attachedBeat = beat
+    }
+
+    private func detachIfNeeded() {
+        guard let existing = attachedBeat else { return }
+        existing.detach()
+        attachedBeat = nil
     }
 }
 
@@ -100,7 +117,8 @@ final class FrameBeat {
     }
 
     fileprivate func detach() {
-        clocks -= 1
+        clocks = max(0, clocks - 1)
+        FrameTicker.shared.stopIfIdle()
     }
 }
 
@@ -132,14 +150,22 @@ final class FrameTicker {
 
     fileprivate func start() {
         guard task == nil else { return }
+        guard beats.values.contains(where: { $0.clocks > 0 }) else { return }
         task = Task { [weak self] in
             while let self, self.beats.values.contains(where: { $0.clocks > 0 }), !Task.isCancelled {
                 let wait = Self.step - Date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: Self.step)
-                try? await Task.sleep(for: .seconds(wait))
+                try? await Task.sleep(for: .seconds(max(0.001, wait)))
+                guard !Task.isCancelled, self.beats.values.contains(where: { $0.clocks > 0 }) else { break }
                 self.tick()
             }
             self?.task = nil
         }
+    }
+
+    fileprivate func stopIfIdle() {
+        guard !beats.values.contains(where: { $0.clocks > 0 }) else { return }
+        task?.cancel()
+        task = nil
     }
 
     private func tick() {

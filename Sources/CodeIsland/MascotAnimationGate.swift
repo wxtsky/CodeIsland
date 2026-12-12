@@ -18,7 +18,7 @@ import SwiftUI
 /// via `.id()` — get torn down and re-anchored to the *new* current time rather
 /// than replaying the gap.
 @MainActor
-final class MascotAnimationGate: ObservableObject {
+final class MascotAnimationGate: NSObject, ObservableObject {
     static let shared = MascotAnimationGate()
 
     /// Bumped whenever the system wakes so periodic schedules re-anchor to "now".
@@ -46,8 +46,13 @@ final class MascotAnimationGate: ObservableObject {
     }
 
     private var observers: [NSObjectProtocol] = []
+    private var isDisplayAwake: Bool = true
+    private var isSessionActive: Bool = true
+    private var isScreensaverRunning: Bool = false
 
-    private init() {}
+    private override init() {
+        super.init()
+    }
 
     /// Pure decision used by `animationsActive` and unit tests. Animations only
     /// run while the panel is visible *and* the machine is awake — there is no
@@ -92,13 +97,40 @@ final class MascotAnimationGate: ObservableObject {
 
         for name in sleepNames {
             observers.append(wsCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor in self?.setAwake(false) }
+                Task { @MainActor in self?.setDisplayAwake(false) }
             })
         }
         for name in wakeNames {
             observers.append(wsCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor in self?.setAwake(true) }
+                Task { @MainActor in self?.setDisplayAwake(true) }
             })
+        }
+
+        observers.append(wsCenter.addObserver(
+            forName: NSWorkspace.sessionDidResignActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.setSessionActive(false) }
+        })
+        observers.append(wsCenter.addObserver(
+            forName: NSWorkspace.sessionDidBecomeActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.setSessionActive(true) }
+        })
+
+        let distributed = DistributedNotificationCenter.default()
+        for name in [
+            "com.apple.screenIsLocked",
+            "com.apple.screenIsUnlocked",
+            "com.apple.screensaver.didstart",
+            "com.apple.screensaver.didstop",
+        ] {
+            distributed.addObserver(
+                self,
+                selector: #selector(handleDistributedNotification(_:)),
+                name: Notification.Name(name),
+                object: nil,
+                suspensionBehavior: .deliverImmediately
+            )
         }
 
         setReduceMotion(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
@@ -135,6 +167,25 @@ final class MascotAnimationGate: ObservableObject {
         if !settled { epoch &+= 1 }
     }
 
+    private func setDisplayAwake(_ awake: Bool) {
+        isDisplayAwake = awake
+        reconcileAwakeState()
+    }
+
+    private func setSessionActive(_ active: Bool) {
+        isSessionActive = active
+        reconcileAwakeState()
+    }
+
+    private func setScreensaverRunning(_ running: Bool) {
+        isScreensaverRunning = running
+        reconcileAwakeState()
+    }
+
+    private func reconcileAwakeState() {
+        setAwake(isDisplayAwake && isSessionActive && !isScreensaverRunning)
+    }
+
     private func setAwake(_ awake: Bool) {
         guard isAwake != awake else { return }
         isAwake = awake
@@ -143,11 +194,26 @@ final class MascotAnimationGate: ObservableObject {
         if awake { epoch &+= 1 }
     }
 
+    @objc private nonisolated func handleDistributedNotification(_ note: Notification) {
+        let name = note.name.rawValue
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            switch name {
+            case "com.apple.screenIsLocked": self.setSessionActive(false)
+            case "com.apple.screenIsUnlocked": self.setSessionActive(true)
+            case "com.apple.screensaver.didstart": self.setScreensaverRunning(true)
+            case "com.apple.screensaver.didstop": self.setScreensaverRunning(false)
+            default: break
+            }
+        }
+    }
+
     deinit {
         let wsCenter = NSWorkspace.shared.notificationCenter
         for observer in observers {
             wsCenter.removeObserver(observer)
         }
+        DistributedNotificationCenter.default().removeObserver(self)
     }
 }
 

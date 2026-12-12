@@ -93,22 +93,24 @@ struct SettingsView: View {
             .listStyle(.sidebar)
             .navigationSplitViewColumnWidth(200)
         } detail: {
-            Group {
-                switch selectedPage {
-                case .general: GeneralPage()
-                case .behavior: BehaviorPage(appState: appState)
-                case .appearance: AppearancePage()
-                case .mascots: MascotsPage()
-                case .sound: SoundPage()
-                case .shortcuts: ShortcutsPage()
-                case .remote: RemoteHostsPage()
-                case .hooks: HooksPage(appState: appState)
-                case .buddy: BuddyPage()
-                case .about: AboutPage()
-                }
-            }
+            pageView(for: selectedPage)
         }
         .toolbar(removing: .sidebarToggle)
+    }
+
+    private func pageView(for page: SettingsPage) -> AnyView {
+        switch page {
+        case .general: return AnyView(GeneralPage())
+        case .behavior: return AnyView(BehaviorPage(appState: appState))
+        case .appearance: return AnyView(AppearancePage())
+        case .mascots: return AnyView(MascotsPage())
+        case .sound: return AnyView(SoundPage())
+        case .shortcuts: return AnyView(ShortcutsPage())
+        case .remote: return AnyView(RemoteHostsPage())
+        case .hooks: return AnyView(HooksPage(appState: appState))
+        case .buddy: return AnyView(BuddyPage())
+        case .about: return AnyView(AboutPage())
+        }
     }
 }
 
@@ -582,7 +584,12 @@ private struct BehaviorPage: View {
                     Slider(
                         value: Binding(
                             get: { NotchHoverInteraction.expandDelay(forSetting: hoverExpandDelay) },
-                            set: { hoverExpandDelay = NotchHoverInteraction.expandDelay(forSetting: $0) }
+                            set: {
+                                let next = NotchHoverInteraction.expandDelay(forSetting: $0)
+                                if abs(next - hoverExpandDelay) > 0.0001 {
+                                    hoverExpandDelay = next
+                                }
+                            }
                         ),
                         in: NotchHoverInteraction.expandDelayRange,
                         step: NotchHoverInteraction.expandDelayStep
@@ -1371,15 +1378,15 @@ private struct CLIStatusRow: View {
 
 // MARK: - Appearance Page
 
-/// Card text sizes offered in Settings. The panel keeps a fixed width
-/// (≤ 620pt) and each card header stays on one row, so the range stops at
-/// 16pt rather than growing without bound.
+/// Card text sizes offered in Settings. Ranges from 10pt to 16pt so headers
+/// stay readable across narrow and wide expanded panel widths.
 enum ContentFontSize {
     static let choices = Array(10...16)
 }
 
 private struct AppearancePage: View {
     @ObservedObject private var l10n = L10n.shared
+    @AppStorage(SettingsKey.displayChoice) private var displayChoice = SettingsDefaults.displayChoice
     @AppStorage(SettingsKey.maxVisibleSessions) private var maxVisibleSessions = SettingsDefaults.maxVisibleSessions
     @AppStorage(SettingsKey.listOnlyClaudeDesktopSessions) private var listOnlyClaudeDesktopSessions = SettingsDefaults.listOnlyClaudeDesktopSessions
     @AppStorage(SettingsKey.sessionListDensity) private var sessionListDensityRaw = SettingsDefaults.sessionListDensity
@@ -1399,6 +1406,7 @@ private struct AppearancePage: View {
     @AppStorage(SettingsKey.showCodexLimits) private var showCodexLimits = SettingsDefaults.showCodexLimits
     @AppStorage(SettingsKey.claudeQuotaChip) private var claudeQuotaChip = SettingsDefaults.claudeQuotaChip
     @AppStorage(SettingsKey.collapsedWidthScale) private var collapsedWidthScale = SettingsDefaults.collapsedWidthScale
+    @AppStorage(SettingsKey.expandedPanelWidth) private var expandedPanelWidth = SettingsDefaults.expandedPanelWidth
     @AppStorage(SettingsKey.notchHeightMode) private var notchHeightModeRaw = SettingsDefaults.notchHeightMode
     @AppStorage(SettingsKey.customNotchHeight) private var customNotchHeight = SettingsDefaults.customNotchHeight
     @AppStorage(SettingsKey.notchAnimationSpeed) private var notchAnimationSpeed = SettingsDefaults.notchAnimationSpeed
@@ -1427,8 +1435,53 @@ private struct AppearancePage: View {
     private var notchAnimationSpeedBinding: Binding<Double> {
         Binding(
             get: { NotchAnimationSpeed.clamped(notchAnimationSpeed) },
-            set: { notchAnimationSpeed = NotchAnimationSpeed.clamped($0) }
+            set: {
+                let next = NotchAnimationSpeed.clamped($0)
+                if abs(next - notchAnimationSpeed) > 0.0001 {
+                    notchAnimationSpeed = next
+                }
+            }
         )
+    }
+
+    private var activePreviewScreen: NSScreen? {
+        let screens = NSScreen.screens
+        let uuids = screens.map(ScreenDetector.displayUUID(for:))
+        if case .pinned(let index) = DisplayChoice.resolve(displayChoice, displayUUIDs: uuids),
+           index < screens.count {
+            return screens[index]
+        }
+        return NSScreen.main ?? screens.first
+    }
+
+    private var activeScreenWidth: CGFloat {
+        activePreviewScreen?.frame.width ?? 1440
+    }
+
+    private var activeScreenHasNotch: Bool {
+        activePreviewScreen.map(ScreenDetector.screenHasNotch) ?? false
+    }
+
+    private var activeScreenNotchWidth: CGFloat {
+        guard let screen = activePreviewScreen else { return 185 }
+        return ScreenDetector.notchWidth(for: screen)
+    }
+
+    private var clampedCollapsedWidthScale: Int {
+        PanelLayoutMetrics.clampedCollapsedWidthScale(collapsedWidthScale)
+    }
+
+    private var expandedWidthRange: ClosedRange<Double> {
+        let range = PanelLayoutMetrics.expandedPanelWidthRange(screenWidth: activeScreenWidth)
+        return Double(range.lowerBound)...Double(range.upperBound)
+    }
+
+    private var clampedExpandedPanelWidth: Double {
+        let range = expandedWidthRange
+        let raw = expandedPanelWidth.isFinite && expandedPanelWidth > 0
+            ? expandedPanelWidth
+            : SettingsDefaults.expandedPanelWidth
+        return min(max(raw, range.lowerBound), range.upperBound)
     }
 
     var body: some View {
@@ -1438,7 +1491,13 @@ private struct AppearancePage: View {
                     fontSize: contentFontSize,
                     lineLimit: aiMessageLines,
                     showDetails: showAgentDetails,
-                    density: sessionListDensityBinding.wrappedValue
+                    density: sessionListDensityBinding.wrappedValue,
+                    theme: islandThemeBinding.wrappedValue,
+                    collapsedWidthScale: clampedCollapsedWidthScale,
+                    expandedPanelWidth: CGFloat(clampedExpandedPanelWidth),
+                    screenWidth: activeScreenWidth,
+                    hasNotch: activeScreenHasNotch,
+                    notchWidth: activeScreenNotchWidth
                 )
             }
 
@@ -1497,18 +1556,77 @@ private struct AppearancePage: View {
                     Text(l10n["theme_desc"])
                 }
                 VStack(alignment: .leading, spacing: 4) {
-                    HStack {
+                    HStack(spacing: 8) {
                         Text(l10n["collapsed_width_scale"])
                         Spacer()
-                        Text("\(collapsedWidthScale)%")
+                        Text("\(clampedCollapsedWidthScale)%")
                             .foregroundStyle(.secondary)
                             .monospacedDigit()
+                        Button {
+                            collapsedWidthScale = SettingsDefaults.collapsedWidthScale
+                        } label: {
+                            Text(l10n["reset_to_default"])
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                        .disabled(clampedCollapsedWidthScale == SettingsDefaults.collapsedWidthScale)
+                        .help("\(l10n["reset_to_default"]) (\(SettingsDefaults.collapsedWidthScale)%)")
                     }
-                    Slider(value: Binding(
-                        get: { Double(collapsedWidthScale) },
-                        set: { collapsedWidthScale = Int($0) }
-                    ), in: Double(NotchWidthScale.min)...Double(NotchWidthScale.max), step: Double(NotchWidthScale.step))
+                    Slider(
+                        value: Binding(
+                            get: { Double(clampedCollapsedWidthScale) },
+                            set: {
+                                let next = PanelLayoutMetrics.clampedCollapsedWidthScale(Int($0.rounded()))
+                                if next != collapsedWidthScale {
+                                    collapsedWidthScale = next
+                                }
+                            }
+                        ),
+                        in: Double(PanelLayoutMetrics.collapsedWidthScaleRange.lowerBound)...Double(PanelLayoutMetrics.collapsedWidthScaleRange.upperBound),
+                        step: Double(PanelLayoutMetrics.collapsedWidthScaleStep)
+                    )
+                    .accessibilityLabel(Text(l10n["collapsed_width_scale"]))
+                    .accessibilityValue(Text("\(clampedCollapsedWidthScale)%"))
                     Text(l10n["collapsed_width_scale_desc"])
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 8) {
+                        Text(l10n["expanded_panel_width"])
+                        Spacer()
+                        Text("\(Int(clampedExpandedPanelWidth.rounded()))pt")
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                        Button {
+                            expandedPanelWidth = SettingsDefaults.expandedPanelWidth
+                        } label: {
+                            Text(l10n["reset_to_default"])
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                        .disabled(abs(clampedExpandedPanelWidth - SettingsDefaults.expandedPanelWidth) < 0.5)
+                        .help("\(l10n["reset_to_default"]) (\(Int(SettingsDefaults.expandedPanelWidth))pt)")
+                    }
+                    Slider(
+                        value: Binding(
+                            get: { clampedExpandedPanelWidth },
+                            set: { newValue in
+                                let step = Double(PanelLayoutMetrics.expandedPanelWidthStep)
+                                let snapped = (newValue / step).rounded() * step
+                                let range = expandedWidthRange
+                                let next = min(max(snapped, range.lowerBound), range.upperBound)
+                                if abs(next - expandedPanelWidth) > 0.001 {
+                                    expandedPanelWidth = next
+                                }
+                            }
+                        ),
+                        in: expandedWidthRange,
+                        step: Double(PanelLayoutMetrics.expandedPanelWidthStep)
+                    )
+                    .accessibilityLabel(Text(l10n["expanded_panel_width"]))
+                    .accessibilityValue(Text("\(Int(clampedExpandedPanelWidth.rounded()))pt"))
+                    Text(l10n["expanded_panel_width_desc"])
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -1622,12 +1740,18 @@ private struct AppearancePage: View {
     }
 }
 
-/// Live preview mimicking the real SessionCard layout.
+/// Live preview mimicking the real SessionCard layout and proportional island widths.
 private struct AppearancePreview: View {
     let fontSize: Int
     let lineLimit: Int
     let showDetails: Bool
     var density: SessionListDensity = .comfortable
+    var theme: IslandTheme = .standard
+    var collapsedWidthScale: Int = SettingsDefaults.collapsedWidthScale
+    var expandedPanelWidth: CGFloat = PanelLayoutMetrics.defaultExpandedPanelWidth
+    var screenWidth: CGFloat = 1440
+    var hasNotch: Bool = false
+    var notchWidth: CGFloat = 185
 
     private var fs: CGFloat { CGFloat(fontSize) }
     private let status = SessionCardStatus.working
@@ -1637,27 +1761,91 @@ private struct AppearancePreview: View {
         - stale sessions were never invalidated
         """
 
-    var body: some View {
-        Group {
-            switch density {
-            case .comfortable: card
-            case .compact: compactRow
-            }
-        }
-        .background(
-            ZStack(alignment: .leading) {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(Color(white: 0.05))
-                Rectangle()
-                    .fill(status.railColor)
-                    .frame(width: 3)
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+    private var previewCollapsedWidth: CGFloat {
+        PanelLayoutMetrics.collapsedPanelWidth(
+            notchW: notchWidth,
+            mascotSize: 22,
+            collapsedWidthScale: collapsedWidthScale,
+            hasNotch: hasNotch,
+            isIdle: false,
+            showToolStatus: true,
+            screenWidth: screenWidth
         )
+    }
+
+    var body: some View {
+        VStack(spacing: 8) {
+            widthProportionBar
+            Group {
+                switch density {
+                case .comfortable: card
+                case .compact: compactRow
+                }
+            }
+            .background(
+                ZStack(alignment: .leading) {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(theme.palette.panel)
+                    Rectangle()
+                        .fill(status.railColor)
+                        .frame(width: 3)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            )
+        }
         .animation(.easeInOut(duration: 0.25), value: fontSize)
         .animation(.easeInOut(duration: 0.25), value: lineLimit)
         .animation(.easeInOut(duration: 0.25), value: showDetails)
         .animation(.easeInOut(duration: 0.25), value: density)
+    }
+
+    /// Mini screen-top silhouette showing live collapsed & expanded proportions.
+    private var widthProportionBar: some View {
+        let safeScreenW = max(screenWidth, PanelLayoutMetrics.minExpandedPanelWidth)
+        let expandedFraction = min(max(expandedPanelWidth / safeScreenW, 0.08), 1.0)
+        let collapsedFraction = min(max(previewCollapsedWidth / safeScreenW, 0.04), 1.0)
+        return VStack(spacing: 4) {
+            GeometryReader { geo in
+                let usableW = max(1, geo.size.width - 8)
+                let expW = max(24, usableW * expandedFraction)
+                let colW = max(14, usableW * collapsedFraction)
+                ZStack(alignment: .top) {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(Color.primary.opacity(0.06))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+                        )
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(theme.palette.panel.opacity(0.75))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                .strokeBorder(Color.white.opacity(0.16), lineWidth: 1)
+                        )
+                        .frame(width: expW, height: max(4, geo.size.height - 4))
+                        .padding(.top, 2)
+                    RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                        .fill(theme.palette.panel)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                                .strokeBorder(status.railColor.opacity(0.75), lineWidth: 1)
+                        )
+                        .frame(width: colW, height: 8)
+                        .padding(.top, 2)
+                }
+            }
+            .frame(height: 22)
+
+            HStack {
+                Text("\(collapsedWidthScale)%")
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Text("\(Int(expandedPanelWidth.rounded()))pt / \(Int(safeScreenW.rounded()))pt")
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(.secondary)
+            }
+        }
     }
 
     /// The session card as the list draws it (Comfortable).
@@ -1826,7 +2014,12 @@ private struct MascotsPage: View {
                 }
                 Slider(value: Binding(
                     get: { Double(mascotSpeed) },
-                    set: { mascotSpeed = Int($0) }
+                    set: {
+                        let next = Int($0)
+                        if next != mascotSpeed {
+                            mascotSpeed = next
+                        }
+                    }
                 ), in: 0...300, step: 25)
 
                 Picker(selection: $mascotStyle) {
@@ -1851,14 +2044,20 @@ private struct MascotsPage: View {
             }
 
             Section {
-                ForEach(mascotList, id: \.source) { mascot in
-                    MascotRow(
-                        name: mascot.name,
-                        source: mascot.source,
-                        desc: mascot.desc,
-                        color: mascot.color,
-                        status: previewStatus
-                    )
+                LazyVStack(spacing: 0) {
+                    ForEach(Array(mascotList.enumerated()), id: \.element.source) { index, mascot in
+                        MascotRow(
+                            name: mascot.name,
+                            source: mascot.source,
+                            desc: mascot.desc,
+                            color: mascot.color,
+                            status: previewStatus,
+                            isSelected: mascot.source == defaultSource
+                        )
+                        if index < mascotList.count - 1 {
+                            Divider()
+                        }
+                    }
                 }
             }
         }
@@ -1872,6 +2071,10 @@ private struct MascotRow: View {
     let desc: String
     let color: Color
     let status: AgentStatus
+    let isSelected: Bool
+    @State private var isHovered = false
+
+    private var shouldAnimate: Bool { isHovered || isSelected }
 
     var body: some View {
         HStack(spacing: 16) {
@@ -1880,6 +2083,8 @@ private struct MascotRow: View {
                     .fill(Color.black)
                     .frame(width: 56, height: 56)
                 MascotView(source: source, status: status, size: 40)
+                    .environment(\.mascotAnimationsActive, shouldAnimate)
+                    .environment(\.mascotStaticTime, shouldAnimate ? nil : 0)
             }
 
             VStack(alignment: .leading, spacing: 4) {
@@ -1899,7 +2104,9 @@ private struct MascotRow: View {
 
             Spacer()
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 6)
+        .contentShape(Rectangle())
+        .onHover { isHovered = $0 }
     }
 }
 
@@ -1951,7 +2158,12 @@ private struct SoundPage: View {
                         Slider(
                             value: Binding(
                                 get: { Double(soundVolume) },
-                                set: { soundVolume = Int($0) }
+                                set: {
+                                    let next = Int($0)
+                                    if next != soundVolume {
+                                        soundVolume = next
+                                    }
+                                }
                             ),
                             in: 0...100,
                             // 1 % steps: the low end is tapered (SoundVolumeCurve),
@@ -2796,76 +3008,207 @@ private struct BehaviorToggleRow: View {
     let desc: String
     @Binding var isOn: Bool
     let animation: BehaviorAnim
+    @State private var isHovered = false
 
     var body: some View {
         Toggle(isOn: $isOn) {
             HStack(spacing: 12) {
-                NotchMiniAnim(animation: animation)
+                NotchMiniAnim(animation: animation, isAnimating: isHovered)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
                     Text(desc)
                 }
             }
         }
+        .contentShape(Rectangle())
+        .onHover { isHovered = $0 }
     }
 }
 
-/// Canvas-based notch animation with smooth interpolation.
+/// CoreGraphics-backed notch animation preview.
+/// Draws directly in `NSView.draw(_:)` instead of SwiftUI `Canvas` so opening
+/// Behavior settings does not allocate 9 separate RenderBox Metal surfaces
+/// (~45–80 MB GPU peak). Renders a single static frame by default and steps
+/// only while hovered.
 private struct NotchMiniAnim: View {
     let animation: BehaviorAnim
-    private let orange = Color(red: 0.96, green: 0.65, blue: 0.14)
+    let isAnimating: Bool
+    @Environment(\.mascotAnimationsActive) private var envAnimationsActive
+
+    private var shouldRunAnimation: Bool {
+        isAnimating && envAnimationsActive && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    }
 
     var body: some View {
-        // FrameClock, not TimelineView: one this fast updates on every
-        // display frame and lays the whole Settings page out each time (#381).
-        FrameClock(interval: FrameTicker.step) { now in
-            Canvas { c, sz in
-                draw(c, sz: sz, t: now)
-            }
+        NotchMiniAnimRepresentable(animation: animation, isAnimating: shouldRunAnimation)
+            .frame(width: 72, height: 48)
+            .background(Color(nsColor: .controlBackgroundColor))
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .stroke(Color.secondary.opacity(0.15), lineWidth: 0.5))
+    }
+}
+
+private struct NotchMiniAnimRepresentable: NSViewRepresentable {
+    let animation: BehaviorAnim
+    let isAnimating: Bool
+
+    func makeNSView(context: Context) -> NotchMiniAnimNSView {
+        let view = NotchMiniAnimNSView(animation: animation)
+        view.update(animation: animation, isAnimating: isAnimating)
+        return view
+    }
+
+    func updateNSView(_ nsView: NotchMiniAnimNSView, context: Context) {
+        nsView.update(animation: animation, isAnimating: isAnimating)
+    }
+
+    static func dismantleNSView(_ nsView: NotchMiniAnimNSView, coordinator: ()) {
+        nsView.stopTimer()
+    }
+}
+
+private final class NotchMiniAnimNSView: NSView {
+    private var animation: BehaviorAnim
+    private var isAnimating = false
+    private var timer: Timer?
+    private var currentTime: Double
+
+    override var isFlipped: Bool { true }
+    override var isOpaque: Bool { false }
+
+    init(animation: BehaviorAnim) {
+        self.animation = animation
+        self.currentTime = Self.staticPreviewTime(for: animation)
+        super.init(frame: NSRect(x: 0, y: 0, width: 72, height: 48))
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    deinit {
+        timer?.invalidate()
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        if newWindow == nil {
+            stopTimer()
         }
-        .frame(width: 72, height: 48)
-        .background(Color(nsColor: .controlBackgroundColor))
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
-            .stroke(Color.secondary.opacity(0.15), lineWidth: 0.5))
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        syncTimer()
+    }
+
+    func update(animation: BehaviorAnim, isAnimating: Bool) {
+        let changed = self.animation != animation || self.isAnimating != isAnimating
+        self.animation = animation
+        self.isAnimating = isAnimating
+        if !isAnimating {
+            currentTime = Self.staticPreviewTime(for: animation)
+        }
+        syncTimer()
+        if changed {
+            needsDisplay = true
+        }
+    }
+
+    func stopTimer() {
+        timer?.invalidate()
+        timer = nil
+    }
+
+    private func syncTimer() {
+        if isAnimating && window != nil {
+            guard timer == nil else { return }
+            currentTime = ProcessInfo.processInfo.systemUptime
+            let t = Timer(timeInterval: FrameTicker.step, repeats: true) { [weak self] _ in
+                guard let self else { return }
+                self.currentTime = ProcessInfo.processInfo.systemUptime
+                self.needsDisplay = true
+            }
+            RunLoop.main.add(t, forMode: .common)
+            timer = t
+        } else {
+            stopTimer()
+        }
+    }
+
+    private static func staticPreviewTime(for animation: BehaviorAnim) -> Double {
+        switch animation {
+        case .hideFullscreen: return 1.35
+        case .hideNoSession: return 0.0
+        case .smartSuppress: return 1.15
+        case .collapseMouseLeave: return 1.30
+        case .clickJumpCollapse: return 1.02
+        case .hapticHover: return 0.625
+        }
     }
 
     private func lerp(_ a: CGFloat, _ b: CGFloat, _ t: Double) -> CGFloat {
         a + (b - a) * CGFloat(min(1, max(0, t)))
     }
 
-    private func draw(_ c: GraphicsContext, sz: CGSize, t: Double) {
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let sz = bounds.size
+        let t = currentTime
         switch animation {
-        case .hideFullscreen:   drawFullscreen(c, sz: sz, t: t)
-        case .hideNoSession:    drawNoSession(c, sz: sz, t: t)
-        case .smartSuppress:    drawSuppress(c, sz: sz, t: t)
-        case .collapseMouseLeave: drawMouseLeave(c, sz: sz, t: t)
-        case .clickJumpCollapse: drawClickJumpCollapse(c, sz: sz, t: t)
-        case .hapticHover:      drawHaptic(c, sz: sz, t: t)
+        case .hideFullscreen: drawFullscreen(ctx, sz: sz, t: t)
+        case .hideNoSession: drawNoSession(ctx, sz: sz, t: t)
+        case .smartSuppress: drawSuppress(ctx, sz: sz, t: t)
+        case .collapseMouseLeave: drawMouseLeave(ctx, sz: sz, t: t)
+        case .clickJumpCollapse: drawClickJumpCollapse(ctx, sz: sz, t: t)
+        case .hapticHover: drawHaptic(ctx, sz: sz, t: t)
         }
     }
 
+    private func drawCenteredGlyph(_ glyph: String, font: NSFont, color: NSColor, at center: CGPoint) {
+        let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
+        let str = glyph as NSString
+        let size = str.size(withAttributes: attrs)
+        str.draw(at: NSPoint(x: center.x - size.width / 2, y: center.y - size.height / 2), withAttributes: attrs)
+    }
+
+    private func drawCursorArrow(_ ctx: CGContext, x cx: CGFloat, y cy: CGFloat) {
+        let path = CGMutablePath()
+        path.move(to: CGPoint(x: cx, y: cy))
+        path.addLine(to: CGPoint(x: cx, y: cy + 8))
+        path.addLine(to: CGPoint(x: cx + 2.5, y: cy + 6))
+        path.addLine(to: CGPoint(x: cx + 5.5, y: cy + 6))
+        path.closeSubpath()
+        ctx.addPath(path)
+        ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 0.9))
+        ctx.fillPath()
+        ctx.addPath(path)
+        ctx.setStrokeColor(CGColor(red: 0, green: 0, blue: 0, alpha: 0.4))
+        ctx.setLineWidth(0.5)
+        ctx.strokePath()
+    }
+
     /// Draw a notch pill: smooth w/h/opacity, with orange eyes + content lines when expanded.
-    private func drawPill(_ c: GraphicsContext, sz: CGSize,
+    private func drawPill(_ ctx: CGContext, sz: CGSize,
                           w: CGFloat, h: CGFloat, op: Double,
-                          flashColor: Color? = nil) {
+                          flashColor: CGColor? = nil) {
         guard op > 0.01 else { return }
         let x = (sz.width - w) / 2
         let r = min(w, h) * 0.45
         let rect = CGRect(x: x, y: 0, width: w, height: h)
-        let pill = Path(roundedRect: rect, cornerRadius: r, style: .continuous)
-        c.fill(pill, with: .color(Color(white: 0.06).opacity(op)))
+        let pill = CGPath(roundedRect: rect, cornerWidth: r, cornerHeight: r, transform: nil)
+        ctx.addPath(pill)
+        ctx.setFillColor(CGColor(red: 0.06, green: 0.06, blue: 0.06, alpha: CGFloat(op)))
+        ctx.fillPath()
 
         // Eyes — always visible when notch is visible
         let eyeSize: CGFloat = h > 16 ? 3.5 : 2.5
         let eyeY: CGFloat = h > 16 ? 5 : max(2, (h - eyeSize) / 2)
         let eyeGap: CGFloat = h > 16 ? 5 : 3
-        c.fill(Path(CGRect(x: sz.width / 2 - eyeGap - eyeSize / 2, y: eyeY,
-                           width: eyeSize, height: eyeSize)),
-               with: .color(orange.opacity(op)))
-        c.fill(Path(CGRect(x: sz.width / 2 + eyeGap - eyeSize / 2, y: eyeY,
-                           width: eyeSize, height: eyeSize)),
-               with: .color(orange.opacity(op)))
+        ctx.setFillColor(CGColor(red: 0.96, green: 0.65, blue: 0.14, alpha: CGFloat(op)))
+        ctx.fill(CGRect(x: sz.width / 2 - eyeGap - eyeSize / 2, y: eyeY, width: eyeSize, height: eyeSize))
+        ctx.fill(CGRect(x: sz.width / 2 + eyeGap - eyeSize / 2, y: eyeY, width: eyeSize, height: eyeSize))
 
         // Content lines — only when expanded
         if h > 16 {
@@ -2875,42 +3218,46 @@ private struct NotchMiniAnim: View {
             for (i, lw) in widths.enumerated() {
                 let ly = 12 + CGFloat(i) * 5
                 if ly + 2 < h - 3 {
-                    c.fill(Path(CGRect(x: lx, y: ly, width: lw, height: 2)),
-                           with: .color(.white.opacity(0.3 * contentOp * (1 - Double(i) * 0.2))))
+                    ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: CGFloat(0.3 * contentOp * (1 - Double(i) * 0.2))))
+                    ctx.fill(CGRect(x: lx, y: ly, width: lw, height: 2))
                 }
             }
         }
 
         // Flash overlay
         if let color = flashColor {
-            c.fill(pill, with: .color(color))
+            ctx.addPath(pill)
+            ctx.setFillColor(color)
+            ctx.fillPath()
         }
     }
 
     // 1) Fullscreen: notch visible → screen dims → notch fades → restore
-    private func drawFullscreen(_ c: GraphicsContext, sz: CGSize, t: Double) {
+    private func drawFullscreen(_ ctx: CGContext, sz: CGSize, t: Double) {
         let cycle = t.truncatingRemainder(dividingBy: 3.5) / 3.5
         let vis: Double = cycle < 0.3 ? 1.0 :
             cycle < 0.45 ? 1.0 - (cycle - 0.3) / 0.15 :
             cycle < 0.7 ? 0.0 :
             min(1, (cycle - 0.7) / 0.15)
-        // Fullscreen dimming overlay
         if vis < 0.95 {
-            c.fill(Path(CGRect(origin: .zero, size: sz)),
-                   with: .color(Color(white: 0.08).opacity(0.85 * (1 - vis))))
-            // Fullscreen icon
+            ctx.setFillColor(CGColor(red: 0.08, green: 0.08, blue: 0.08, alpha: CGFloat(0.85 * (1 - vis))))
+            ctx.fill(CGRect(origin: .zero, size: sz))
             let iconOp = cycle > 0.45 && cycle < 0.65 ?
                 sin((cycle - 0.45) / 0.2 * .pi) * 0.5 : 0
             if iconOp > 0.01 {
-                c.draw(Text("⛶").font(.system(size: 16)).foregroundColor(.white.opacity(iconOp)),
-                       at: CGPoint(x: sz.width / 2, y: sz.height / 2 + 2))
+                drawCenteredGlyph(
+                    "⛶",
+                    font: .systemFont(ofSize: 16),
+                    color: NSColor.white.withAlphaComponent(CGFloat(iconOp)),
+                    at: CGPoint(x: sz.width / 2, y: sz.height / 2 + 2)
+                )
             }
         }
-        drawPill(c, sz: sz, w: 28, h: 10, op: vis)
+        drawPill(ctx, sz: sz, w: 28, h: 10, op: vis)
     }
 
     // 2) No session: green dots vanish → notch fades
-    private func drawNoSession(_ c: GraphicsContext, sz: CGSize, t: Double) {
+    private func drawNoSession(_ ctx: CGContext, sz: CGSize, t: Double) {
         let cycle = t.truncatingRemainder(dividingBy: 3.5) / 3.5
         let dotOp: Double = cycle < 0.25 ? 1.0 :
             cycle < 0.4 ? 1.0 - (cycle - 0.25) / 0.15 :
@@ -2921,46 +3268,47 @@ private struct NotchMiniAnim: View {
             cycle < 0.7 ? 0.0 :
             min(1, (cycle - 0.7) / 0.15)
 
-        drawPill(c, sz: sz, w: 28, h: 10, op: pillOp)
-        // Green session dots
+        drawPill(ctx, sz: sz, w: 28, h: 10, op: pillOp)
         if dotOp > 0.01 {
             let cx = sz.width / 2
+            ctx.setFillColor(NSColor.systemGreen.withAlphaComponent(CGFloat(0.85 * dotOp * pillOp)).cgColor)
             for i in 0..<2 {
                 let dx: CGFloat = CGFloat(i) * 6 - 3
-                c.fill(Path(ellipseIn: CGRect(x: cx + dx - 1.5, y: 3, width: 3, height: 3)),
-                       with: .color(.green.opacity(0.85 * dotOp * pillOp)))
+                ctx.fillEllipse(in: CGRect(x: cx + dx - 1.5, y: 3, width: 3, height: 3))
             }
         }
     }
 
     // 3) Smart suppress: event flash → notch pulses but stays collapsed → × indicator
-    private func drawSuppress(_ c: GraphicsContext, sz: CGSize, t: Double) {
+    private func drawSuppress(_ ctx: CGContext, sz: CGSize, t: Double) {
         let cycle = t.truncatingRemainder(dividingBy: 3.0) / 3.0
-        // Two event pulses
         let p1 = (cycle > 0.15 && cycle < 0.4) ? sin((cycle - 0.15) / 0.25 * .pi) : 0.0
         let p2 = (cycle > 0.55 && cycle < 0.75) ? sin((cycle - 0.55) / 0.2 * .pi) : 0.0
         let pulse = max(p1, p2)
         let pw = 28 + CGFloat(pulse) * 8
         let ph: CGFloat = 10 + CGFloat(pulse) * 3
 
-        let flashColor: Color? = pulse > 0.05 ? .green.opacity(0.3 * pulse) : nil
-        drawPill(c, sz: sz, w: pw, h: ph, op: 1.0, flashColor: flashColor)
+        let flashColor: CGColor? = pulse > 0.05
+            ? NSColor.systemGreen.withAlphaComponent(CGFloat(0.3 * pulse)).cgColor
+            : nil
+        drawPill(ctx, sz: sz, w: pw, h: ph, op: 1.0, flashColor: flashColor)
 
-        // × suppress indicator
         let xOp1 = (cycle > 0.3 && cycle < 0.48) ? sin((cycle - 0.3) / 0.18 * .pi) : 0.0
         let xOp2 = (cycle > 0.68 && cycle < 0.82) ? sin((cycle - 0.68) / 0.14 * .pi) : 0.0
         let xOp = max(xOp1, xOp2)
         if xOp > 0.01 {
-            c.draw(Text("✕").font(.system(size: 9, weight: .bold))
-                    .foregroundColor(.orange.opacity(0.7 * xOp)),
-                   at: CGPoint(x: sz.width / 2, y: 18))
+            drawCenteredGlyph(
+                "✕",
+                font: .systemFont(ofSize: 9, weight: .bold),
+                color: NSColor.systemOrange.withAlphaComponent(CGFloat(0.7 * xOp)),
+                at: CGPoint(x: sz.width / 2, y: 18)
+            )
         }
     }
 
     // 4) Mouse leave: cursor enters → expand → cursor leaves → collapse
-    private func drawMouseLeave(_ c: GraphicsContext, sz: CGSize, t: Double) {
+    private func drawMouseLeave(_ ctx: CGContext, sz: CGSize, t: Double) {
         let cycle = t.truncatingRemainder(dividingBy: 3.5) / 3.5
-        // Expand amount: 0→1→0
         let expand: Double = cycle < 0.12 ? 0 :
             cycle < 0.25 ? (cycle - 0.12) / 0.13 :
             cycle < 0.5 ? 1.0 :
@@ -2968,106 +3316,82 @@ private struct NotchMiniAnim: View {
 
         let pw = lerp(28, 64, expand)
         let ph = lerp(10, 34, expand)
-        drawPill(c, sz: sz, w: pw, h: ph, op: 1.0)
+        drawPill(ctx, sz: sz, w: pw, h: ph, op: 1.0)
 
-        // Mouse cursor
         let cursorPhase = cycle
-        let cursorVis = cursorPhase > 0.05 && cursorPhase < 0.68
-        if cursorVis {
+        if cursorPhase > 0.05 && cursorPhase < 0.68 {
             let cx: CGFloat, cy: CGFloat
             if cursorPhase < 0.12 {
-                // Moving toward notch
-                let t = (cursorPhase - 0.05) / 0.07
-                cx = lerp(sz.width / 2 + 15, sz.width / 2 + 2, t)
-                cy = lerp(sz.height - 5, 8, t)
+                let p = (cursorPhase - 0.05) / 0.07
+                cx = lerp(sz.width / 2 + 15, sz.width / 2 + 2, p)
+                cy = lerp(sz.height - 5, 8, p)
             } else if cursorPhase < 0.5 {
-                // Hovering near notch
                 cx = sz.width / 2 + 2
                 cy = lerp(8, 6, expand)
             } else {
-                // Moving away
-                let t = (cursorPhase - 0.5) / 0.18
-                cx = lerp(sz.width / 2 + 2, sz.width - 2, min(1, t))
-                cy = lerp(6, sz.height - 2, min(1, t))
+                let p = (cursorPhase - 0.5) / 0.18
+                cx = lerp(sz.width / 2 + 2, sz.width - 2, min(1, p))
+                cy = lerp(6, sz.height - 2, min(1, p))
             }
-            // Draw cursor arrow
-            var arrow = Path()
-            arrow.move(to: CGPoint(x: cx, y: cy))
-            arrow.addLine(to: CGPoint(x: cx, y: cy + 8))
-            arrow.addLine(to: CGPoint(x: cx + 2.5, y: cy + 6))
-            arrow.addLine(to: CGPoint(x: cx + 5.5, y: cy + 6))
-            arrow.closeSubpath()
-            c.fill(arrow, with: .color(.white.opacity(0.9)))
-            c.stroke(arrow, with: .color(.black.opacity(0.4)), lineWidth: 0.5)
+            drawCursorArrow(ctx, x: cx, y: cy)
         }
     }
 
     // 5) Click jump: panel starts expanded -> cursor clicks with ring -> collapse hold -> seamless loop
-    private func drawClickJumpCollapse(_ c: GraphicsContext, sz: CGSize, t: Double) {
+    private func drawClickJumpCollapse(_ ctx: CGContext, sz: CGSize, t: Double) {
         let cycle = t.truncatingRemainder(dividingBy: 3.5) / 3.5
         let timeline = clickJumpCollapsePreviewTimeline(progress: cycle)
 
         let pw = lerp(28, 64, timeline.expand)
         let ph = lerp(10, 34, timeline.expand)
-        drawPill(c, sz: sz, w: pw, h: ph, op: 1.0)
+        drawPill(ctx, sz: sz, w: pw, h: ph, op: 1.0)
 
         if timeline.showClickRing {
             let r = timeline.ringRadius
-            let circle = Path(ellipseIn: CGRect(
+            ctx.setStrokeColor(CGColor(red: 1, green: 1, blue: 1, alpha: CGFloat(0.45 * timeline.ringOpacity)))
+            ctx.setLineWidth(1)
+            ctx.strokeEllipse(in: CGRect(
                 x: sz.width / 2 - r,
                 y: timeline.clickPointY - r / 2,
                 width: r * 2,
                 height: r * 2
             ))
-            c.stroke(circle, with: .color(.white.opacity(0.45 * timeline.ringOpacity)), lineWidth: 1)
         }
 
         if timeline.showSuccessArrow {
-            c.draw(
-                Text("↗").font(.system(size: 10, weight: .bold)).foregroundColor(.green.opacity(0.75 * timeline.successArrowOpacity)),
+            drawCenteredGlyph(
+                "↗",
+                font: .systemFont(ofSize: 10, weight: .bold),
+                color: NSColor.systemGreen.withAlphaComponent(CGFloat(0.75 * timeline.successArrowOpacity)),
                 at: CGPoint(x: sz.width / 2 + 13, y: timeline.clickPointY + 10)
             )
         }
 
         let cx = sz.width / 2 + 2 + timeline.cursorX
         let cy = timeline.clickPointY + timeline.cursorY
-        var arrow = Path()
-        arrow.move(to: CGPoint(x: cx, y: cy))
-        arrow.addLine(to: CGPoint(x: cx, y: cy + 8))
-        arrow.addLine(to: CGPoint(x: cx + 2.5, y: cy + 6))
-        arrow.addLine(to: CGPoint(x: cx + 5.5, y: cy + 6))
-        arrow.closeSubpath()
-        c.fill(arrow, with: .color(.white.opacity(0.9)))
-        c.stroke(arrow, with: .color(.black.opacity(0.4)), lineWidth: 0.5)
+        drawCursorArrow(ctx, x: cx, y: cy)
     }
 
     // 6) Haptic: cursor enters → notch shakes briefly (vibration effect)
-    private func drawHaptic(_ c: GraphicsContext, sz: CGSize, t: Double) {
+    private func drawHaptic(_ ctx: CGContext, sz: CGSize, t: Double) {
         let cycle = t.truncatingRemainder(dividingBy: 2.5) / 2.5
-
-        // Cursor approaches and hovers
         let cursorIn = cycle > 0.05 && cycle < 0.55
-        // Shake phase: short burst when cursor first arrives
         let shakePhase = (cycle > 0.15 && cycle < 0.35)
-        let shakeOffset: CGFloat = shakePhase
-            ? CGFloat(sin(cycle * 180)) * 2.5
-            : 0
+        let shakeOffset: CGFloat = shakePhase ? CGFloat(sin(cycle * 180)) * 2.5 : 0
 
-        drawPill(c, sz: CGSize(width: sz.width + shakeOffset, height: sz.height),
+        drawPill(ctx, sz: CGSize(width: sz.width + shakeOffset, height: sz.height),
                  w: 28, h: 10, op: 1.0)
 
-        // Vibration lines (radiating from notch during shake)
         if shakePhase {
             let lineOp = sin((cycle - 0.15) / 0.2 * .pi)
             let cx = sz.width / 2
+            ctx.setFillColor(CGColor(red: 0.96, green: 0.65, blue: 0.14, alpha: CGFloat(0.6 * lineOp)))
             for dx: CGFloat in [-10, -6, 6, 10] {
                 let x = cx + dx + shakeOffset / 2
-                c.fill(Path(CGRect(x: x, y: 13, width: 0.8, height: 3)),
-                       with: .color(orange.opacity(0.6 * lineOp)))
+                ctx.fill(CGRect(x: x, y: 13, width: 0.8, height: 3))
             }
         }
 
-        // Mouse cursor
         if cursorIn {
             let cx: CGFloat, cy: CGFloat
             if cycle < 0.15 {
@@ -3078,14 +3402,7 @@ private struct NotchMiniAnim: View {
                 cx = sz.width / 2 + 2
                 cy = 8
             }
-            var arrow = Path()
-            arrow.move(to: CGPoint(x: cx, y: cy))
-            arrow.addLine(to: CGPoint(x: cx, y: cy + 8))
-            arrow.addLine(to: CGPoint(x: cx + 2.5, y: cy + 6))
-            arrow.addLine(to: CGPoint(x: cx + 5.5, y: cy + 6))
-            arrow.closeSubpath()
-            c.fill(arrow, with: .color(.white.opacity(0.9)))
-            c.stroke(arrow, with: .color(.black.opacity(0.4)), lineWidth: 0.5)
+            drawCursorArrow(ctx, x: cx, y: cy)
         }
     }
 }

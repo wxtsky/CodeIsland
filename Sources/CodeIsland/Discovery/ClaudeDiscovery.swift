@@ -272,76 +272,78 @@ enum ClaudeDiscovery {
     }
 
     static func readRecentFromTranscript(path: String) -> (String?, [ChatMessage]) {
-        guard let handle = FileHandle(forReadingAtPath: path) else { return (nil, []) }
-        defer { handle.closeFile() }
-
-        // Read last 64KB
-        let fileSize = handle.seekToEndOfFile()
-        let readSize: UInt64 = min(fileSize, 65536)
-        handle.seek(toFileOffset: fileSize - readSize)
-        let data = handle.readDataToEndOfFile()
-        guard let text = String(data: data, encoding: .utf8) else { return (nil, []) }
+        guard let text = SessionDiscovery.readTranscriptTail(path: path) else { return (nil, []) }
 
         var model: String?
         var userMessages: [(Int, String)] = []
         var assistantMessages: [(Int, String)] = []
         var index = 0
 
-        for line in text.components(separatedBy: "\n") {
-            guard !line.isEmpty,
-                  let lineData = line.data(using: .utf8),
-                  let json = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any]
-            else { continue }
-
-            let type = json["type"] as? String
-            let message = (json["message"] as? [String: Any]) ?? json
-            let role = (message["role"] as? String) ?? type
-
-            guard let role else { continue }
-            let normalizedRole = role.lowercased()
-
-            if model == nil, let m = message["model"] as? String, !m.isEmpty {
-                model = m
+        for line in text.split(separator: "\n", omittingEmptySubsequences: true) {
+            guard line.contains("\"role\"")
+                || line.contains("\"user\"")
+                || line.contains("\"assistant\"")
+                || line.contains("USER_INPUT")
+                || line.contains("PLANNER_RESPONSE")
+                || (model == nil && line.contains("\"model\"")) else {
+                continue
             }
 
-            // Extract text content
-            var textContent: String?
-            if normalizedRole == "user" || normalizedRole == "user_input" {
-                if let content = message["content"] as? String {
-                    textContent = JSONLTailer.stripDisplayWrappers(content)
-                        .trimmingCharacters(in: .whitespacesAndNewlines)
-                } else if let contentArray = message["content"] as? [[String: Any]] {
-                    textContent = firstDisplayText(in: contentArray)
-                }
-            } else if normalizedRole == "assistant" || normalizedRole == "planner_response" {
-                if let content = message["content"] as? String {
-                    textContent = JSONLTailer.isThinkingBlob(content)
-                        ? nil
-                        : content.trimmingCharacters(in: .whitespacesAndNewlines)
-                } else if let contentArray = message["content"] as? [[String: Any]] {
-                    textContent = firstDisplayText(in: contentArray)
-                } else if let thinking = message["thinking"] as? String {
-                    textContent = thinking.trimmingCharacters(in: .whitespacesAndNewlines)
-                }
-            }
+            autoreleasepool {
+                guard let lineData = String(line).data(using: .utf8),
+                      let json = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any]
+                else { return }
 
-            if let text = textContent, !text.isEmpty {
+                let type = json["type"] as? String
+                let message = (json["message"] as? [String: Any]) ?? json
+                let role = (message["role"] as? String) ?? type
+
+                guard let role else { return }
+                let normalizedRole = role.lowercased()
+
+                if model == nil, let m = message["model"] as? String, !m.isEmpty {
+                    model = m
+                }
+
+                // Extract text content
+                var textContent: String?
                 if normalizedRole == "user" || normalizedRole == "user_input" {
-                    // Same rules as the live tail: injected (isMeta) rows and
-                    // local slash commands (/model) are not prompts; a prompt
-                    // command reads as typed ("/review foo").
-                    if json["isMeta"] as? Bool != true {
-                        switch JSONLTailer.claudeCommandEcho(text) {
-                        case .local?: break
-                        case .prompt(let command)?: userMessages.append((index, command))
-                        case nil: userMessages.append((index, text))
-                        }
+                    if let content = message["content"] as? String {
+                        textContent = JSONLTailer.stripDisplayWrappers(content)
+                            .trimmingCharacters(in: .whitespacesAndNewlines)
+                    } else if let contentArray = message["content"] as? [[String: Any]] {
+                        textContent = firstDisplayText(in: contentArray)
                     }
                 } else if normalizedRole == "assistant" || normalizedRole == "planner_response" {
-                    assistantMessages.append((index, text))
+                    if let content = message["content"] as? String {
+                        textContent = JSONLTailer.isThinkingBlob(content)
+                            ? nil
+                            : content.trimmingCharacters(in: .whitespacesAndNewlines)
+                    } else if let contentArray = message["content"] as? [[String: Any]] {
+                        textContent = firstDisplayText(in: contentArray)
+                    } else if let thinking = message["thinking"] as? String {
+                        textContent = thinking.trimmingCharacters(in: .whitespacesAndNewlines)
+                    }
                 }
+
+                if let text = textContent, !text.isEmpty {
+                    if normalizedRole == "user" || normalizedRole == "user_input" {
+                        // Same rules as the live tail: injected (isMeta) rows and
+                        // local slash commands (/model) are not prompts; a prompt
+                        // command reads as typed ("/review foo").
+                        if json["isMeta"] as? Bool != true {
+                            switch JSONLTailer.claudeCommandEcho(text) {
+                            case .local?: break
+                            case .prompt(let command)?: userMessages.append((index, command))
+                            case nil: userMessages.append((index, text))
+                            }
+                        }
+                    } else if normalizedRole == "assistant" || normalizedRole == "planner_response" {
+                        assistantMessages.append((index, text))
+                    }
+                }
+                index += 1
             }
-            index += 1
         }
 
         // Build recent messages: take last few user+assistant, sorted by order, keep 3

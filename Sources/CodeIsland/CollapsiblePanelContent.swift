@@ -74,36 +74,34 @@ extension View {
     }
 }
 
-/// Reveals already laid-out content without rebuilding or reflowing its rows.
-///
-/// The content is laid out in the room the panel offers whether it shows or
-/// not: its rows keep one size while the panel opens and closes, and the
-/// session list's scroll area still shrinks to fit the window. Held at its
-/// natural height instead, the list ran past a window shorter than the list's
-/// budget (a taller notch, the remove-idle banner, a clamped window).
-///
-/// Once the panel has finished closing, the content waits outside the window.
-/// Clipped and transparent, it still answered the pointer where it sat, under
-/// the collapsed island: `.onHover` and `.help` ignore `allowsHitTesting`,
-/// so moving across a browser's tabs below the notch showed card tooltips and
-/// opened the island.
+/// Reveals expanded panel content with a smooth height transition and genuinely
+/// unmounts it once collapsed so `SessionListView` (and its `NSScrollView`,
+/// `CABackingStore`s, `CA::Render::Image`s, and `AttributeGraph` nodes) are
+/// never retained offscreen while collapsed.
 struct CollapsiblePanelContent<Content: View>: View {
     let expanded: Bool
     let width: CGFloat
-    @ViewBuilder let content: Content
-    @State private var visibility = PanelContentVisibility(isVisible: false)
-    /// Closed, and done closing: the content is out of the window.
-    @State private var settledClosed = true
-    @State private var settleTask: Task<Void, Never>?
+    private let content: () -> Content
+    @State private var visibility: PanelContentVisibility
+    @State private var isMounted: Bool
+    @State private var unmountTask: Task<Void, Never>?
+
+    init(expanded: Bool, width: CGFloat, @ViewBuilder content: @escaping () -> Content) {
+        self.expanded = expanded
+        self.width = width
+        self.content = content
+        _visibility = State(initialValue: PanelContentVisibility(isVisible: expanded))
+        _isMounted = State(initialValue: expanded)
+    }
 
     var body: some View {
+        let shouldMount = expanded || isMounted
         RevealLayout(revealed: expanded ? 1 : 0) {
-            VStack(spacing: 0) { content }
-                .frame(width: width)
-                // Parking moves the content without animating: placed by the
-                // layout, the move back rode the open spring, so a reopened
-                // list flew in from its parking spot and bounced into place.
-                .modifier(ParkingOffset(y: !expanded && settledClosed ? -RevealLayout.parkingDistance : 0))
+            if shouldMount {
+                VStack(spacing: 0) { content() }
+                    .frame(width: width)
+                    .transition(.identity)
+            }
         }
         .opacity(expanded ? 1 : 0)
         .clipped()
@@ -114,26 +112,37 @@ struct CollapsiblePanelContent<Content: View>: View {
             visibility.isVisible = visible
             // Opened or closed, the list isn't scrolling yet.
             if visibility.isScrolling { visibility.isScrolling = false }
-            settleTask?.cancel()
-            settleTask = nil
+            unmountTask?.cancel()
+            unmountTask = nil
             if visible {
-                settledClosed = false
-            } else if !settledClosed {
-                // The closing animation still shows the content shrinking away.
-                settleTask = Task { @MainActor in
-                    try? await Task.sleep(for: .seconds(Self.closingDuration))
+                if !isMounted { isMounted = true }
+            } else if isMounted {
+                // Keep content mounted briefly so the collapse spring plays smoothly,
+                // then genuinely unmount it from the view hierarchy.
+                let delay = Self.unmountDelay
+                unmountTask = Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(delay))
                     guard !Task.isCancelled else { return }
-                    settledClosed = true
+                    isMounted = false
                 }
             }
         }
-        .onDisappear { settleTask?.cancel() }
+        .onDisappear {
+            unmountTask?.cancel()
+            unmountTask = nil
+        }
     }
 
     /// How long the panel's close spring takes to settle, at the user's
     /// animation speed.
     static var closingDuration: TimeInterval {
         Spring(response: NotchAnimationMetrics.closeResponse, dampingRatio: 1).settlingDuration
+    }
+
+    /// Brief unmount delay after `expanded` becomes `false`: covers the close
+    /// animation (~0.35s+) without retaining expanded views while collapsed.
+    static var unmountDelay: TimeInterval {
+        min(max(closingDuration, 0.35), 0.75)
     }
 }
 
@@ -143,8 +152,6 @@ struct CollapsiblePanelContent<Content: View>: View {
 /// SwiftUI reuses its measurement instead of laying the rows out again.
 struct RevealLayout: Layout {
     var revealed: CGFloat
-    /// How far above its slot parked content waits, outside any window.
-    static let parkingDistance: CGFloat = 100_000
 
     var animatableData: CGFloat {
         get { revealed }
@@ -159,21 +166,5 @@ struct RevealLayout: Layout {
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         subviews.first?.place(at: CGPoint(x: bounds.minX, y: bounds.minY), anchor: .topLeading, proposal: proposal)
-    }
-}
-
-/// Moves content by `y` without any animation: no animatable data, so an
-/// animated transaction cannot interpolate the move, and moving lays nothing
-/// out again.
-struct ParkingOffset: GeometryEffect {
-    var y: CGFloat
-
-    var animatableData: EmptyAnimatableData {
-        get { EmptyAnimatableData() }
-        set {}
-    }
-
-    func effectValue(size: CGSize) -> ProjectionTransform {
-        ProjectionTransform(CGAffineTransform(translationX: 0, y: y))
     }
 }

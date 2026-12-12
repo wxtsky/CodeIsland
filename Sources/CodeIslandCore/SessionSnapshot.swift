@@ -121,12 +121,53 @@ public struct SessionSnapshot: Equatable, Sendable {
     /// Bound for *live* ``closedSubagentIds`` growth in long-lived Cursor sessions.
     /// Persist restore does not apply this cap (see ``restoreClosedSubagentIds``).
     public static let maxClosedSubagentIds = 256
+    /// Maximum characters retained in memory for prompt, reply, and tool-detail strings.
+    /// Matches `SessionPersistence.maxPersistedTextLength` (64K chars) so multi-MB pasted logs
+    /// never bloat the heap while preserving full scrollable completion replies and test contracts.
+    public static let maxInMemoryTextLength = 64 * 1024
+    /// Maximum characters retained in memory for transient single-line live Codex output.
+    public static let maxLiveOutputLength = 8 * 1024
+
+    /// Trim oversized text to `maxLength` characters. O(1) no-op when `utf8.count <= maxLength`.
+    public static func cappedText(_ text: String?, maxLength: Int = maxInMemoryTextLength) -> String? {
+        guard let text, text.utf8.count > maxLength, text.count > maxLength else { return text }
+        return String(text.prefix(maxLength))
+    }
+
+    private static func cappedMessage(_ msg: ChatMessage) -> ChatMessage {
+        guard msg.text.utf8.count > maxInMemoryTextLength, msg.text.count > maxInMemoryTextLength else {
+            return msg
+        }
+        return ChatMessage(isUser: msg.isUser, text: String(msg.text.prefix(maxInMemoryTextLength)))
+    }
+
     public var startTime: Date = Date()
-    public var lastUserPrompt: String?
-    public var lastAssistantMessage: String?
+    public var lastUserPrompt: String? {
+        didSet {
+            if let text = lastUserPrompt, text.utf8.count > Self.maxInMemoryTextLength,
+               text.count > Self.maxInMemoryTextLength {
+                lastUserPrompt = String(text.prefix(Self.maxInMemoryTextLength))
+            }
+        }
+    }
+    public var lastAssistantMessage: String? {
+        didSet {
+            if let text = lastAssistantMessage, text.utf8.count > Self.maxInMemoryTextLength,
+               text.count > Self.maxInMemoryTextLength {
+                lastAssistantMessage = String(text.prefix(Self.maxInMemoryTextLength))
+            }
+        }
+    }
     /// Public assistant text emitted during the active Codex turn. This is
     /// transient UI state: a new turn clears it while chat history remains.
-    public var liveCodexOutput: String?
+    public var liveCodexOutput: String? {
+        didSet {
+            if let text = liveCodexOutput, text.utf8.count > Self.maxLiveOutputLength,
+               text.count > Self.maxLiveOutputLength {
+                liveCodexOutput = String(text.prefix(Self.maxLiveOutputLength))
+            }
+        }
+    }
     /// Absolute path to the JSONL transcript currently backing this session. Populated
     /// by hooks (`transcript_path` field) and by filesystem discovery, consumed by the
     /// JSONLTailer for incremental streaming of the latest assistant reply.
@@ -158,7 +199,15 @@ public struct SessionSnapshot: Equatable, Sendable {
     /// never persisted.
     public var reportedApprovals: [DisplayOnlyWait.ReportedApproval] = []
     /// Recent chat messages (max 3) for preview
-    public var recentMessages: [ChatMessage] = []
+    public var recentMessages: [ChatMessage] = [] {
+        didSet {
+            if recentMessages.contains(where: {
+                $0.text.utf8.count > Self.maxInMemoryTextLength && $0.text.count > Self.maxInMemoryTextLength
+            }) {
+                recentMessages = recentMessages.map(Self.cappedMessage)
+            }
+        }
+    }
     // Terminal info for window activation
     public var termApp: String?        // "iTerm.app", "Apple_Terminal", etc.
     public var itermSessionId: String?  // iTerm2 session ID for direct activation
@@ -358,153 +407,258 @@ public struct SessionSnapshot: Equatable, Sendable {
         }
     }
 
+    /// Canonical source alias map, hoisted once instead of allocated per call.
+    private static let sourceAliases: [String: String] = [
+        "factory": "droid",
+        // Google Antigravity: the app, Antigravity IDE (the editor, renamed
+        // by Antigravity 2.0 on 2026-05-19) and the agy CLI, which all read
+        // ~/.gemini/config/hooks.json (#215). "antigravity" used to be a
+        // source of its own, taken for a Claude Code fork reading
+        // ~/.antigravity/settings.json — a file no Antigravity reads. Its
+        // spellings now name Google's.
+        "antigravity": "google-antigravity",
+        "ag": "google-antigravity",
+        "anti-gravity": "google-antigravity",
+        "anti gravity": "google-antigravity",
+        "googleantigravity": "google-antigravity",
+        "google antigravity": "google-antigravity",
+        "google-anti-gravity": "google-antigravity",
+        "antigravity-ide": "google-antigravity",
+        "antigravity ide": "google-antigravity",
+        "agy-ide": "google-antigravity",
+        "antigravity-cli": "google-antigravity",
+        "agy": "google-antigravity",
+        "work-buddy": "workbuddy",
+        "work body": "workbuddy",
+        "work-body": "workbuddy",
+        "workbody": "workbuddy",
+        "hermes-agent": "hermes",
+        "hermes-agents": "hermes",
+        "hermes agent": "hermes",
+        "hermes agents": "hermes",
+        "grok-cli": "grok",
+        "grokcli": "grok",
+        "grok-build": "grok",
+        "grok build": "grok",
+        // Cursor's desktop app became Grok Build's app (2026-11-30, the
+        // "Agents Window"). Its bundle id and ~/.cursor/hooks.json did not
+        // change, so it stays the `cursor` source; these spellings must
+        // not reach the `grok` prefix rule below, which is the CLI.
+        "grok-build-app": "cursor",
+        "grok build app": "cursor",
+        "grokbuildapp": "cursor",
+        "grok build (cursor)": "cursor",
+        "agents-window": "cursor",
+        "agents window": "cursor",
+        // OpenClaw (openclaw.ai) — personal-assistant Gateway daemon,
+        // branded Clawdbot and then Moltbot before. Keep the old names as
+        // aliases so events from a not-yet-renamed install land on the
+        // same source.
+        "open-claw": "openclaw",
+        "open claw": "openclaw",
+        "clawdbot": "openclaw",
+        "moltbot": "openclaw",
+        "qwen-code": "qwen",
+        "qwencode": "qwen",
+        "cursor-agent": "cursor-cli",
+        "cursoragent": "cursor-cli",
+        "cursorcli": "cursor-cli",
+        "qodercli": "qoder-cli",
+        // Qoder 国行 (China build): a separate `qoderclicn` binary rooted at
+        // ~/.qoder-cn, but the same Claude-format hook contract as the
+        // international CLI — so it shares the qoder-cli source (#289).
+        "qoderclicn": "qoder-cli",
+        "qodercli-cn": "qoder-cli",
+        "qoder-cn": "qoder-cli",
+        // AiWork (formerly DTCoder) — the pre-rename spelling and the
+        // no-separator CLI variants normalise onto the `aiwork*` keys.
+        "dtcoder": "aiwork",
+        "dtcoder-cli": "aiwork-cli",
+        "dtcodercli": "aiwork-cli",
+        "aiworkcli": "aiwork-cli",
+        // The default distribution's command and its DTCoder link, and the
+        // TUI's (install-aiwork.sh).
+        "aiworkcn": "aiwork-cli",
+        "dtcodercn": "aiwork-cli",
+        "aiwork-tui": "aiwork-cli",
+        "dtcoder-tui": "aiwork-cli",
+        "qodercn": "qoder-cli",
+        // QoderWork — Qoder's standalone desktop assistant app (not the
+        // IDE); own hooks file at ~/.qoderwork/settings.json (#249).
+        "qoder-work": "qoderwork",
+        "qoder work": "qoderwork",
+        "kimi-cli": "kimi",
+        "kimicli": "kimi",
+        "kimi-code": "kimi",
+        "kimicode": "kimi",
+        "kimi_code": "kimi",
+        "kimi-code-cli": "kimi",
+        "kimicodecli": "kimi",
+        "kimi_code_cli": "kimi",
+        "kiro-cli": "kiro",
+        "kirocli": "kiro",
+        // CodeBuddy CN (`CodeBuddy CN.app`). The source key keeps the
+        // original misspelling; the product's own spellings resolve to it.
+        "codebuddycn": "codybuddycn",
+        "codybuddy-cn": "codybuddycn",
+        "codebuddy-cn": "codybuddycn",
+        "codebuddy_cn": "codybuddycn",
+        "codebuddy cn": "codybuddycn",
+        "step-fun": "stepfun",
+        "step fun": "stepfun",
+        // Step Code (stepfun-ai/Step-Code), StepFun's coding agent: its
+        // sessions keep the `stepfun` source. Not a bare "step".
+        "stepcode": "stepfun",
+        "step-code": "stepfun",
+        "step_code": "stepfun",
+        "step code": "stepfun",
+        "trae-cn": "traecn",
+        "trae_cn": "traecn",
+        "trae cn": "traecn",
+        "traecli": "traecli",
+        "omp": "pi",
+        "oh-my-pi": "pi",
+        "oh my pi": "pi",
+        "z-code": "zcode",
+        "z code": "zcode",
+        // MiniMax Code — the executable is `mcode` (npm @minimax-ai/code)
+        // and the Node runtime renames the process title to `minimax-code`,
+        // so both spellings (and the product name) normalize onto `minimax`.
+        "mcode": "minimax",
+        "minimax-code": "minimax",
+        "minimaxcode": "minimax",
+        "minimax-cli": "minimax",
+        "minimaxcli": "minimax",
+        "minimax-code-cli": "minimax",
+        // MiMo Code (`mimo` CLI, npm @mimo-ai/cli) and the Xiaomi MiMo
+        // desktop app share one source: the app's engine is MiMo Code.
+        // No prefix rule — "mimo…" is too short a stem to claim.
+        "mimocode": "mimo",
+        "mimo-code": "mimo",
+        "mimo_code": "mimo",
+        "mimo code": "mimo",
+        "mimo-cli": "mimo",
+        "mimocli": "mimo",
+        "mimo-desktop": "mimo",
+        "mimodesktop": "mimo",
+        "xiaomi-mimo": "mimo",
+        "xiaomimimo": "mimo",
+        "xiaomi mimo": "mimo",
+        "xiaomi-mimo-ai": "mimo",
+    ]
+
+    /// Thread-safe in-memory cache for custom CLI sources & display names.
+    /// Avoids reading `UserDefaults` / `_CFPreferencesCopyAppValue` and running
+    /// `JSONSerialization` on every SwiftUI frame or hook event. Automatically
+    /// invalidated whenever `UserDefaults.standard` mutates (and via explicit
+    /// `invalidateCustomSourceCache()`).
+    private final class CustomSourceCache: @unchecked Sendable {
+        static let shared = CustomSourceCache()
+
+        private let lock = NSLock()
+        private var dirty = true
+        private var initialized = false
+        private var lastRawData: Data?
+        private var sources: Set<String> = []
+        private var names: [String: String] = [:]
+        private var observer: NSObjectProtocol?
+
+        private init() {
+            observer = NotificationCenter.default.addObserver(
+                forName: UserDefaults.didChangeNotification,
+                object: UserDefaults.standard,
+                queue: nil
+            ) { [weak self] _ in
+                self?.markDirty()
+            }
+        }
+
+        func markDirty() {
+            lock.lock()
+            dirty = true
+            lock.unlock()
+        }
+
+        func customSources() -> Set<String> {
+            lock.lock()
+            defer { lock.unlock() }
+            reloadIfNeededLocked()
+            return sources
+        }
+
+        func customSourceNames() -> [String: String] {
+            lock.lock()
+            defer { lock.unlock() }
+            reloadIfNeededLocked()
+            return names
+        }
+
+        private func reloadIfNeededLocked() {
+            guard dirty || !initialized else { return }
+            let rawData = UserDefaults.standard.data(forKey: SessionSnapshot.customCLIConfigsKey)
+            dirty = false
+            if initialized && rawData == lastRawData {
+                return
+            }
+            initialized = true
+            lastRawData = rawData
+            guard let rawData,
+                  let raw = try? JSONSerialization.jsonObject(with: rawData) as? [[String: Any]] else {
+                sources = []
+                names = [:]
+                return
+            }
+            var parsedSources: Set<String> = []
+            var parsedNames: [String: String] = [:]
+            parsedSources.reserveCapacity(raw.count)
+            for item in raw {
+                guard let source = (item["source"] as? String)?
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                    .lowercased(),
+                      !source.isEmpty else { continue }
+                parsedSources.insert(source)
+                if let display = (item["name"] as? String)?
+                    .trimmingCharacters(in: .whitespacesAndNewlines),
+                   !display.isEmpty {
+                    parsedNames[source] = display
+                }
+            }
+            sources = parsedSources
+            names = parsedNames
+        }
+    }
+
+    /// Explicitly invalidate the cached custom CLI source list after saving
+    /// `custom_cli_configs_v1`. (`UserDefaults.didChangeNotification` also
+    /// invalidates automatically.)
+    public static func invalidateCustomSourceCache() {
+        CustomSourceCache.shared.markDirty()
+    }
+
+    /// Clear transient in-memory caches held by `SessionSnapshot` (e.g. on memory pressure).
+    public static func clearTransientCaches() {
+        cursorLeafCache.removeAllObjects()
+    }
+
     public static func normalizedSupportedSource(_ source: String?) -> String? {
-        guard let source else { return nil }
-        let normalized = source.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !normalized.isEmpty else { return nil }
+        guard let source, !source.isEmpty else { return nil }
+        // Fast path: already normalized ASCII lowercase token (no whitespace or uppercase).
+        let isAlreadyNormalized = source.utf8.allSatisfy { b in
+            (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 45 || b == 95
+        }
+        let normalized: String
+        if isAlreadyNormalized {
+            normalized = source
+        } else {
+            let cleaned = source.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard !cleaned.isEmpty else { return nil }
+            normalized = cleaned
+        }
 
-        let aliases: [String: String] = [
-            "factory": "droid",
-            // Google Antigravity: the app, Antigravity IDE (the editor, renamed
-            // by Antigravity 2.0 on 2026-05-19) and the agy CLI, which all read
-            // ~/.gemini/config/hooks.json (#215). "antigravity" used to be a
-            // source of its own, taken for a Claude Code fork reading
-            // ~/.antigravity/settings.json — a file no Antigravity reads. Its
-            // spellings now name Google's.
-            "antigravity": "google-antigravity",
-            "ag": "google-antigravity",
-            "anti-gravity": "google-antigravity",
-            "anti gravity": "google-antigravity",
-            "googleantigravity": "google-antigravity",
-            "google antigravity": "google-antigravity",
-            "google-anti-gravity": "google-antigravity",
-            "antigravity-ide": "google-antigravity",
-            "antigravity ide": "google-antigravity",
-            "agy-ide": "google-antigravity",
-            "antigravity-cli": "google-antigravity",
-            "agy": "google-antigravity",
-            "work-buddy": "workbuddy",
-            "work body": "workbuddy",
-            "work-body": "workbuddy",
-            "workbody": "workbuddy",
-            "hermes-agent": "hermes",
-            "hermes-agents": "hermes",
-            "hermes agent": "hermes",
-            "hermes agents": "hermes",
-            "grok-cli": "grok",
-            "grokcli": "grok",
-            "grok-build": "grok",
-            "grok build": "grok",
-            // Cursor's desktop app became Grok Build's app (2026-11-30, the
-            // "Agents Window"). Its bundle id and ~/.cursor/hooks.json did not
-            // change, so it stays the `cursor` source; these spellings must
-            // not reach the `grok` prefix rule below, which is the CLI.
-            "grok-build-app": "cursor",
-            "grok build app": "cursor",
-            "grokbuildapp": "cursor",
-            "grok build (cursor)": "cursor",
-            "agents-window": "cursor",
-            "agents window": "cursor",
-            // OpenClaw (openclaw.ai) — personal-assistant Gateway daemon,
-            // branded Clawdbot and then Moltbot before. Keep the old names as
-            // aliases so events from a not-yet-renamed install land on the
-            // same source.
-            "open-claw": "openclaw",
-            "open claw": "openclaw",
-            "clawdbot": "openclaw",
-            "moltbot": "openclaw",
-            "qwen-code": "qwen",
-            "qwencode": "qwen",
-            "cursor-agent": "cursor-cli",
-            "cursoragent": "cursor-cli",
-            "cursorcli": "cursor-cli",
-            "qodercli": "qoder-cli",
-            // Qoder 国行 (China build): a separate `qoderclicn` binary rooted at
-            // ~/.qoder-cn, but the same Claude-format hook contract as the
-            // international CLI — so it shares the qoder-cli source (#289).
-            "qoderclicn": "qoder-cli",
-            "qodercli-cn": "qoder-cli",
-            "qoder-cn": "qoder-cli",
-            // AiWork (formerly DTCoder) — the pre-rename spelling and the
-            // no-separator CLI variants normalise onto the `aiwork*` keys.
-            "dtcoder": "aiwork",
-            "dtcoder-cli": "aiwork-cli",
-            "dtcodercli": "aiwork-cli",
-            "aiworkcli": "aiwork-cli",
-            // The default distribution's command and its DTCoder link, and the
-            // TUI's (install-aiwork.sh).
-            "aiworkcn": "aiwork-cli",
-            "dtcodercn": "aiwork-cli",
-            "aiwork-tui": "aiwork-cli",
-            "dtcoder-tui": "aiwork-cli",
-            "qodercn": "qoder-cli",
-            // QoderWork — Qoder's standalone desktop assistant app (not the
-            // IDE); own hooks file at ~/.qoderwork/settings.json (#249).
-            "qoder-work": "qoderwork",
-            "qoder work": "qoderwork",
-            "kimi-cli": "kimi",
-            "kimicli": "kimi",
-            "kimi-code": "kimi",
-            "kimicode": "kimi",
-            "kimi_code": "kimi",
-            "kimi-code-cli": "kimi",
-            "kimicodecli": "kimi",
-            "kimi_code_cli": "kimi",
-            "kiro-cli": "kiro",
-            "kirocli": "kiro",
-            // CodeBuddy CN (`CodeBuddy CN.app`). The source key keeps the
-            // original misspelling; the product's own spellings resolve to it.
-            "codebuddycn": "codybuddycn",
-            "codybuddy-cn": "codybuddycn",
-            "codebuddy-cn": "codybuddycn",
-            "codebuddy_cn": "codybuddycn",
-            "codebuddy cn": "codybuddycn",
-            "step-fun": "stepfun",
-            "step fun": "stepfun",
-            // Step Code (stepfun-ai/Step-Code), StepFun's coding agent: its
-            // sessions keep the `stepfun` source. Not a bare "step".
-            "stepcode": "stepfun",
-            "step-code": "stepfun",
-            "step_code": "stepfun",
-            "step code": "stepfun",
-            "trae-cn": "traecn",
-            "trae_cn": "traecn",
-            "trae cn": "traecn",
-            "traecli": "traecli",
-            "omp": "pi",
-            "oh-my-pi": "pi",
-            "oh my pi": "pi",
-            "z-code": "zcode",
-            "z code": "zcode",
-            // MiniMax Code — the executable is `mcode` (npm @minimax-ai/code)
-            // and the Node runtime renames the process title to `minimax-code`,
-            // so both spellings (and the product name) normalize onto `minimax`.
-            "mcode": "minimax",
-            "minimax-code": "minimax",
-            "minimaxcode": "minimax",
-            "minimax-cli": "minimax",
-            "minimaxcli": "minimax",
-            "minimax-code-cli": "minimax",
-            // MiMo Code (`mimo` CLI, npm @mimo-ai/cli) and the Xiaomi MiMo
-            // desktop app share one source: the app's engine is MiMo Code.
-            // No prefix rule — "mimo…" is too short a stem to claim.
-            "mimocode": "mimo",
-            "mimo-code": "mimo",
-            "mimo_code": "mimo",
-            "mimo code": "mimo",
-            "mimo-cli": "mimo",
-            "mimocli": "mimo",
-            "mimo-desktop": "mimo",
-            "mimodesktop": "mimo",
-            "xiaomi-mimo": "mimo",
-            "xiaomimimo": "mimo",
-            "xiaomi mimo": "mimo",
-            "xiaomi-mimo-ai": "mimo",
-        ]
-        let canonical = aliases[normalized] ?? normalized
-        let dynamicSupportedSources = supportedSources.union(loadCustomSources())
-
-        if dynamicSupportedSources.contains(canonical) { return canonical }
+        let canonical = sourceAliases[normalized] ?? normalized
+        // Lock-free fast path for all built-in supported sources.
+        if supportedSources.contains(canonical) { return canonical }
+        if CustomSourceCache.shared.customSources().contains(canonical) { return canonical }
         if canonical.hasPrefix("google-antigravity") || canonical.hasPrefix("googleantigravity")
             || canonical.hasPrefix("antigravity") { return "google-antigravity" }
         if canonical.hasPrefix("workbuddy") { return "workbuddy" }
@@ -524,35 +678,11 @@ public struct SessionSnapshot: Equatable, Sendable {
     }
 
     private static func loadCustomSources() -> Set<String> {
-        guard let data = UserDefaults.standard.data(forKey: customCLIConfigsKey),
-              let raw = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
-            return []
-        }
-        return Set(raw.compactMap { item in
-            (item["source"] as? String)?
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-                .lowercased()
-        }.filter { !$0.isEmpty })
+        CustomSourceCache.shared.customSources()
     }
 
     private static func loadCustomSourceNames() -> [String: String] {
-        guard let data = UserDefaults.standard.data(forKey: customCLIConfigsKey),
-              let raw = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
-            return [:]
-        }
-        var names: [String: String] = [:]
-        for item in raw {
-            guard let source = (item["source"] as? String)?
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-                .lowercased(),
-                  !source.isEmpty else { continue }
-            let display = (item["name"] as? String)?
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            if let display, !display.isEmpty {
-                names[source] = display
-            }
-        }
-        return names
+        CustomSourceCache.shared.customSourceNames()
     }
 
     public var activeSubagentCount: Int {
@@ -560,14 +690,14 @@ public struct SessionSnapshot: Equatable, Sendable {
     }
 
     public mutating func addRecentMessage(_ msg: ChatMessage, maxCount: Int = 3) {
-        recentMessages.append(msg)
+        recentMessages.append(Self.cappedMessage(msg))
         if recentMessages.count > maxCount {
             recentMessages.removeFirst(recentMessages.count - maxCount)
         }
     }
 
     public mutating func insertRecentMessage(_ msg: ChatMessage, at index: Int, maxCount: Int = 3) {
-        recentMessages.insert(msg, at: index)
+        recentMessages.insert(Self.cappedMessage(msg), at: index)
         if recentMessages.count > maxCount {
             recentMessages.removeFirst(recentMessages.count - maxCount)
         }
@@ -646,7 +776,11 @@ public struct SessionSnapshot: Equatable, Sendable {
     /// Decode results are memoized: displayName is evaluated on every SwiftUI
     /// render of every session card, and the walk below stats the filesystem.
     /// NSCache is thread-safe and evicts under memory pressure.
-    private static let cursorLeafCache = NSCache<NSString, NSString>()
+    private static let cursorLeafCache: NSCache<NSString, NSString> = {
+        let cache = NSCache<NSString, NSString>()
+        cache.countLimit = 256
+        return cache
+    }()
 
     /// The stat behind that walk. Tests describe the folders they need here
     /// instead of creating them in the user's real home — the old tests made

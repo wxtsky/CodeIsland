@@ -134,11 +134,62 @@ enum SessionPersistence {
     /// (on the main thread, every couple of seconds) encode it again.
     static let maxPersistedTextLength = 64 * 1024
 
+    private static let ioQueueKey = DispatchSpecificKey<Bool>()
+    private static let ioQueue: DispatchQueue = {
+        let q = DispatchQueue(label: "com.codeisland.session-persistence", qos: .utility)
+        q.setSpecific(key: ioQueueKey, value: true)
+        return q
+    }()
+    private static let generationLock = NSLock()
+    private static var writeGeneration: UInt64 = 0
+
+    private static func nextGeneration() -> UInt64 {
+        generationLock.lock()
+        defer { generationLock.unlock() }
+        writeGeneration &+= 1
+        return writeGeneration
+    }
+
+    private static func currentGeneration() -> UInt64 {
+        generationLock.lock()
+        defer { generationLock.unlock() }
+        return writeGeneration
+    }
+
+    private static func performOnIOQueueSync<T>(_ body: () -> T) -> T {
+        if DispatchQueue.getSpecific(key: ioQueueKey) == true {
+            return body()
+        }
+        return ioQueue.sync(execute: body)
+    }
+
+    /// Encode and atomically write the session snapshot off the main thread.
+    /// Rapid calls coalesce: if a newer save (or synchronous flush / clear)
+    /// supersedes this snapshot before it runs, the older write is skipped.
+    static func saveAsync(_ sessions: [String: SessionSnapshot], directory: String = dirPath) {
+        let generation = nextGeneration()
+        ioQueue.async {
+            guard currentGeneration() == generation else { return }
+            autoreleasepool {
+                writeSnapshotOnIOQueue(sessions, directory: directory)
+            }
+        }
+    }
+
     /// Writes the session list for the next launch. The file holds every
     /// local session's last prompt and reply, so it and its folder are this
     /// user's alone (PrivateFiles): 0600 in a 0700 folder, whichever save
     /// wrote it. `directory` is for tests.
     static func save(_ sessions: [String: SessionSnapshot], directory: String = dirPath) {
+        _ = nextGeneration()
+        performOnIOQueueSync {
+            autoreleasepool {
+                writeSnapshotOnIOQueue(sessions, directory: directory)
+            }
+        }
+    }
+
+    private static func writeSnapshotOnIOQueue(_ sessions: [String: SessionSnapshot], directory: String) {
         func kept(_ text: String?) -> String? {
             // utf8.count is O(1); no more bytes than that means no more characters.
             guard let text, text.utf8.count > maxPersistedTextLength else { return text }
@@ -232,6 +283,9 @@ enum SessionPersistence {
     }
 
     static func clear() {
-        try? FileManager.default.removeItem(atPath: filePath)
+        _ = nextGeneration()
+        performOnIOQueueSync {
+            try? FileManager.default.removeItem(atPath: filePath)
+        }
     }
 }

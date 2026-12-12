@@ -189,7 +189,8 @@ extension AppState {
         defer { try? handle.close() }
         guard let size = try? handle.seekToEnd() else { return nil }
         let start = size > UInt64(maxBytes) ? size - UInt64(maxBytes) : 0
+        let bytesToRead = Int(size - start)
         guard (try? handle.seek(toOffset: start)) != nil else { return nil }
-        return try? handle.readToEnd()
+        return bytesToRead > 0 ? (try? handle.read(upToCount: bytesToRead)) : Data()
     }
 }

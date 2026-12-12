@@ -79,10 +79,14 @@ extension AppState {
     }
 
     /// Cleanup-tick pass: ask the store about every quiet card with a call
-    /// still open.
+    /// still open. Short-circuits in O(1) when no Antigravity tool call is open.
     func checkAntigravityOpenToolCalls(now: Date = Date()) {
-        for (sessionId, openCalls) in antigravityOpenToolCalls {
-            guard let session = sessions[sessionId], session.status != .idle, !openCalls.isEmpty else {
+        guard !antigravityOpenToolCalls.isEmpty else { return }
+        for (sessionId, openCalls) in Array(antigravityOpenToolCalls) {
+            guard let session = sessions[sessionId],
+                  Self.isAntigravityCard(session),
+                  session.status != .idle,
+                  !openCalls.isEmpty else {
                 // Settled some other way: its calls are nobody's business now.
                 forgetAntigravityToolCalls(sessionId)
                 continue

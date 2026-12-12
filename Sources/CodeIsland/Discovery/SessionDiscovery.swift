@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 import CodeIslandCore
 
 /// A session a discovery scan found running, as AppState integrates it into
@@ -144,52 +145,83 @@ enum SessionDiscovery {
         }
     }
 
-    static func findDiscoveredSessions() -> [DiscoveredSession] {
-        let candidatePids = ProcessTable.allProcessIds()
-        var discovered: [DiscoveredSession] = []
-        if ConfigInstaller.isEnabled(source: "claude") {
-            discovered.append(contentsOf: ClaudeDiscovery.findActiveClaudeSessions(candidatePids: candidatePids))
+    static func findDiscoveredSessions(sources: Set<String>? = nil) -> [DiscoveredSession] {
+        ProcessTable.withSnapshot { snapshot in
+            let candidatePids = snapshot.pids
+            var discovered: [DiscoveredSession] = []
+            func shouldScan(_ source: String) -> Bool {
+                if let sources, !sources.contains(source) { return false }
+                return ConfigInstaller.isEnabled(source: source)
+            }
+            if shouldScan("claude") {
+                discovered.append(contentsOf: ClaudeDiscovery.findActiveClaudeSessions(candidatePids: candidatePids))
+            }
+            if shouldScan("codex") {
+                discovered.append(contentsOf: CodexDiscovery.findActiveCodexSessions(candidatePids: candidatePids))
+            }
+            if shouldScan("gemini") {
+                discovered.append(contentsOf: GeminiDiscovery.findActiveGeminiSessions(candidatePids: candidatePids))
+            }
+            if shouldScan("qoder") {
+                discovered.append(contentsOf: FlatStoreDiscovery.findActiveQoderSessions(candidatePids: candidatePids))
+            }
+            if shouldScan("codebuddy") {
+                discovered.append(contentsOf: FlatStoreDiscovery.findActiveCodeBuddySessions(candidatePids: candidatePids))
+            }
+            if shouldScan("droid") {
+                discovered.append(contentsOf: FlatStoreDiscovery.findActiveFactorySessions(candidatePids: candidatePids))
+            }
+            if shouldScan("cursor") {
+                discovered.append(contentsOf: CursorDiscovery.findActiveCursorSessions(candidatePids: candidatePids))
+            }
+            if shouldScan("copilot") {
+                discovered.append(contentsOf: CopilotDiscovery.findActiveCopilotSessions(candidatePids: candidatePids))
+            }
+            if shouldScan("opencode") {
+                discovered.append(contentsOf: OpenCodeDiscovery.findActiveOpenCodeSessions(candidatePids: candidatePids))
+            }
+            if shouldScan("mimo") {
+                discovered.append(contentsOf: OpenCodeDiscovery.findActiveMimoSessions(candidatePids: candidatePids))
+            }
+            if shouldScan("kimi") {
+                discovered.append(contentsOf: KimiDiscovery.findActiveKimiSessions(candidatePids: candidatePids))
+            }
+            if shouldScan("grok") {
+                discovered.append(contentsOf: GrokDiscovery.findActiveGrokSessions(candidatePids: candidatePids))
+            }
+            if shouldScan("cline") {
+                discovered.append(contentsOf: ClineDiscovery.findActiveClineSessions(candidatePids: candidatePids))
+            }
+            return discovered
         }
-        if ConfigInstaller.isEnabled(source: "codex") {
-            discovered.append(contentsOf: CodexDiscovery.findActiveCodexSessions(candidatePids: candidatePids))
-        }
-        if ConfigInstaller.isEnabled(source: "gemini") {
-            discovered.append(contentsOf: GeminiDiscovery.findActiveGeminiSessions(candidatePids: candidatePids))
-        }
-        if ConfigInstaller.isEnabled(source: "qoder") {
-            discovered.append(contentsOf: FlatStoreDiscovery.findActiveQoderSessions(candidatePids: candidatePids))
-        }
-        if ConfigInstaller.isEnabled(source: "codebuddy") {
-            discovered.append(contentsOf: FlatStoreDiscovery.findActiveCodeBuddySessions(candidatePids: candidatePids))
-        }
-        if ConfigInstaller.isEnabled(source: "droid") {
-            discovered.append(contentsOf: FlatStoreDiscovery.findActiveFactorySessions(candidatePids: candidatePids))
-        }
-        if ConfigInstaller.isEnabled(source: "cursor") {
-            discovered.append(contentsOf: CursorDiscovery.findActiveCursorSessions(candidatePids: candidatePids))
-        }
-        if ConfigInstaller.isEnabled(source: "copilot") {
-            discovered.append(contentsOf: CopilotDiscovery.findActiveCopilotSessions(candidatePids: candidatePids))
-        }
-        if ConfigInstaller.isEnabled(source: "opencode") {
-            discovered.append(contentsOf: OpenCodeDiscovery.findActiveOpenCodeSessions(candidatePids: candidatePids))
-        }
-        if ConfigInstaller.isEnabled(source: "mimo") {
-            discovered.append(contentsOf: OpenCodeDiscovery.findActiveMimoSessions(candidatePids: candidatePids))
-        }
-        if ConfigInstaller.isEnabled(source: "kimi") {
-            discovered.append(contentsOf: KimiDiscovery.findActiveKimiSessions(candidatePids: candidatePids))
-        }
-        if ConfigInstaller.isEnabled(source: "grok") {
-            discovered.append(contentsOf: GrokDiscovery.findActiveGrokSessions(candidatePids: candidatePids))
-        }
-        if ConfigInstaller.isEnabled(source: "cline") {
-            discovered.append(contentsOf: ClineDiscovery.findActiveClineSessions(candidatePids: candidatePids))
-        }
-        return discovered
     }
 
-    static func discoveryWatchRoots() -> [String] {
+    struct WatchRootEntry: Sendable {
+        let source: String
+        let path: String
+        let resolvedPath: String
+
+        init(source: String, path: String) {
+            self.source = source
+            self.path = path
+            if let resolved = realpath(path, nil) {
+                self.resolvedPath = String(cString: resolved)
+                free(resolved)
+            } else {
+                self.resolvedPath = path
+            }
+        }
+
+        func matches(_ changedPath: String) -> Bool {
+            if changedPath == path || changedPath.hasPrefix(path + "/") { return true }
+            if resolvedPath != path && (changedPath == resolvedPath || changedPath.hasPrefix(resolvedPath + "/")) {
+                return true
+            }
+            return false
+        }
+    }
+
+    static func discoveryWatchRootEntries() -> [WatchRootEntry] {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         let candidates: [(String, String)] = [
             ("claude", ClaudeConfigPaths.projectsDir()),
@@ -214,22 +246,48 @@ enum SessionDiscovery {
         // By identity: an extra dir that is a primary one under another
         // spelling (symlink, case) must not be watched twice.
         var seenRoots = Set<String>()
-        var roots = (candidates + extraConfigDirWatchRoots()).compactMap { source, path -> String? in
+        var entries: [WatchRootEntry] = (candidates + extraConfigDirWatchRoots()).compactMap { source, path -> WatchRootEntry? in
             guard ConfigInstaller.isEnabled(source: source), fm.fileExists(atPath: path),
                   seenRoots.insert(ExtraConfigDirs.identity(of: path)).inserted else { return nil }
-            return path
+            return WatchRootEntry(source: source, path: path)
         }
         if ConfigInstaller.isEnabled(source: "cline") {
             // Cline's SDK: each session's manifest and messages.
             let sdkSessions = "\(ClineDiscovery.clineDataRoot(home: home))/sessions"
-            if fm.fileExists(atPath: sdkSessions) { roots.append(sdkSessions) }
+            if fm.fileExists(atPath: sdkSessions) {
+                entries.append(WatchRootEntry(source: "cline", path: sdkSessions))
+            }
             let clineBase = ClineDiscovery.clineStorageRoot()
             for sub in ["state", "tasks"] {
                 let p = "\(clineBase)/\(sub)"
-                if fm.fileExists(atPath: p) { roots.append(p) }
+                if fm.fileExists(atPath: p) {
+                    entries.append(WatchRootEntry(source: "cline", path: p))
+                }
             }
         }
-        return roots
+        return entries
+    }
+
+    static func discoveryWatchRoots() -> [String] {
+        discoveryWatchRootEntries().map(\.path)
+    }
+
+    /// Map FSEvents changed paths back to only the affected discovery provider(s).
+    /// Returns `nil` when a full scan is required (no paths, or an unrecognized path).
+    static func affectedSources(forChangedPaths paths: [String], watchEntries: [WatchRootEntry]) -> Set<String>? {
+        guard !paths.isEmpty, !watchEntries.isEmpty else { return nil }
+        var matched: Set<String> = []
+        for path in paths {
+            var foundForPath = false
+            for entry in watchEntries where entry.matches(path) {
+                matched.insert(entry.source)
+                foundForPath = true
+            }
+            if !foundForPath {
+                return nil
+            }
+        }
+        return matched.isEmpty ? nil : matched
     }
 
     static func isSubagentWorktree(_ cwd: String) -> Bool {
@@ -261,21 +319,27 @@ enum SessionDiscovery {
         return (bestPath, bestDate)
     }
 
-    static func readFirstLine(path: String, maxBytes: Int = 2_000_000) -> String? {
-        guard let handle = FileHandle(forReadingAtPath: path) else { return nil }
-        defer { handle.closeFile() }
+    static func readFirstLineData(path: String, maxBytes: Int = 512 * 1024) -> Data? {
+        guard maxBytes > 0, let handle = FileHandle(forReadingAtPath: path) else { return nil }
+        defer { try? handle.close() }
 
         var data = Data()
+        var stepSize = 4096
         while data.count < maxBytes {
-            let chunk = handle.readData(ofLength: 64 * 1024)
-            if chunk.isEmpty { break }
+            let toRead = min(stepSize, maxBytes - data.count)
+            guard let chunk = try? handle.read(upToCount: toRead), !chunk.isEmpty else { break }
             if let newline = chunk.firstIndex(of: UInt8(ascii: "\n")) {
                 data.append(chunk[..<newline])
                 break
             }
             data.append(chunk)
+            stepSize = 64 * 1024
         }
-        guard !data.isEmpty else { return nil }
+        return data.isEmpty ? nil : data
+    }
+
+    static func readFirstLine(path: String, maxBytes: Int = 512 * 1024) -> String? {
+        guard let data = readFirstLineData(path: path, maxBytes: maxBytes) else { return nil }
         return String(data: data, encoding: .utf8)
     }
 
@@ -318,26 +382,38 @@ enum SessionDiscovery {
         return nil
     }
 
-    static func readTranscriptTail(path: String, maxBytes: UInt64 = 65536) -> String? {
-        guard let handle = FileHandle(forReadingAtPath: path) else { return nil }
-        defer { handle.closeFile() }
+    static func readTranscriptTailData(path: String, maxBytes: UInt64 = 65536) -> Data? {
+        guard maxBytes > 0, let handle = FileHandle(forReadingAtPath: path) else { return nil }
+        defer { try? handle.close() }
 
-        let fileSize = handle.seekToEndOfFile()
+        guard let fileSize = try? handle.seekToEnd() else { return nil }
         let readSize: UInt64 = min(fileSize, maxBytes)
-        handle.seek(toFileOffset: fileSize - readSize)
-        let data = handle.readDataToEndOfFile()
+        guard readSize > 0,
+              (try? handle.seek(toOffset: fileSize - readSize)) != nil,
+              let data = try? handle.read(upToCount: Int(readSize)) else { return nil }
+        return data
+    }
+
+    static func readTranscriptTail(path: String, maxBytes: UInt64 = 65536) -> String? {
+        guard let data = readTranscriptTailData(path: path, maxBytes: maxBytes) else { return nil }
         return String(data: data, encoding: .utf8)
     }
 
-    static func parseISO8601Timestamp(_ value: String) -> Date? {
-        let fractional = ISO8601DateFormatter()
-        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = fractional.date(from: value) {
-            return date
-        }
+    private static let isoFormatterLock = NSLock()
+    private static let isoFractionalFormatter: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
+    private static let isoPlainFormatter: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter
+    }()
 
-        let plain = ISO8601DateFormatter()
-        plain.formatOptions = [.withInternetDateTime]
-        return plain.date(from: value)
+    static func parseISO8601Timestamp(_ value: String) -> Date? {
+        isoFormatterLock.lock()
+        defer { isoFormatterLock.unlock() }
+        return isoFractionalFormatter.date(from: value) ?? isoPlainFormatter.date(from: value)
     }
 }

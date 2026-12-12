@@ -1,22 +1,29 @@
 import SwiftUI
 import CodeIslandCore
 
-/// Shared bounds for the collapsed-width scale setting — keeps the settings
-/// slider and the width math in lockstep. Percent of the (simulated) notch width.
+/// Shared bounds for the collapsed-width scale setting — delegates to
+/// `PanelLayoutMetrics` so settings, window sizing, and layout stay in lockstep.
 enum NotchWidthScale {
-    static let min = 50
-    static let max = 150
-    static let step = 1
+    static let min = PanelLayoutMetrics.collapsedWidthScaleRange.lowerBound
+    static let max = PanelLayoutMetrics.collapsedWidthScaleRange.upperBound
+    static let step = PanelLayoutMetrics.collapsedWidthScaleStep
 }
 
 enum NotchWidthMetrics {
-    /// On notched displays the island can grow beyond the physical notch but never
-    /// shrink under it — narrower would expose the bare hardware cutout (#268).
-    static func effectiveNotchWidth(notchW: CGFloat, collapsedWidthScale: Int, hasNotch: Bool) -> CGFloat {
-        let clampedScale = Swift.max(NotchWidthScale.min, Swift.min(collapsedWidthScale, NotchWidthScale.max))
-        let scaled = notchW * CGFloat(clampedScale) / 100.0
-        if hasNotch { return Swift.max(notchW, scaled) }
-        return scaled
+    /// Scaled central notch span without a physical-notch minimum floor, so
+    /// users can freely narrow or widen the collapsed island on any display.
+    static func effectiveNotchWidth(
+        notchW: CGFloat,
+        collapsedWidthScale: Int,
+        hasNotch: Bool,
+        screenWidth: CGFloat = .greatestFiniteMagnitude
+    ) -> CGFloat {
+        PanelLayoutMetrics.effectiveNotchWidth(
+            notchW: notchW,
+            collapsedWidthScale: collapsedWidthScale,
+            hasNotch: hasNotch,
+            screenWidth: screenWidth
+        )
     }
 }
 
@@ -127,6 +134,7 @@ struct NotchPanelView: View {
     @AppStorage(SettingsKey.islandTheme) private var islandTheme = SettingsDefaults.islandTheme
     @AppStorage(SettingsKey.showToolStatus) private var showToolStatus = SettingsDefaults.showToolStatus
     @AppStorage(SettingsKey.collapsedWidthScale) private var collapsedWidthScale = SettingsDefaults.collapsedWidthScale
+    @AppStorage(SettingsKey.expandedPanelWidth) private var preferredExpandedPanelWidth = SettingsDefaults.expandedPanelWidth
     @AppStorage(SettingsKey.showClaudeQuota) private var showClaudeQuota = SettingsDefaults.showClaudeQuota
     @AppStorage(SettingsKey.claudeQuotaChip) private var claudeQuotaChip = SettingsDefaults.claudeQuotaChip
     @AppStorage(SettingsKey.hapticOnHover) private var hapticOnHover = SettingsDefaults.hapticOnHover
@@ -158,6 +166,10 @@ struct NotchPanelView: View {
     @State private var quotaChipWidth: CGFloat = 0
     /// Measured width of the collapsed right wing (0 until first laid out).
     @State private var rightWingWidth: CGFloat = 0
+    /// Last collapsed outer width posted via `CodeIslandCollapsedWidthDidChange`.
+    @State private var lastPostedCollapsedWidth: CGFloat = -1
+    /// Last expanded panel width posted via `CodeIslandExpandedWidthDidChange`.
+    @State private var lastPostedExpandedWidth: CGFloat = -1
 
     private var isActive: Bool { appState.hasSessions }
     /// First launch / no-session state should still render a visible marker so the app
@@ -167,7 +179,7 @@ struct NotchPanelView: View {
     }
     /// Whether the bar content should be visible (respects hideWhenNoSession)
     private var showBar: Bool {
-        isActive && !(hideWhenNoSession && appState.activeSessionCount == 0)
+        isActive && !(hideWhenNoSession && appState.isIdle)
     }
     private var shouldShowExpanded: Bool {
         showBar && appState.surface.isExpanded
@@ -178,76 +190,83 @@ struct NotchPanelView: View {
         showBar && !shouldShowExpanded && hoverPhase == .prehover
     }
 
-    private var collapsedRecapTooltip: String {
-        guard showSessionRecap, !shouldShowExpanded else { return "" }
-        let sid = appState.rotatingSessionId ?? appState.activeSessionId ?? appState.sessions.keys.sorted().first
-        return SessionMetadataStyle.collapsedRecapTooltip(
-            for: sid.flatMap { appState.sessions[$0] },
-            showProjectName: showProjectName
-        )
-    }
-
     /// Mascot size — fits within the menu bar height
     private var mascotSize: CGFloat { min(27, notchHeight - 6) }
 
-    /// Minimum wing width needed to display compact bar content
-    private var compactWingWidth: CGFloat { mascotSize + 14 }
+    /// Wing width beside the center span — tightens smoothly below 100% scale.
+    private var compactWingWidth: CGFloat {
+        PanelLayoutMetrics.compactWingWidth(mascotSize: mascotSize, collapsedWidthScale: collapsedWidthScale)
+    }
 
-    /// Effective island width — on notched screens the scale can only widen past the notch.
+    /// Scaled central notch span — freely narrows below or widens past the notch.
     private var effectiveNotchW: CGFloat {
-        NotchWidthMetrics.effectiveNotchWidth(
+        PanelLayoutMetrics.effectiveNotchWidth(
             notchW: notchW,
             collapsedWidthScale: collapsedWidthScale,
-            hasNotch: hasNotch
+            hasNotch: hasNotch,
+            screenWidth: screenWidth
         )
+    }
+
+    /// Widest panel width allowed on this display (`screenWidth - 40`).
+    private var maxPanelWidth: CGFloat {
+        PanelLayoutMetrics.maxAvailablePanelWidth(screenWidth: screenWidth)
     }
 
     private var expandedPanelWidth: CGFloat {
-        min(max(effectiveNotchW + 200, 580), maxPanelWidth)
-    }
-
-    /// Total panel width — adapts based on state and screen geometry
-    private var panelWidth: CGFloat {
-        let nw = effectiveNotchW
-        if showIdleIndicator { return idleHovered ? nw + compactWingWidth * 2 + 80 : nw + compactWingWidth * 2 }
-        if !isActive { return hasNotch ? nw - 20 : nw }
-        if shouldShowExpanded { return expandedPanelWidth }
-        return collapsedBarWidth + quotaReserve.extraWidth + rightWingReserve
-    }
-
-    /// Room the collapsed right wing lacks to clear the notch; 0 whenever it fits.
-    private var rightWingReserve: CGFloat {
-        guard showBar, !shouldShowExpanded else { return 0 }
-        return CompactRightWingLayout.missing(
-            contentWidth: rightWingWidth,
-            wing: compactWingWidth,
-            statusExtra: collapsedStatusExtra,
-            hasNotch: hasNotch
+        PanelLayoutMetrics.expandedPanelWidth(
+            preferredWidth: CGFloat(preferredExpandedPanelWidth),
+            effectiveNotchW: effectiveNotchW,
+            screenWidth: screenWidth
         )
     }
 
-    /// The panel window's width (PanelWindowController.panelSize).
-    private var maxPanelWidth: CGFloat { min(620, screenWidth - 40) }
-
-    /// The collapsed active bar, before any room for the plan-limit chip.
-    private var collapsedBarWidth: CGFloat {
-        // Immediate hover acknowledgement: a slight widen while the expand delay runs
-        let prehoverExtra: CGFloat = shouldShowPrehover ? NotchHoverInteraction.prehoverWidthDelta : 0
-        return effectiveNotchW + compactWingWidth * 2 + collapsedStatusExtra + prehoverExtra
+    /// Immediate hover acknowledgement: a slight widen while the expand delay runs.
+    private var prehoverExtra: CGFloat {
+        shouldShowPrehover ? NotchHoverInteraction.prehoverWidthDelta : 0
     }
 
-    /// Status and tool-status reserves, split evenly between the two wings.
+    /// Status and tool-status reserves, scaled down cleanly below 100% width.
     private var collapsedStatusExtra: CGFloat {
-        let extra: CGFloat = appState.status == .idle ? 0 : 20
-        // Reserve space for tool status — proportional to screen width
-        let toolExtra: CGFloat = displayedToolStatus ? (hasNotch ? screenWidth * 0.03 : screenWidth * 0.04) : 0
-        return extra + toolExtra
+        PanelLayoutMetrics.collapsedStatusExtra(
+            isIdle: appState.isIdle,
+            showToolStatus: displayedToolStatus,
+            hasNotch: hasNotch,
+            screenWidth: screenWidth,
+            collapsedWidthScale: collapsedWidthScale
+        )
+    }
+
+    /// Base collapsed active bar width, before plan-limit chip or right-wing reserves.
+    private var collapsedBarWidth: CGFloat {
+        PanelLayoutMetrics.collapsedPanelWidth(
+            notchW: notchW,
+            mascotSize: mascotSize,
+            collapsedWidthScale: collapsedWidthScale,
+            hasNotch: hasNotch,
+            isIdle: appState.isIdle,
+            showToolStatus: displayedToolStatus,
+            screenWidth: screenWidth,
+            prehoverExtra: prehoverExtra
+        )
+    }
+
+    /// Available wing space outside the physical hardware notch when widened past 100%.
+    private var effectiveNotchWingRoom: CGFloat {
+        compactWingWidth + max(0, effectiveNotchW - notchW) / 2
+    }
+
+    /// Whether the collapsed bar spans at least the physical notch width (and thus
+    /// needs notch-clearing wing reserves). Below 100% scale the user explicitly
+    /// narrowed below the notch so reserves should not re-bloat the compact pill.
+    private var clearsPhysicalNotch: Bool {
+        hasNotch && effectiveNotchW >= notchW
     }
 
     /// Room for the plan-limit chip in the collapsed bar; `.none` whenever the
     /// chip isn't shown, which leaves the bar exactly as it is without it.
-    private var quotaReserve: QuotaChipLayout.Reserve {
-        guard showBar, !shouldShowExpanded,
+    private var collapsedQuotaReserve: QuotaChipLayout.Reserve {
+        guard showBar,
               let limit = QuotaChip.limit(appState: appState, enabled: showClaudeQuota, modeRaw: claudeQuotaChip)
         else { return .none }
         // Measured once laid out; the label-length estimate covers the first frame.
@@ -255,10 +274,124 @@ struct NotchPanelView: View {
         return QuotaChipLayout.reserve(
             chipWidth: chipWidth,
             mascotSize: mascotSize,
-            wing: compactWingWidth,
+            wing: clearsPhysicalNotch ? effectiveNotchWingRoom : compactWingWidth,
             statusExtra: collapsedStatusExtra,
+            hasNotch: clearsPhysicalNotch,
+            spareWidth: max(0, maxPanelWidth - collapsedBarWidth)
+        )
+    }
+
+    /// Room the collapsed right wing lacks to clear the notch; 0 whenever it fits.
+    private var collapsedRightWingReserve: CGFloat {
+        guard showBar else { return 0 }
+        let missing = CompactRightWingLayout.missing(
+            contentWidth: rightWingWidth,
+            wing: clearsPhysicalNotch ? effectiveNotchWingRoom : compactWingWidth,
+            statusExtra: collapsedStatusExtra,
+            hasNotch: clearsPhysicalNotch
+        )
+        let spare = max(0, maxPanelWidth - collapsedBarWidth - collapsedQuotaReserve.extraWidth)
+        return min(missing, spare)
+    }
+
+    /// Active collapsed bar width including quota chip and right-wing reserves.
+    private var activeCollapsedPanelWidth: CGFloat {
+        PanelLayoutMetrics.collapsedPanelWidth(
+            notchW: notchW,
+            mascotSize: mascotSize,
+            collapsedWidthScale: collapsedWidthScale,
             hasNotch: hasNotch,
-            spareWidth: maxPanelWidth - collapsedBarWidth
+            isIdle: appState.isIdle,
+            showToolStatus: displayedToolStatus,
+            screenWidth: screenWidth,
+            prehoverExtra: prehoverExtra,
+            quotaExtraWidth: collapsedQuotaReserve.extraWidth,
+            rightWingReserve: collapsedRightWingReserve
+        )
+    }
+
+    /// Horizontal offset applied to the collapsed bar on notched screens, clamped
+    /// so the bar never clips past `maxPanelWidth` at narrow or ultra-wide scales.
+    private var collapsedHorizontalOffset: CGFloat {
+        guard showBar else { return 0 }
+        let raw = collapsedQuotaReserve.shift + collapsedRightWingReserve / 2
+        let maxOffset = max(0, (maxPanelWidth - activeCollapsedPanelWidth) / 2)
+        return min(max(raw, -maxOffset), maxOffset)
+    }
+
+    private var idleCollapsedPanelWidth: CGFloat {
+        let raw = effectiveNotchW + compactWingWidth * 2 + (idleHovered ? 80 : 0)
+        return min(max(raw, PanelLayoutMetrics.minSafeCompactWidth), maxPanelWidth)
+    }
+
+    private var inactiveCollapsedPanelWidth: CGFloat {
+        let raw = hasNotch ? effectiveNotchW - 20 : effectiveNotchW
+        return min(max(raw, PanelLayoutMetrics.minSafeCompactWidth), maxPanelWidth)
+    }
+
+    /// Total panel width — adapts based on state and screen geometry.
+    private var panelWidth: CGFloat {
+        if showIdleIndicator { return idleCollapsedPanelWidth }
+        if !isActive { return inactiveCollapsedPanelWidth }
+        if shouldShowExpanded { return expandedPanelWidth }
+        return activeCollapsedPanelWidth
+    }
+
+    /// Symmetric outer width needed by the centered compact `NSPanel` window so
+    /// shifted, prehovered, or idle-hovered collapsed bars never clip.
+    private var collapsedOuterWidth: CGFloat {
+        if showIdleIndicator { return idleCollapsedPanelWidth }
+        if !isActive { return inactiveCollapsedPanelWidth }
+        return min(activeCollapsedPanelWidth + 2 * abs(collapsedHorizontalOffset), maxPanelWidth)
+    }
+
+    /// Left-wing slot budget clear of the physical hardware notch when widened at >= 100%.
+    private var notchedCollapsedLeftWingMaxWidth: CGFloat? {
+        guard hasNotch, !shouldShowExpanded, effectiveNotchW >= notchW else { return nil }
+        let notchLeftInBar = activeCollapsedPanelWidth / 2 - collapsedHorizontalOffset - notchW / 2
+        return max(mascotSize + QuotaChipLayout.wingLeading, notchLeftInBar)
+    }
+
+    /// Minimum center spacer on notched displays, clamped so wings never crush at extreme scales.
+    private var notchedCollapsedCenterGap: CGFloat {
+        let targetGap = effectiveNotchW >= notchW ? notchW : effectiveNotchW
+        let wingBudget = compactWingWidth * 2 + collapsedQuotaReserve.extraWidth + collapsedRightWingReserve
+        let maxSafeGap = max(0, activeCollapsedPanelWidth - wingBudget)
+        return min(targetGap, maxSafeGap)
+    }
+
+    /// Minimum center spacer for `IdleIndicatorBar`, clamped so hover buttons never clip.
+    private var idleCenterSpacerMinLength: CGFloat {
+        guard hasNotch else { return 0 }
+        let wingBudget = compactWingWidth * 2 + (idleHovered ? 80 : 0)
+        let maxSafeGap = max(0, idleCollapsedPanelWidth - wingBudget)
+        return min(min(notchW, effectiveNotchW), maxSafeGap)
+    }
+
+    /// Deduplicated collapsed outer-width broadcast so `PanelWindowController` keeps
+    /// the compact `NSPanel` synchronized without notification spam.
+    private func syncCollapsedWidthIfNeeded(_ width: CGFloat) {
+        guard width.isFinite, width > 0 else { return }
+        guard abs(width - lastPostedCollapsedWidth) > 0.5 else { return }
+        lastPostedCollapsedWidth = width
+        NotificationCenter.default.post(
+            name: Notification.Name("CodeIslandCollapsedWidthDidChange"),
+            object: nil,
+            userInfo: ["width": width]
+        )
+    }
+
+    /// Deduplicated expanded width broadcast so `PanelWindowController` immediately
+    /// resizes and re-centers the expanded `NSPanel` on both slider and external
+    /// `defaults write` changes.
+    private func syncExpandedWidthIfNeeded(_ width: CGFloat) {
+        guard width.isFinite, width > 0 else { return }
+        guard abs(width - lastPostedExpandedWidth) > 0.5 else { return }
+        lastPostedExpandedWidth = width
+        NotificationCenter.default.post(
+            name: Notification.Name("CodeIslandExpandedWidthDidChange"),
+            object: nil,
+            userInfo: ["width": width]
         )
     }
 
@@ -290,14 +423,14 @@ struct NotchPanelView: View {
             appState.surface = .sessionList
             appState.cancelCompletionQueue()
             if appState.activeSessionId == nil {
-                appState.activeSessionId = appState.sessions.keys.sorted().first
+                appState.activeSessionId = appState.firstSortedSessionId
             }
         }
     }
 
-    /// Keep the list's view graph and text measurements across hover cycles.
-    /// Only its revealed height animates; its internal clocks pause collapsed.
-    private var retainedSessionList: some View {
+    /// Session list mounted on demand when expanded and torn down once its close
+    /// animation settles so the collapsed island retains no expanded views or snapshots.
+    private var sessionListPanel: some View {
         CollapsiblePanelContent(expanded: appState.surface == .sessionList, width: expandedPanelWidth) {
             Line()
                 .stroke(Palette.ink(0.15), style: StrokeStyle(lineWidth: 0.5, dash: [4, 3]))
@@ -320,15 +453,14 @@ struct NotchPanelView: View {
                     appState: appState,
                     onlySessionId: nil,
                     reservedHeight: pending == nil ? 0 : removalBannerHeight,
-                    heightAbove: notchHeight + 0.5
+                    heightAbove: notchHeight + 0.5,
+                    panelWidth: expandedPanelWidth
                 )
                 .equatable()
             }
             .animation(reduceMotion ? nil : NotchAnimation.micro, value: appState.pendingIdleSessionRemoval != nil)
         }
-        // Its words are read when its views are drawn, and a list kept across
-        // openings is not drawn afresh on each one: a status chip kept the old
-        // language until its session changed state.
+        // Rebuild labels immediately when the user switches UI language.
         .id(l10n.language)
     }
 
@@ -338,22 +470,40 @@ struct NotchPanelView: View {
                 if showBar {
                     // Active: compact bar — wider version when expanded
                     HStack(spacing: 0) {
-                        CompactLeftWing(appState: appState, expanded: shouldShowExpanded, mascotSize: mascotSize, hasNotch: hasNotch, showToolStatus: showToolStatus)
+                        CompactLeftWing(
+                            appState: appState,
+                            expanded: shouldShowExpanded,
+                            mascotSize: mascotSize,
+                            hasNotch: hasNotch,
+                            showToolStatus: showToolStatus,
+                            collapsedWidth: activeCollapsedPanelWidth,
+                            notchedLeftSlotWidth: notchedCollapsedLeftWingMaxWidth
+                        )
+                        .frame(maxWidth: notchedCollapsedLeftWingMaxWidth, alignment: .leading)
                         if hasNotch && !shouldShowExpanded {
-                            Spacer(minLength: effectiveNotchW)
+                            Spacer(minLength: notchedCollapsedCenterGap)
                         } else if !shouldShowExpanded && showToolStatus {
-                            CompactToolStatus(appState: appState)
+                            CompactToolStatus(appState: appState, collapsedWidth: activeCollapsedPanelWidth)
+                                .frame(minWidth: 0)
+                                .clipped()
                             Spacer(minLength: 0)
                         } else {
                             Spacer(minLength: 0)
                         }
                         CompactRightWing(appState: appState, expanded: shouldShowExpanded, hasNotch: hasNotch)
+                            .layoutPriority(1)
                     }
                     .frame(height: notchHeight)
                     // Recap on hover while collapsed — shows whenever hover
                     // doesn't expand the panel (smart suppress with the
                     // terminal frontmost); expanded cards show it inline.
-                    .help(collapsedRecapTooltip)
+                    // Isolated in a modifier so recap/rotation observation
+                    // never invalidates NotchPanelView.body.
+                    .modifier(CollapsedRecapHelpModifier(
+                        appState: appState,
+                        enabled: showSessionRecap && !shouldShowExpanded,
+                        showProjectName: showProjectName
+                    ))
                     // With a question waiting off-screen, a click on the collapsed
                     // bar opens its card. Otherwise the gesture is off entirely so
                     // the bar keeps behaving exactly as before.
@@ -377,7 +527,7 @@ struct NotchPanelView: View {
                     IdleIndicatorBar(
                         mascotSize: mascotSize,
                         compactWingWidth: compactWingWidth,
-                        notchW: effectiveNotchW,
+                        notchW: idleCenterSpacerMinLength,
                         notchHeight: notchHeight,
                         hasNotch: hasNotch,
                         hovered: idleHovered
@@ -388,10 +538,11 @@ struct NotchPanelView: View {
                         .frame(height: notchHeight)
                 }
 
-                // Retain rows across list/collapsed transitions; request cards
-                // and the completion surface keep their existing lifecycle.
+                // Keep CollapsiblePanelContent (0-height RevealLayout when collapsed)
+                // across list/collapsed transitions so RevealLayout animates 0→1 on
+                // open and 1→0 on close while unmounting SessionListView internally.
                 if showBar && (appState.surface == .collapsed || appState.surface == .sessionList) {
-                    retainedSessionList
+                    sessionListPanel
                 }
 
                 // Request and completion cards are mounted when addressed.
@@ -473,7 +624,11 @@ struct NotchPanelView: View {
                             .transition(.blurFade.combined(with: .scale(scale: 0.96, anchor: .top)))
                         }
                     case .completionCard:
-                        SessionListView(appState: appState, onlySessionId: appState.justCompletedSessionId)
+                        SessionListView(
+                            appState: appState,
+                            onlySessionId: appState.justCompletedSessionId,
+                            panelWidth: expandedPanelWidth
+                        )
                             .transition(.blurFade.combined(with: .move(edge: .top)))
                     case .sessionList, .collapsed:
                         EmptyView()
@@ -618,8 +773,12 @@ struct NotchPanelView: View {
                     hoverPhase = .expanded
                 }
             }
+            .onDisappear {
+                hoverTimer?.invalidate()
+                hoverTimer = nil
+            }
             // Outside onHover on purpose: the hover region moves with the bar.
-            .offset(x: quotaReserve.shift + rightWingReserve / 2)
+            .offset(x: shouldShowExpanded ? 0 : collapsedHorizontalOffset)
 
             Spacer()
                 .allowsHitTesting(false)
@@ -632,6 +791,12 @@ struct NotchPanelView: View {
         // The hosting view fills the panel window, whose height is already
         // clamped to the screen.
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { cardSpace.recordWindowHeight($0) }
+        .onChange(of: collapsedOuterWidth, initial: true) { _, width in
+            syncCollapsedWidthIfNeeded(width)
+        }
+        .onChange(of: expandedPanelWidth, initial: true) { _, width in
+            syncExpandedWidthIfNeeded(width)
+        }
         .environment(cardSpace)
         // The expanded header's grouping tabs stay clear of the physical notch.
         .environment(\.sessionGroupingTabsRoom, SessionGroupingTabsLayout.room(
@@ -644,6 +809,25 @@ struct NotchPanelView: View {
 
 // MARK: - Compact Wings (notch-level, 32px height)
 
+/// Isolates the collapsed-bar recap tooltip so its observation never invalidates
+/// `NotchPanelView.body` when sessions rotate or an idle recap changes.
+private struct CollapsedRecapHelpModifier: ViewModifier {
+    var appState: AppState
+    let enabled: Bool
+    let showProjectName: Bool
+
+    private var tooltip: String {
+        guard enabled else { return "" }
+        guard let sid = appState.collapsedDisplaySessionId,
+              let state = appState.collapsedSession(for: sid) else { return "" }
+        return state.recapTooltip(showProjectName: showProjectName)
+    }
+
+    func body(content: Content) -> some View {
+        content.help(tooltip)
+    }
+}
+
 /// Left side: pixel character + status info
 private struct CompactLeftWing: View {
     var appState: AppState
@@ -651,6 +835,8 @@ private struct CompactLeftWing: View {
     let mascotSize: CGFloat
     let hasNotch: Bool
     let showToolStatus: Bool
+    let collapsedWidth: CGFloat
+    let notchedLeftSlotWidth: CGFloat?
     @AppStorage(SettingsKey.sessionGroupingMode) private var groupingMode = SettingsDefaults.sessionGroupingMode
     // Bound via @AppStorage so flipping the default mascot in Settings rerenders this view
     // even when AppState.primarySource wasn't recomputed (no session mutations in flight).
@@ -659,10 +845,9 @@ private struct CompactLeftWing: View {
     @AppStorage(SettingsKey.claudeQuotaChip) private var claudeQuotaChip = SettingsDefaults.claudeQuotaChip
     @AppStorage(SettingsKey.mascotStyle) private var mascotStyle = SettingsDefaults.mascotStyle
 
-    private var displaySession: SessionSnapshot? {
-        let sid = appState.rotatingSessionId ?? appState.activeSessionId ?? appState.sessions.keys.sorted().first
-        guard let sid else { return nil }
-        return appState.sessions[sid]
+    private var displaySessionState: CollapsedSessionState? {
+        guard let sid = appState.collapsedDisplaySessionId else { return nil }
+        return appState.collapsedSession(for: sid)
     }
     private var displaySource: String {
         // Honor user's configured default mascot whenever nothing is actively
@@ -671,25 +856,16 @@ private struct CompactLeftWing: View {
         if displayStatus == .idle { return settingsDefaultSource }
         // Prefer mascotSource so a Cursor/Codex session with empty hook source
         // still resolves via termBundleId instead of falling through to Clawd.
-        if let s = displaySession {
-            let resolved = s.mascotSource
-            if !resolved.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                return resolved
-            }
+        if let resolved = displaySessionState?.mascotSource, !resolved.isEmpty {
+            return resolved
         }
         return appState.primarySource
     }
-    private var displayStatus: AgentStatus { displaySession?.status ?? .idle }
-    /// The shown session's tool, read from that session's own row: open,
+    private var displayStatus: AgentStatus { displaySessionState?.status ?? .idle }
+    /// The shown session's tool, read from its narrow collapsed state: open,
     /// the header keeps following it (a tool that ends lingers on the bar
-    /// it closes to), without redrawing on every other session's update.
-    private var liveTool: String? {
-        let sid = appState.rotatingSessionId ?? appState.activeSessionId
-            ?? appState.sessionListEntries.keys.sorted().first
-        // A row comes and goes with its session.
-        _ = appState.totalSessionCount
-        return sid.flatMap { appState.sessionRow(for: $0)?.snapshot.currentTool }
-    }
+    /// it closes to), without redrawing on unrelated session or transcript updates.
+    private var liveTool: String? { displaySessionState?.currentTool }
     /// The Pixel critter's done / error poses (`MascotOutcome.collapsed`):
     /// error while the shown session sits idle after a failed turn, done
     /// while the completion glance shows and nothing is running or waiting.
@@ -698,12 +874,23 @@ private struct CompactLeftWing: View {
         guard MascotStyle(setting: mascotStyle) == .critter else { return nil }
         return MascotOutcome.collapsed(
             status: displayStatus,
-            lastTurnFailed: displaySession?.lastTurnFailed == true,
+            lastTurnFailed: displaySessionState?.lastTurnFailed == true,
             completionGlance: appState.glanceCompletionActive
         )
     }
     @State private var shownTool: String?
     @State private var lingerTimer: Timer?
+
+    private var adaptiveToolMaxWidth: CGFloat {
+        let base = PanelLayoutMetrics.toolNameMaxWidth(collapsedWidth: collapsedWidth)
+        guard let slotWidth = notchedLeftSlotWidth else { return base }
+        let roomBeforeNotch = slotWidth - QuotaChipLayout.wingLeading - mascotSize - QuotaChipLayout.wingSpacing - QuotaChipLayout.notchGap
+        return max(0, min(base, roomBeforeNotch))
+    }
+
+    private var adaptiveToolMaxCharacters: Int {
+        max(ToolNameDisplay.compactMaxCharacters, Int((adaptiveToolMaxWidth / 6.0).rounded(.down)))
+    }
 
     var body: some View {
         HStack(spacing: 6) {
@@ -715,17 +902,18 @@ private struct CompactLeftWing: View {
             } else {
                 MascotView(source: displaySource, status: displayStatus, size: mascotSize, outcome: displayOutcome)
                     .id(displaySource)
+                    .layoutPriority(1)
                     .transition(.opacity)
                     .animation(.easeInOut(duration: 0.3), value: displaySource)
 
-                // On notch screens, show tool name only (no description, space is tight)
+                // On notch screens, show tool name only (adaptive budget grows when widened)
                 if hasNotch, showToolStatus, let tool = shownTool {
-                    Text(ToolNameDisplay.compact(tool))
+                    Text(ToolNameDisplay.compact(tool, maxCharacters: adaptiveToolMaxCharacters))
                         .font(.system(size: 10, weight: .medium, design: .monospaced))
                         .foregroundStyle(toolStatusColor(tool))
                         .lineLimit(1)
                         .truncationMode(.middle)
-                        .frame(maxWidth: ToolNameDisplay.compactMaxWidth, alignment: .leading)
+                        .frame(minWidth: 0, maxWidth: adaptiveToolMaxWidth, alignment: .leading)
                         .transition(.opacity)
                         .help(tool)
                 } else if let limit = QuotaChip.limit(appState: appState, enabled: showClaudeQuota, modeRaw: claudeQuotaChip),
@@ -749,11 +937,16 @@ private struct CompactLeftWing: View {
         }
         .padding(.leading, 6)
         .clipped()
-        .onChange(of: liveTool) { _, newTool in
+        .onChange(of: liveTool, initial: true) { oldTool, newTool in
             lingerTimer?.invalidate()
+            lingerTimer = nil
             if let newTool {
-                withAnimation(.easeInOut(duration: 0.2)) { shownTool = newTool }
-            } else {
+                if oldTool == nil && shownTool == nil {
+                    shownTool = newTool
+                } else {
+                    withAnimation(.easeInOut(duration: 0.2)) { shownTool = newTool }
+                }
+            } else if shownTool != nil {
                 lingerTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: false) { _ in
                     DispatchQueue.main.async {
                         withAnimation(.easeOut(duration: 0.3)) { shownTool = nil }
@@ -764,8 +957,13 @@ private struct CompactLeftWing: View {
         // Session rotation: immediately sync tool to avoid stale linger from previous session
         .onChange(of: appState.rotatingSessionId) { _, _ in
             lingerTimer?.invalidate()
+            lingerTimer = nil
             let newTool = liveTool
             withAnimation(.easeInOut(duration: 0.2)) { shownTool = newTool }
+        }
+        .onDisappear {
+            lingerTimer?.invalidate()
+            lingerTimer = nil
         }
     }
 }
@@ -874,14 +1072,6 @@ private struct CompactRightWing: View {
         )
     }
 
-    private var displaySessionId: String? {
-        appState.rotatingSessionId ?? appState.activeSessionId ?? appState.sessions.keys.sorted().first
-    }
-    private var projectName: String? {
-        guard let sid = displaySessionId, let cwd = appState.sessions[sid]?.cwd, !cwd.isEmpty else { return nil }
-        return (cwd as NSString).lastPathComponent
-    }
-
     var body: some View {
         HStack(spacing: 6) {
             if expanded {
@@ -908,12 +1098,14 @@ private struct CompactRightWing: View {
                 // Smart Suppress) gets its own badge: clicking the collapsed bar
                 // opens that card. A follow-up reminder bounces it like the bell.
                 if appState.hiddenPendingQuestionSessionId != nil {
-                    Image(systemName: "questionmark.bubble.fill")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(Palette.current.caution)
-                        .modifier(WaitingBadgePulse())
-                        .symbolEffect(.bounce, value: appState.followUps.hintPulse)
-                        .help(l10n["question_waiting_hint"])
+                    GPUPulsingSymbolView(
+                        systemName: "questionmark.bubble.fill",
+                        fontSize: 10,
+                        weight: .bold,
+                        color: Palette.current.caution,
+                        bounceValue: appState.followUps.hintPulse
+                    )
+                    .help(l10n["question_waiting_hint"])
                 } else if appState.followUps.hintActive {
                     // Follow-up reminder fired while collapsed (auto-expand off, or
                     // an unseen completion): badge the bell and bounce it on each
@@ -923,12 +1115,14 @@ private struct CompactRightWing: View {
                         .foregroundStyle(Palette.current.caution)
                         .symbolEffect(.bounce, value: appState.followUps.hintPulse)
                         .help(l10n["follow_up_hint"])
-                } else if appState.status == .waitingApproval || appState.status == .waitingQuestion {
+                } else if appState.isWaitingForUser {
                     // Pending approval/question badge
-                    Image(systemName: "bell.fill")
-                        .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(Palette.current.caution)
-                        .modifier(WaitingBadgePulse())
+                    GPUPulsingSymbolView(
+                        systemName: "bell.fill",
+                        fontSize: 9,
+                        weight: .bold,
+                        color: Palette.current.caution
+                    )
                 }
 
                 if showSessionDots {
@@ -977,27 +1171,6 @@ private struct CompactRightWing: View {
     }
 }
 
-/// The pulse on a waiting badge, for as long as an approval or a question
-/// waits behind the collapsed bar. It runs on the island's clock (FrameClock):
-/// `symbolEffect(.pulse, options: .repeating)` updated on every display frame
-/// and laid the island out each time. With Reduce Motion, or while the
-/// island's animations are held, the badge holds still (a one-off follow-up
-/// bounce still marks a reminder).
-private struct WaitingBadgePulse: ViewModifier {
-    @ObservedObject private var animationGate = MascotAnimationGate.shared
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    func body(content: Content) -> some View {
-        if animationGate.animationsActive && !reduceMotion {
-            FrameClock(interval: FrameTicker.step) { now in
-                content.opacity(0.45 + 0.55 * MascotMotion.glowPulse(now))
-            }
-        } else {
-            content
-        }
-    }
-}
-
 // MARK: - Tool Status Helpers
 
 /// Accent color for each tool category — shared between notch and non-notch views
@@ -1015,11 +1188,14 @@ private func toolStatusColor(_ tool: String) -> Color {
 
 enum SessionLiveOutputDisplay {
     static func summary(for session: SessionSnapshot?, maxCharacters: Int = 160) -> String? {
-        guard maxCharacters > 0,
-              let session,
+        guard let session,
               session.status != .idle,
-              SessionSnapshot.normalizedSupportedSource(session.source) == "codex",
-              let liveOutput = session.liveCodexOutput else { return nil }
+              SessionSnapshot.normalizedSupportedSource(session.source) == "codex" else { return nil }
+        return summary(liveOutput: session.liveCodexOutput, maxCharacters: maxCharacters)
+    }
+
+    static func summary(liveOutput: String?, maxCharacters: Int = 160) -> String? {
+        guard maxCharacters > 0, let liveOutput else { return nil }
 
         // Streamed replies are Markdown; flatten it so the one-line bar shows
         // words, not `##`, `**` or table pipes. Cached: the bar re-renders
@@ -1045,6 +1221,7 @@ enum SessionLiveOutputDisplay {
 /// text, and gives way when the bar is narrower still.
 struct CompactContextLabel: View {
     let text: String
+    var maxWidth: CGFloat = CompactContextLabel.maxWidth
 
     static let fontSize: CGFloat = 11
     static let maxWidth: CGFloat = 120
@@ -1055,7 +1232,7 @@ struct CompactContextLabel: View {
             .foregroundStyle(Palette.ink(0.8))
             .lineLimit(1)
             .truncationMode(.tail)
-            .huggingWidth(upTo: Self.maxWidth)
+            .huggingWidth(upTo: maxWidth)
     }
 }
 
@@ -1063,27 +1240,38 @@ struct CompactContextLabel: View {
 /// Keeps the last tool visible for a short linger period to avoid flashing.
 private struct CompactToolStatus: View {
     var appState: AppState
+    let collapsedWidth: CGFloat
 
-    /// Single source of truth: all fields derive from the same session.
+    /// Single source of truth: all fields derive from the same session's narrow state.
     private var displaySessionId: String? {
-        appState.rotatingSessionId ?? appState.activeSessionId ?? appState.sessions.keys.sorted().first
+        appState.collapsedDisplaySessionId
     }
-    private var displaySession: SessionSnapshot? {
+    private var displaySessionState: CollapsedSessionState? {
         guard let sid = displaySessionId else { return nil }
-        return appState.sessions[sid]
+        return appState.collapsedSession(for: sid)
     }
-    private var liveTool: String? { displaySession?.currentTool }
-    private var liveDesc: String? { displaySession?.toolDescription }
-    private var liveOutput: String? { SessionLiveOutputDisplay.summary(for: displaySession) }
-    private var displayStatus: AgentStatus { displaySession?.status ?? .idle }
+    private var liveTool: String? { displaySessionState?.currentTool }
+    private var liveDesc: String? { displaySessionState?.toolDescription }
+    private var liveOutputMaxCharacters: Int {
+        max(160, Int((collapsedWidth / 6.0).rounded(.down)))
+    }
+    private var liveOutput: String? {
+        SessionLiveOutputDisplay.summary(
+            liveOutput: displaySessionState?.liveCodexOutput,
+            maxCharacters: liveOutputMaxCharacters
+        )
+    }
+    private var displayStatus: AgentStatus { displaySessionState?.status ?? .idle }
     @AppStorage(SettingsKey.showProjectName) private var showProjectName = SettingsDefaults.showProjectName
     private var projectName: String? {
-        let folder = displaySession?.cwd.flatMap { $0.isEmpty ? nil : ($0 as NSString).lastPathComponent }
-        return SessionHeadline.contextLabel(
-            projectName: folder,
-            session: displaySession,
-            showProjectName: showProjectName
-        )
+        displaySessionState?.contextLabel(showProjectName: showProjectName)
+    }
+    private var contextMaxWidth: CGFloat {
+        PanelLayoutMetrics.contextLabelMaxWidth(collapsedWidth: collapsedWidth)
+    }
+    private var toolMaxCharacters: Int {
+        let maxW = PanelLayoutMetrics.toolNameMaxWidth(collapsedWidth: collapsedWidth)
+        return max(32, Int((maxW / 6.5).rounded(.down)))
     }
 
     @State private var shownTool: String?
@@ -1106,14 +1294,14 @@ private struct CompactToolStatus: View {
         HStack(spacing: 5) {
             // Project name — shown whenever the session is not idle
             if isWorking, let project = projectName {
-                CompactContextLabel(text: project)
+                CompactContextLabel(text: project, maxWidth: contextMaxWidth)
                     .id("center-project-\(displaySessionId ?? "")")
                     .transition(.opacity)
             }
 
             // Tool status or thinking indicator
             if let tool = shownTool {
-                TypingIndicator(fontSize: 11, label: ToolNameDisplay.compact(tool, maxCharacters: 32), bright: true, color: toolStatusColor(tool))
+                GPUTypingIndicator(fontSize: 11, label: ToolNameDisplay.compact(tool, maxCharacters: toolMaxCharacters), bright: true, color: toolStatusColor(tool))
                     .id("tool-\(tool)-\(appState.rotatingSessionId ?? "")")
                     .help(tool)
                 if let desc = shownDesc {
@@ -1121,9 +1309,7 @@ private struct CompactToolStatus: View {
                         text: shortDesc(desc),
                         font: .system(size: 11, weight: .medium, design: .monospaced),
                         color: Palette.ink(0.7),
-                        streamsRapidly: displaySession.map {
-                            SessionSnapshot.rapidStreamingSources.contains($0.source)
-                        } ?? false
+                        streamsRapidly: displaySessionState?.streamsRapidly ?? false
                     )
                     .truncationMode(.tail)
                 }
@@ -1139,7 +1325,7 @@ private struct CompactToolStatus: View {
                 .truncationMode(.tail)
                 .help(liveOutput)
             } else if displayStatus == .processing {
-                TypingIndicator(fontSize: 11, label: L10n.shared["typing_thinking"], bright: true)
+                GPUTypingIndicator(fontSize: 11, label: L10n.shared["typing_thinking"], bright: true)
                     .id("thinking-\(appState.rotatingSessionId ?? "")")
             }
         }
@@ -1149,12 +1335,13 @@ private struct CompactToolStatus: View {
         .animation(.easeInOut(duration: 0.25), value: shownTool)
         .animation(.easeInOut(duration: 0.15), value: shownDesc)
         .animation(.easeInOut(duration: 0.3), value: appState.rotatingSessionId)
-        .onChange(of: liveTool) { _, newTool in
+        .onChange(of: liveTool, initial: true) { _, newTool in
             lingerTimer?.invalidate()
+            lingerTimer = nil
             if let newTool {
                 shownTool = newTool
                 shownDesc = liveDesc
-            } else {
+            } else if shownTool != nil || shownDesc != nil {
                 lingerTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: false) { _ in
                     DispatchQueue.main.async {
                         withAnimation(.easeOut(duration: 0.3)) {
@@ -1171,10 +1358,15 @@ private struct CompactToolStatus: View {
         // Session rotation: immediately sync to avoid stale linger from previous session
         .onChange(of: appState.rotatingSessionId) { _, _ in
             lingerTimer?.invalidate()
+            lingerTimer = nil
             withAnimation(.easeInOut(duration: 0.2)) {
                 shownTool = liveTool
                 shownDesc = liveDesc
             }
+        }
+        .onDisappear {
+            lingerTimer?.invalidate()
+            lingerTimer = nil
         }
     }
 }
@@ -2090,7 +2282,7 @@ private struct NotchCardContextRow: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            if let src = source, let icon = cliIcon(source: src, size: type.icon) {
+            if let src = source, let icon = IconCache.cliIcon(source: src, targetSize: type.icon) {
                 Image(nsImage: icon)
                     .resizable()
                     .frame(width: type.icon, height: type.icon)
@@ -3068,6 +3260,8 @@ private struct SessionListView: View, Equatable {
     /// What the panel stacks above the list in the window, the banner aside:
     /// the notch bar and the divider.
     var heightAbove: CGFloat = 0
+    /// Current expanded panel width — scales compact project columns cleanly at narrow and wide widths.
+    var panelWidth: CGFloat = PanelLayoutMetrics.defaultExpandedPanelWidth
     @AppStorage(SettingsKey.sessionGroupingMode) private var groupingMode = SettingsDefaults.sessionGroupingMode
     @AppStorage(SettingsKey.maxVisibleSessions) private var maxVisibleSessions = SettingsDefaults.maxVisibleSessions
     @AppStorage(SettingsKey.showUsageStats) private var showUsageStats = SettingsDefaults.showUsageStats
@@ -3097,25 +3291,13 @@ private struct SessionListView: View, Equatable {
     @Environment(\.panelContentVisibility) private var visibility
     /// The panel window's height, which stops at the bottom of the screen.
     @Environment(CompletionCardSpace.self) private var space: CompletionCardSpace?
-    /// What the list showed when it was hidden. A list kept across openings
-    /// draws from this until it opens again: reading the live sessions, any
-    /// session's update redrew and laid out a list nobody could see.
-    @State private var hiddenSnapshot: HiddenSnapshot?
-
-    private struct HiddenSnapshot {
-        let groups: [(header: String, source: String?, ids: [String])]
-        let sessions: [String: SessionSnapshot]
-        let entries: [String: SessionListEntry]
-        let markedForRemoval: Set<String>
-    }
-
-    private var isHidden: Bool { visibility?.isVisible == false }
 
     /// The panel redraws on every session update; the list itself follows
-    /// what it reads (nothing, while hidden), not the panel redrawing.
+    /// what it reads rather than every parent redraw.
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.appState === rhs.appState && lhs.onlySessionId == rhs.onlySessionId
             && lhs.reservedHeight == rhs.reservedHeight && lhs.heightAbove == rhs.heightAbove
+            && abs(lhs.panelWidth - rhs.panelWidth) < 0.5
     }
 
     private var liveMarkedForRemoval: Set<String> {
@@ -3210,10 +3392,8 @@ private struct SessionListView: View, Equatable {
     }
 
     var body: some View {
-        // Hidden, the list reads nothing live, so no session update reaches it.
-        let snapshot = isHidden ? hiddenSnapshot : nil
         // Compute once per render — groupedSessions, totalCount, needsScroll
-        let groups = snapshot?.groups ?? groupedSessions
+        let groups = groupedSessions
         // Each card follows its own session (SessionCardSlot): the list
         // itself redraws when the cards move, not when one of them updates.
         let totalSessionCount = groups.reduce(0) { $0 + $1.ids.count }
@@ -3233,30 +3413,42 @@ private struct SessionListView: View, Equatable {
             density: density,
             room: cardRoom + reserved
         )
-        // Compact rows share their column widths so the status words line up.
+        // Compact rows share their column widths so the status words line up,
+        // adapting smoothly to narrow (340pt) and wide (1000–1400pt) expanded panels.
         let fontSize = CGFloat(contentFontSize)
         let compactColumns: (project: CGFloat, status: CGFloat) = density == .compact
-            ? (
-                CompactSessionRowMetrics.projectColumnWidth(
-                    names: {
-                        let entries = snapshot?.entries ?? appState.sessionListEntries
-                        return groups.flatMap(\.ids).compactMap {
-                            entries[$0].map { showProjectName ? $0.projectHeadline : $0.titleHeadline }
-                        }
-                    }(),
-                    fontSize: fontSize,
-                    cap: CompactSessionRowMetrics.projectColumnCap(fontSize: fontSize)
-                ),
-                CompactSessionRowMetrics.statusColumnWidth(fontSize: CompactSessionRowMetrics.statusFontSize(fontSize))
-            )
+            ? {
+                let statusW = CompactSessionRowMetrics.statusColumnWidth(
+                    fontSize: CompactSessionRowMetrics.statusFontSize(fontSize)
+                )
+                let baseCap = CompactSessionRowMetrics.projectColumnCap(fontSize: fontSize)
+                let adaptiveCap: CGFloat
+                if panelWidth < PanelLayoutMetrics.defaultExpandedPanelWidth {
+                    let rowInterior = max(120, panelWidth - 32)
+                    let safeMax = max(64, rowInterior - 22 - 24 - statusW - 56)
+                    adaptiveCap = min(baseCap, safeMax)
+                } else if panelWidth > PanelLayoutMetrics.defaultExpandedPanelWidth {
+                    adaptiveCap = min(360, baseCap + (panelWidth - PanelLayoutMetrics.defaultExpandedPanelWidth) * 0.25)
+                } else {
+                    adaptiveCap = baseCap
+                }
+                let entries = appState.sessionListEntries
+                let names = groups.flatMap(\.ids).compactMap {
+                    entries[$0].map { showProjectName ? $0.projectHeadline : $0.titleHeadline }
+                }
+                return (
+                    CompactSessionRowMetrics.projectColumnWidth(names: names, fontSize: fontSize, cap: adaptiveCap),
+                    statusW
+                )
+            }()
             : (0, 0)
         // While the remove-idle banner asks, the cards it would take are marked.
-        let markedForRemoval = snapshot?.markedForRemoval ?? liveMarkedForRemoval
+        let markedForRemoval = liveMarkedForRemoval
         let content = VStack(spacing: density == .compact ? CompactSessionRowMetrics.spacing : 6) {
             ForEach(groups, id: \.header) { group in
                 if !group.header.isEmpty {
                     HStack(spacing: 6) {
-                        if let src = group.source, let icon = cliIcon(source: src) {
+                        if let src = group.source, let icon = IconCache.cliIcon(source: src, targetSize: 14) {
                             Image(nsImage: icon)
                                 .resizable()
                                 .frame(width: 14, height: 14)
@@ -3277,7 +3469,6 @@ private struct SessionListView: View, Equatable {
                         appState: appState,
                         sessionId: sessionId,
                         row: appState.sessionRow(for: sessionId),
-                        held: snapshot?.sessions[sessionId],
                         isCompletion: onlySessionId != nil,
                         density: density,
                         compactProjectWidth: compactColumns.project,
@@ -3370,27 +3561,15 @@ private struct SessionListView: View, Equatable {
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { footerHeight = $0 }
             }
         }
-        .onChange(of: isHidden, initial: true) { _, hidden in
-            hiddenSnapshot = hidden
-                ? HiddenSnapshot(
-                    groups: groupedSessions,
-                    sessions: appState.sessions,
-                    entries: appState.sessionListEntries,
-                    markedForRemoval: liveMarkedForRemoval
-                )
-                : nil
-        }
     }
 }
 
 /// A card in the session list, reading its session from the session's own
-/// row: an update of another session leaves it alone. A hidden list hands it
-/// the session it showed as it closed (`held`), and it reads nothing live.
+/// row: an update of another session leaves it alone.
 private struct SessionCardSlot: View, Equatable {
     var appState: AppState
     let sessionId: String
     let row: SessionRow?
-    let held: SessionSnapshot?
     let isCompletion: Bool
     let density: SessionListDensity
     let compactProjectWidth: CGFloat
@@ -3399,14 +3578,14 @@ private struct SessionCardSlot: View, Equatable {
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.appState === rhs.appState && lhs.sessionId == rhs.sessionId
-            && lhs.row === rhs.row && lhs.held == rhs.held
+            && lhs.row === rhs.row
             && lhs.isCompletion == rhs.isCompletion && lhs.density == rhs.density
             && lhs.compactProjectWidth == rhs.compactProjectWidth && lhs.compactStatusWidth == rhs.compactStatusWidth
             && lhs.markedForRemoval == rhs.markedForRemoval
     }
 
     var body: some View {
-        if let session = held ?? row?.snapshot {
+        if let session = row?.snapshot {
             SessionCard(
                 appState: appState,
                 sessionId: sessionId,
@@ -3548,7 +3727,8 @@ enum QuotaChipLayout {
         let needed = wingLeading + mascotSize + wingSpacing + chipWidth + notchGap
         let room = wing + statusExtra / 2
         let missing = Swift.max(0, needed - room)
-        return Reserve(extraWidth: missing, shift: -missing / 2)
+        let capped = Swift.min(missing, Swift.max(0, spareWidth))
+        return Reserve(extraWidth: capped, shift: -capped / 2)
     }
 }
 
@@ -3635,7 +3815,7 @@ enum CompactSessionDotsLayout {
     /// beside them still showed as working.
     @MainActor
     static func sessionIds(in appState: AppState) -> [String] {
-        appState.sessionListOrder(desktopOnly: false)
+        appState.liveSessionOrder.all
     }
 
     /// - Parameter sessions: session ids and statuses in the list's order.
@@ -3658,11 +3838,11 @@ private struct CompactSessionDots: View {
 
     var body: some View {
         let sessions = CompactSessionDotsLayout.sessionIds(in: appState).compactMap { id in
-            appState.sessions[id].map { (id: id, session: $0, status: SessionCardStatus($0)) }
+            appState.collapsedSession(for: id).map { (id: id, name: $0.projectHeadline, status: $0.cardStatus) }
         }
         let model = CompactSessionDotsLayout.model(sessions.map { (id: $0.id, status: $0.status) })
         let summary = CompactSessionDotsLayout.summary(sessions.map {
-            (name: $0.session.headline(showProjectName: true).text, status: $0.status)
+            (name: $0.name, status: $0.status)
         })
         HStack(spacing: 3) {
             ForEach(model.dots) { dot in
@@ -4039,6 +4219,7 @@ private struct QuotaFooterLine: View {
                 ViewThatFits(in: .horizontal) {
                     QuotaFooterWindows(limits: snapshot.ordered, now: now, countdowns: true)
                     QuotaFooterWindows(limits: snapshot.ordered, now: now, countdowns: false)
+                    QuotaFooterWindows(limits: snapshot.ordered, now: now, countdowns: false, barWidth: 26, spacing: 7)
                 }
                 Spacer(minLength: 0)
                 if error != nil {
@@ -4087,6 +4268,7 @@ private struct CodexLimitsFooterLine: View {
                 ViewThatFits(in: .horizontal) {
                     QuotaFooterWindows(limits: limits, now: now, countdowns: true)
                     QuotaFooterWindows(limits: limits, now: now, countdowns: false)
+                    QuotaFooterWindows(limits: limits, now: now, countdowns: false, barWidth: 26, spacing: 7)
                 }
                 Spacer(minLength: 0)
             }
@@ -4108,12 +4290,12 @@ private struct QuotaFooterWindows: View {
     let limits: [ClaudeQuotaLimit]
     let now: Date
     let countdowns: Bool
+    var barWidth: CGFloat = QuotaFooterLine.barWidth
+    var spacing: CGFloat = 12
     @ObservedObject private var l10n = L10n.shared
 
-    private static let barWidth = QuotaFooterLine.barWidth
-
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: spacing) {
             ForEach(Array(limits.enumerated()), id: \.offset) { _, limit in
                 segment(limit, now: now, countdown: countdowns)
             }
@@ -4129,16 +4311,16 @@ private struct QuotaFooterWindows: View {
             ZStack(alignment: .leading) {
                 Capsule().fill(Palette.ink(0.14))
                 Capsule().fill(color)
-                    .frame(width: Self.barWidth * min(limit.percent / 100, 1))
+                    .frame(width: barWidth * min(limit.percent / 100, 1))
                 // Even-pace tick: where usage would be if spread evenly.
                 if let elapsed = limit.elapsedFraction(now: now) {
                     Rectangle()
                         .fill(Palette.ink(0.6))
                         .frame(width: 1, height: 8)
-                        .offset(x: Self.barWidth * elapsed - 0.5)
+                        .offset(x: barWidth * elapsed - 0.5)
                 }
             }
-            .frame(width: Self.barWidth, height: 5)
+            .frame(width: barWidth, height: 5)
             Text(ClaudeQuotaFormat.percent(limit.percent))
                 .fontWeight(.semibold)
                 .foregroundStyle(color)
@@ -5184,7 +5366,7 @@ private struct SessionCard: View, Equatable {
                 }
             }
         case .thinking:
-            TypingIndicator(fontSize: fontSize, label: L10n.shared["typing_thinking"])
+            GPUTypingIndicator(fontSize: fontSize, label: L10n.shared["typing_thinking"])
         }
     }
 
@@ -5266,16 +5448,15 @@ private struct SessionCard: View, Equatable {
     private func inlineApprovalActions(tool: String, alwaysScope: ApprovalAlwaysScope) -> some View {
         let enabled = isActiveApproval
         let queuedHint = enabled ? nil : L10n.shared["session_inline_queued_hint"]
-        return HStack(spacing: 8) {
-            SessionInlineButton(
-                title: ApprovalCopy.inlineAlwaysTitle(tool: tool, scope: alwaysScope),
-                style: .link,
-                fontSize: buttonFontSize,
-                enabled: enabled,
-                help: queuedHint ?? ApprovalHints.always(scope: alwaysScope),
-                action: { appState.approvePermission(always: true, expectedSessionId: sessionId) }
-            )
-            Spacer(minLength: 8)
+        let alwaysButton = SessionInlineButton(
+            title: ApprovalCopy.inlineAlwaysTitle(tool: tool, scope: alwaysScope),
+            style: .link,
+            fontSize: buttonFontSize,
+            enabled: enabled,
+            help: queuedHint ?? ApprovalHints.always(scope: alwaysScope),
+            action: { appState.approvePermission(always: true, expectedSessionId: sessionId) }
+        )
+        let actionButtons = HStack(spacing: 8) {
             SessionInlineButton(
                 title: showApprovalDetails ? L10n.shared["approval_details_collapse"] : L10n.shared["approval_details_expand"],
                 style: .quiet,
@@ -5298,6 +5479,21 @@ private struct SessionCard: View, Equatable {
                 help: queuedHint,
                 action: { appState.approvePermission(always: false, expectedSessionId: sessionId) }
             )
+        }
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                alwaysButton
+                Spacer(minLength: 8)
+                actionButtons
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                alwaysButton
+                    .frame(minWidth: 0, idealWidth: 0, maxWidth: .infinity, alignment: .leading)
+                HStack(spacing: 8) {
+                    Spacer(minLength: 0)
+                    actionButtons
+                }
+            }
         }
     }
 
@@ -5470,7 +5666,7 @@ private struct SessionCard: View, Equatable {
             if let prompt = session.lastUserPrompt {
                 SessionGlyphLine(kind: .prompt, text: prompt, fontSize: max(10, fontSize - 1))
             } else if liveRow == .thinking {
-                TypingIndicator(fontSize: max(10, fontSize - 1), label: L10n.shared["typing_thinking"])
+                GPUTypingIndicator(fontSize: max(10, fontSize - 1), label: L10n.shared["typing_thinking"])
             }
         } else if showSessionRecap, let recap = session.visibleRecap {
             // Written after the reply, as a summary of where things stand.
@@ -6013,22 +6209,16 @@ private struct TerminalBadge: View {
         "aiwork-cli": "com.alipay.dtcoder.ide",
         "workbuddy": "com.tencent.workbuddy.mac",
     ]
-    private static var termIconCache: [String: NSImage] = [:]
-
     private var termIcon: NSImage? {
         // CLI hosted in a foreign IDE: show the agent icon, not the host IDE.
         if session.isCLIHostedInForeignApp,
            let src = SessionSnapshot.normalizedSupportedSource(session.source),
-           let icon = cliIcon(source: src, size: 13) {
+           let icon = IconCache.cliIcon(source: src, targetSize: 13) {
             return icon
         }
         let bid = session.termBundleId ?? Self.sourceBundleIds[session.mascotSource]
         guard let bid else { return nil }
-        if let cached = Self.termIconCache[bid] { return cached }
-        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bid) else { return nil }
-        let icon = NSWorkspace.shared.icon(forFile: url.path)
-        Self.termIconCache[bid] = icon
-        return icon
+        return IconCache.termIcon(bundleId: bid, targetSize: 13)
     }
 
     private var badgeLabel: String? {
@@ -6213,124 +6403,24 @@ private struct Line: Shape {
 
 // MARK: - Shared Helpers
 
-let cliIconFiles: [String: String] = [
-    "claude": "claude",
-    "codex": "codex",
-    "gemini": "gemini",
-    "google-antigravity": "antigravity",
-    "cursor": "cursor",
-    "cursor-cli": "cursor",
-    "trae": "trae",
-    "traecn": "trae",
-    "traecli": "trae",
-    "traecli-next": "trae",
-    "copilot": "copilot",
-    "qoder": "qoder",
-    "qoder-cli": "qoder",
-    "qoder-cn": "qoder",
-    "qoderwork": "qoder",
-    "droid": "factory",
-    "codebuddy": "codebuddy",
-    "codybuddycn": "codebuddy",
-    "stepfun": "stepfun",
-    "workbuddy": "workbuddy",
-    "workbuddy-ai": "workbuddy",
-    "hermes": "hermes",
-    "grok": "grok",
-    "qwen": "qwen",
-    "kimi": "kimi",
-    "pi": "pi",
-    "omp": "pi",
-    "opencode": "opencode",
-    "cline": "cline",
-    // A stand-in for DeepSeek Harness Desktop's own icon (`cliIconAppBundleIds`).
-    "dsh": "dsh",
-    // ZCode's app icon (zai-org/ZCode packages/desktop/build/icon.png).
-    "zcode": "zcode",
-    // AiWork (formerly DTCoder). GUI and CLI share one asset, as qoder/qoder-cli
-    // and cursor/cursor-cli do; the NSWorkspace branch in cliIcon() prefers the
-    // installed app's own icon and falls back to this when AiWork is absent.
-    "aiwork": "aiwork",
-    "aiwork-cli": "aiwork",
-    // Rendered from the in-house pixel mascots via
-    // MascotRenderHarness/testRenderCliIcons (MASCOT_ICON_DIR=…).
-    "kiro": "kiro",
-    "openclaw": "openclaw",
-    "minimax": "minimax",
-    "mimo": "mimo",
-]
+var cliIconFiles: [String: String] {
+    IconCache.cliIconFiles
+}
 
 /// Sources that show the installed app's own icon, by the app's bundle id;
 /// the bundled image (`cliIconFiles`) stands in while it is not installed.
-/// AiWork (formerly DTCoder) has its own. DeepSeek Harness's whale is
-/// DeepSeek's brand material, which its BRAND_GUIDELINES.md asks others not
-/// to present in a way that suggests endorsement, so CodeIsland does not
-/// ship it: DeepSeek Harness Desktop supplies it, and dsh.png stands in.
-let cliIconAppBundleIds: [String: String] = [
-    "aiwork": "com.alipay.dtcoder.ide",
-    "aiwork-cli": "com.alipay.dtcoder.ide",
-    "dsh": "com.deepseek.dsh",
-]
-
-private var cliIconCache: [String: NSImage] = [:]
-
-func cliIcon(source: String, size: CGFloat = 16) -> NSImage? {
-    let key = "\(source)_\(Int(size))"
-    if let cached = cliIconCache[key] { return cached }
-
-    // The installed app's own icon first (`cliIconAppBundleIds`), then the
-    // bundled image below.
-    if let bundleId = cliIconAppBundleIds[source],
-       let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleId) {
-        let icon = NSWorkspace.shared.icon(forFile: appURL.path)
-        icon.size = NSSize(width: size, height: size)
-        cliIconCache[key] = icon
-        return icon
-    }
-
-    guard let filename = cliIconFiles[source],
-          let url = Bundle.appModule.url(forResource: filename, withExtension: "png", subdirectory: "Resources/cli-icons"),
-          let image = NSImage(contentsOf: url)
-    else {
-        // No asset (new integrations, custom CLIs): draw a monogram tile so
-        // every row in the settings CLI list still gets an icon.
-        let fallback = monogramIcon(for: source, size: size)
-        cliIconCache[key] = fallback
-        return fallback
-    }
-    image.size = NSSize(width: size, height: size)
-    cliIconCache[key] = image
-    return image
+var cliIconAppBundleIds: [String: String] {
+    IconCache.cliIconAppBundleIds
 }
 
-/// Rounded tile with the source's first letter; hue derived from the source
-/// name so distinct CLIs get stable, distinct colors.
-private func monogramIcon(for source: String, size: CGFloat) -> NSImage {
-    let letter = String(source.trimmingCharacters(in: CharacterSet(charactersIn: ".")).prefix(1)).uppercased()
-    // Deterministic hash — Swift's hashValue is seeded per launch and would
-    // repaint the tile a different color every run.
-    let stableHash = source.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0x7FFF_FFFF }
-    let hue = Double(stableHash % 360) / 360.0
-    let scale: CGFloat = 4  // draw at 4x so small sizes stay crisp
-    let px = size * scale
-    let image = NSImage(size: NSSize(width: px, height: px), flipped: false) { rect in
-        let bg = NSColor(hue: hue, saturation: 0.55, brightness: 0.72, alpha: 1)
-        NSBezierPath(roundedRect: rect.insetBy(dx: px * 0.02, dy: px * 0.02),
-                     xRadius: px * 0.22, yRadius: px * 0.22).addClip()
-        bg.setFill()
-        rect.fill()
-        let font = NSFont.systemFont(ofSize: px * 0.58, weight: .bold)
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: font,
-            .foregroundColor: NSColor.white,
-        ]
-        let text = NSAttributedString(string: letter, attributes: attrs)
-        let textSize = text.size()
-        text.draw(at: NSPoint(x: (px - textSize.width) / 2, y: (px - textSize.height) / 2))
-        return true
+/// Downsampled 2× CLI icon lookup backed by `IconCache`.
+func cliIcon(source: String, size: CGFloat = 16) -> NSImage? {
+    if Thread.isMainThread {
+        return MainActor.assumeIsolated { IconCache.cliIcon(source: source, targetSize: size) }
     }
-    image.size = NSSize(width: size, height: size)
-    return image
+    return DispatchQueue.main.sync {
+        MainActor.assumeIsolated { IconCache.cliIcon(source: source, targetSize: size) }
+    }
 }
 
 /// How long ago the session started, on the card's header. It turns over on
@@ -6397,72 +6487,6 @@ private extension View {
         } else {
             self
         }
-    }
-}
-
-// MARK: - Typing Indicator (three bouncing dots)
-
-private struct TypingIndicator: View {
-    let fontSize: CGFloat
-    var label: String? = nil
-    var bright: Bool = false
-    var color: Color? = nil
-    /// Each indicator starts its sweep at the left edge.
-    @State private var origin = Date.timeIntervalSinceReferenceDate
-    @ObservedObject private var animationGate = MascotAnimationGate.shared
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private static let sweepDuration: Double = 2.5
-
-    var body: some View {
-        if let label {
-            // Reduce Motion, or the island's animations held (hidden, asleep):
-            // the label stays, the endless shimmer goes.
-            if animationGate.animationsActive && !reduceMotion {
-                // On the island's clock: as a repeatForever animation the sweep
-                // laid the panel out on every display frame (FrameClock).
-                FrameClock(interval: FrameTicker.step) { now in
-                    let progress = ((now - origin) / Self.sweepDuration).truncatingRemainder(dividingBy: 1)
-                    shimmer(label, sweep: MascotMotion.easeInOut(CGFloat(max(0, progress))))
-                }
-            } else {
-                shimmer(label, sweep: 0)
-            }
-        }
-    }
-
-    /// The label with its bright band `sweep` (0…1) of the way across.
-    private func shimmer(_ label: String, sweep: CGFloat) -> some View {
-        let baseColor: Color = color ?? Palette.ink(1)
-        let baseOpacity: Double = bright ? 0.6 : 0.35
-        let peakOpacity: Double = bright ? 0.8 : 0.5
-        let midOpacity: Double = bright ? 0.5 : 0.3
-        let bandWidth: CGFloat = bright ? 80 : 60
-        let startPhase: CGFloat = bright ? -80 : -60
-        let endPhase: CGFloat = bright ? 100 : 80
-
-        return Text(label)
-            .font(.system(size: fontSize, design: .monospaced))
-            .foregroundStyle(baseColor.opacity(baseOpacity))
-            .overlay(
-                LinearGradient(
-                    stops: [
-                        .init(color: .clear, location: 0),
-                        .init(color: Palette.ink(midOpacity), location: bright ? 0.35 : 0.4),
-                        .init(color: Palette.ink(peakOpacity), location: 0.5),
-                        .init(color: Palette.ink(midOpacity), location: bright ? 0.65 : 0.6),
-                        .init(color: .clear, location: 1),
-                    ],
-                    startPoint: .leading,
-                    endPoint: .trailing
-                )
-                .frame(width: bandWidth)
-                .offset(x: startPhase + (endPhase - startPhase) * sweep)
-                .mask(
-                    Text(label)
-                        .font(.system(size: fontSize, design: .monospaced))
-                )
-            )
     }
 }
 

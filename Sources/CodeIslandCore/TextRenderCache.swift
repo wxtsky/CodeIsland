@@ -10,7 +10,7 @@ import Foundation
 /// mostly successive versions of one reply; an entry larger than the whole
 /// budget is still cached, alone, so re-rendering it stays a lookup.
 public struct TextRenderCache<Key: Hashable, Value> {
-    public static var defaultByteLimit: Int { 1 << 20 }
+    public static var defaultByteLimit: Int { 256 * 1024 }
 
     public let countLimit: Int
     public let byteLimit: Int
@@ -27,17 +27,34 @@ public struct TextRenderCache<Key: Hashable, Value> {
         self.cost = cost
     }
 
-    public mutating func value(for key: Key, render: () -> Value) -> Value {
-        if let hit = entries[key] { return hit }
-        let value = render()
+    public func lookup(_ key: Key) -> Value? {
+        entries[key]
+    }
+
+    public mutating func insert(_ value: Value, for key: Key) {
+        if entries[key] != nil {
+            entries[key] = value
+            return
+        }
         let size = cost(key)
         if entries.count >= countLimit || byteCount + size > byteLimit {
-            entries.removeAll(keepingCapacity: true)
+            entries.removeAll(keepingCapacity: false)
             byteCount = 0
         }
         entries[key] = value
         byteCount += size
+    }
+
+    public mutating func value(for key: Key, render: () -> Value) -> Value {
+        if let hit = entries[key] { return hit }
+        let value = render()
+        insert(value, for: key)
         return value
+    }
+
+    public mutating func removeAll(keepingCapacity: Bool = false) {
+        entries.removeAll(keepingCapacity: keepingCapacity)
+        byteCount = 0
     }
 }
 

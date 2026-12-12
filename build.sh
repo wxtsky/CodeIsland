@@ -100,23 +100,34 @@ build_mac() {
         "$APP_BUNDLE/Contents/Helpers/codeisland-bridge" 2>/dev/null || true
 
     echo "Compiling app icon assets..."
-    xcrun actool \
-        --output-format human-readable-text \
-        --warnings \
-        --errors \
-        --notices \
-        --platform macosx \
-        --target-device mac \
-        --minimum-deployment-target 14.0 \
-        --app-icon AppIcon \
-        --output-partial-info-plist "$ICON_INFO_PLIST" \
-        --compile "$APP_BUNDLE/Contents/Resources" \
-        "$ICON_CATALOG" \
-        "$ICON_SOURCE"
+    if xcrun -f actool >/dev/null 2>&1; then
+        xcrun actool \
+            --output-format human-readable-text \
+            --warnings \
+            --errors \
+            --notices \
+            --platform macosx \
+            --target-device mac \
+            --minimum-deployment-target 14.0 \
+            --app-icon AppIcon \
+            --output-partial-info-plist "$ICON_INFO_PLIST" \
+            --compile "$APP_BUNDLE/Contents/Resources" \
+            "$ICON_CATALOG" \
+            "$ICON_SOURCE"
+    else
+        echo "actool unavailable (CLT-only toolchain); copying precompiled Assets.car..."
+        cp "Sources/CodeIsland/Resources/Assets.car" "$APP_BUNDLE/Contents/Resources/Assets.car"
+    fi
     cp "Sources/CodeIsland/Resources/AppIcon.icns" "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
 
     # Copy the SPM resource bundle into Contents/Resources/ (required for code signing)
     cp -R "$ARM_DIR/CodeIsland_CodeIsland.bundle" "$APP_BUNDLE/Contents/Resources/"
+    # Prune duplicate app-icon assets from the SPM resource bundle (macOS reads
+    # Contents/Resources/{Assets.car,AppIcon.icns}; Bundle.appModule only loads
+    # cli-icons, wav cues, and hook/plugin scripts).
+    rm -f \
+        "$APP_BUNDLE/Contents/Resources/CodeIsland_CodeIsland.bundle/Resources/Assets.car" \
+        "$APP_BUNDLE/Contents/Resources/CodeIsland_CodeIsland.bundle/Resources/AppIcon.icns"
 
     ENTITLEMENTS="CodeIsland.entitlements"
 

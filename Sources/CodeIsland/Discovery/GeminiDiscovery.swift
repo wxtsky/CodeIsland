@@ -210,21 +210,27 @@ enum GeminiDiscovery {
         tailBytes: UInt64 = 256 * 1024
     ) -> (sessionId: String?, messages: [[String: Any]])? {
         guard let handle = FileHandle(forReadingAtPath: path) else { return nil }
-        defer { handle.closeFile() }
-        let size = handle.seekToEndOfFile()
+        defer { try? handle.close() }
+        guard let size = try? handle.seekToEnd() else { return nil }
 
         var chunks: [Data] = []
         if size <= tailBytes {
-            handle.seek(toFileOffset: 0)
-            chunks.append(handle.readDataToEndOfFile())
+            if size > 0, (try? handle.seek(toOffset: 0)) != nil,
+               let full = try? handle.read(upToCount: Int(size)), !full.isEmpty {
+                chunks.append(full)
+            }
         } else {
-            handle.seek(toFileOffset: 0)
-            let head = handle.readData(ofLength: 64 * 1024)
-            if let newline = head.firstIndex(of: 0x0A) { chunks.append(head[head.startIndex..<newline]) }
-            handle.seek(toFileOffset: size - tailBytes)
-            let tail = handle.readDataToEndOfFile()
-            // The window starts inside a record: skip to the next line.
-            if let newline = tail.firstIndex(of: 0x0A) { chunks.append(tail[tail.index(after: newline)...]) }
+            if (try? handle.seek(toOffset: 0)) != nil,
+               let head = try? handle.read(upToCount: 64 * 1024),
+               let newline = head.firstIndex(of: 0x0A) {
+                chunks.append(Data(head[head.startIndex..<newline]))
+            }
+            if (try? handle.seek(toOffset: size - tailBytes)) != nil,
+               let tail = try? handle.read(upToCount: Int(tailBytes)),
+               let newline = tail.firstIndex(of: 0x0A) {
+                // The window starts inside a record: skip to the next line.
+                chunks.append(Data(tail[tail.index(after: newline)...]))
+            }
         }
 
         var sessionId: String?
@@ -242,40 +248,58 @@ enum GeminiDiscovery {
         }
 
         for chunk in chunks {
-            for line in chunk.split(separator: 0x0A) {
-                guard let record = (try? JSONSerialization.jsonObject(with: Data(line))) as? [String: Any] else { continue }
-                if let target = record["$rewindTo"] as? String {
-                    if let index = order.firstIndex(of: target) {
-                        for id in order[index...] { byId[id] = nil }
-                        order.removeSubrange(index...)
+            chunk.withUnsafeBytes { raw in
+                guard let base = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
+                let total = raw.count
+                var lineStart = 0
+                while lineStart < total {
+                    let lineEnd: Int
+                    if let newline = memchr(base + lineStart, 0x0A, total - lineStart) {
+                        lineEnd = UnsafeRawPointer(base).distance(to: UnsafeRawPointer(newline))
                     } else {
-                        order = []
-                        byId = [:]
+                        lineEnd = total
                     }
-                } else if let change = record["$patch"] as? [String: Any] {
-                    patch(change)
-                    for case let update as [String: Any] in change["updates"] as? [Any] ?? [] { patch(update) }
-                    for case let id as String in change["removeIds"] as? [Any] ?? [] {
-                        byId[id] = nil
-                        order.removeAll { $0 == id }
+                    let length = lineEnd - lineStart
+                    defer { lineStart = lineEnd + 1 }
+                    guard length > 0 else { continue }
+
+                    autoreleasepool {
+                        let lineData = Data(bytes: base + lineStart, count: length)
+                        guard let record = (try? JSONSerialization.jsonObject(with: lineData)) as? [String: Any] else { return }
+                        if let target = record["$rewindTo"] as? String {
+                            if let index = order.firstIndex(of: target) {
+                                for id in order[index...] { byId[id] = nil }
+                                order.removeSubrange(index...)
+                            } else {
+                                order = []
+                                byId = [:]
+                            }
+                        } else if let change = record["$patch"] as? [String: Any] {
+                            patch(change)
+                            for case let update as [String: Any] in change["updates"] as? [Any] ?? [] { patch(update) }
+                            for case let id as String in change["removeIds"] as? [Any] ?? [] {
+                                byId[id] = nil
+                                order.removeAll { $0 == id }
+                            }
+                            if let orderIds = change["orderIds"] as? [Any] {
+                                let moved = orderIds.compactMap { $0 as? String }.filter { byId[$0] != nil }
+                                let movedSet = Set(moved)
+                                order = order.filter { !movedSet.contains($0) } + moved
+                            }
+                        } else if record["id"] is String {
+                            add(record)
+                        } else if let set = record["$set"] as? [String: Any] {
+                            if let id = set["sessionId"] as? String { sessionId = id }
+                            if let messages = set["messages"] as? [Any] {
+                                order = []
+                                byId = [:]
+                                for case let message as [String: Any] in messages { add(message) }
+                            }
+                        } else if let id = record["sessionId"] as? String, record["projectHash"] is String {
+                            sessionId = id
+                            for case let message as [String: Any] in record["messages"] as? [Any] ?? [] { add(message) }
+                        }
                     }
-                    if let orderIds = change["orderIds"] as? [Any] {
-                        let moved = orderIds.compactMap { $0 as? String }.filter { byId[$0] != nil }
-                        let movedSet = Set(moved)
-                        order = order.filter { !movedSet.contains($0) } + moved
-                    }
-                } else if record["id"] is String {
-                    add(record)
-                } else if let set = record["$set"] as? [String: Any] {
-                    if let id = set["sessionId"] as? String { sessionId = id }
-                    if let messages = set["messages"] as? [Any] {
-                        order = []
-                        byId = [:]
-                        for case let message as [String: Any] in messages { add(message) }
-                    }
-                } else if let id = record["sessionId"] as? String, record["projectHash"] is String {
-                    sessionId = id
-                    for case let message as [String: Any] in record["messages"] as? [Any] ?? [] { add(message) }
                 }
             }
         }

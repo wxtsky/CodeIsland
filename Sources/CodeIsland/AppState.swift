@@ -15,6 +15,94 @@ struct AppSubsessionContext: SubsessionContext {
     }
 }
 
+/// Narrow per-session observable state for the collapsed bar and its wings.
+/// Each property is written only when its collapsed-visible value actually changes,
+/// so background hook/transcript/subagent/token deltas that don't affect the
+/// collapsed bar trigger zero SwiftUI view invalidations.
+@MainActor
+@Observable
+final class CollapsedSessionState {
+    var status: AgentStatus
+    var mascotSource: String
+    var lastTurnFailed: Bool
+    var currentTool: String?
+    var toolDescription: String?
+    var streamsRapidly: Bool
+    var liveCodexOutput: String?
+    var contextLabelWithProject: String?
+    var contextLabelWithoutProject: String?
+    var recapTooltipWithProject: String
+    var recapTooltipWithoutProject: String
+    var cardStatus: SessionCardStatus
+    var projectHeadline: String
+
+    init(_ snapshot: SessionSnapshot) {
+        status = snapshot.status
+        mascotSource = Self.normalizedMascotSource(for: snapshot)
+        lastTurnFailed = snapshot.lastTurnFailed
+        currentTool = snapshot.currentTool
+        toolDescription = snapshot.toolDescription
+        streamsRapidly = SessionSnapshot.rapidStreamingSources.contains(snapshot.source)
+        liveCodexOutput = Self.visibleCodexOutput(for: snapshot)
+        let folder = snapshot.cwd.flatMap { $0.isEmpty ? nil : ($0 as NSString).lastPathComponent }
+        contextLabelWithProject = SessionHeadline.contextLabel(
+            projectName: folder, session: snapshot, showProjectName: true
+        )
+        contextLabelWithoutProject = SessionHeadline.contextLabel(
+            projectName: folder, session: snapshot, showProjectName: false
+        )
+        recapTooltipWithProject = SessionMetadataStyle.collapsedRecapTooltip(for: snapshot, showProjectName: true)
+        recapTooltipWithoutProject = SessionMetadataStyle.collapsedRecapTooltip(for: snapshot, showProjectName: false)
+        cardStatus = SessionCardStatus(snapshot)
+        projectHeadline = snapshot.headline(showProjectName: true).text
+    }
+
+    func update(from snapshot: SessionSnapshot) {
+        if status != snapshot.status { status = snapshot.status }
+        let mascot = Self.normalizedMascotSource(for: snapshot)
+        if mascotSource != mascot { mascotSource = mascot }
+        if lastTurnFailed != snapshot.lastTurnFailed { lastTurnFailed = snapshot.lastTurnFailed }
+        if currentTool != snapshot.currentTool { currentTool = snapshot.currentTool }
+        if toolDescription != snapshot.toolDescription { toolDescription = snapshot.toolDescription }
+        let rapid = SessionSnapshot.rapidStreamingSources.contains(snapshot.source)
+        if streamsRapidly != rapid { streamsRapidly = rapid }
+        let codexOutput = Self.visibleCodexOutput(for: snapshot)
+        if liveCodexOutput != codexOutput { liveCodexOutput = codexOutput }
+        let folder = snapshot.cwd.flatMap { $0.isEmpty ? nil : ($0 as NSString).lastPathComponent }
+        let ctxProject = SessionHeadline.contextLabel(projectName: folder, session: snapshot, showProjectName: true)
+        if contextLabelWithProject != ctxProject { contextLabelWithProject = ctxProject }
+        let ctxTitle = SessionHeadline.contextLabel(projectName: folder, session: snapshot, showProjectName: false)
+        if contextLabelWithoutProject != ctxTitle { contextLabelWithoutProject = ctxTitle }
+        let recapProject = SessionMetadataStyle.collapsedRecapTooltip(for: snapshot, showProjectName: true)
+        if recapTooltipWithProject != recapProject { recapTooltipWithProject = recapProject }
+        let recapTitle = SessionMetadataStyle.collapsedRecapTooltip(for: snapshot, showProjectName: false)
+        if recapTooltipWithoutProject != recapTitle { recapTooltipWithoutProject = recapTitle }
+        let newCardStatus = SessionCardStatus(snapshot)
+        if cardStatus != newCardStatus { cardStatus = newCardStatus }
+        let newHeadline = snapshot.headline(showProjectName: true).text
+        if projectHeadline != newHeadline { projectHeadline = newHeadline }
+    }
+
+    func contextLabel(showProjectName: Bool) -> String? {
+        showProjectName ? contextLabelWithProject : contextLabelWithoutProject
+    }
+
+    func recapTooltip(showProjectName: Bool) -> String {
+        showProjectName ? recapTooltipWithProject : recapTooltipWithoutProject
+    }
+
+    private static func normalizedMascotSource(for snapshot: SessionSnapshot) -> String {
+        let raw = snapshot.mascotSource
+        return raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : raw
+    }
+
+    private static func visibleCodexOutput(for snapshot: SessionSnapshot) -> String? {
+        guard snapshot.status != .idle,
+              SessionSnapshot.normalizedSupportedSource(snapshot.source) == "codex" else { return nil }
+        return snapshot.liveCodexOutput
+    }
+}
+
 /// The session store the island's views observe, and the coordinator around
 /// it, on the main actor: hook events, approvals and questions, completions
 /// and attention land here. The slow work it coordinates runs elsewhere —
@@ -51,6 +139,12 @@ final class AppState {
     }
     /// One observable row per session (`SessionRow`).
     @ObservationIgnored private var sessionRows: [String: SessionRow] = [:]
+    /// One narrow observable slice per session for the collapsed bar (`CollapsedSessionState`).
+    @ObservationIgnored private var collapsedSessions: [String: CollapsedSessionState] = [:]
+    /// Bumped only when a session key is added or removed (never on in-place snapshot updates).
+    private(set) var sessionSetVersion: UInt64 = 0
+    /// Lexicographically first session id (`sessions.keys.min()`), updated only on key changes.
+    private(set) var firstSortedSessionId: String?
     /// What the open list arranges its cards by: their order, and what
     /// places each one in a section or a compact column.
     private(set) var liveSessionOrder = LiveSessionOrder()
@@ -68,6 +162,20 @@ final class AppState {
         sessionRows[sessionId]
     }
 
+    /// The session displayed by the collapsed bar (rotation > active > first sorted).
+    /// Observes only `rotatingSessionId`, `activeSessionId`, and (when both are nil)
+    /// `firstSortedSessionId` — never `sessions`.
+    var collapsedDisplaySessionId: String? {
+        rotatingSessionId ?? activeSessionId ?? firstSortedSessionId
+    }
+
+    /// The narrow collapsed-bar slice for `sessionId`, nil once the session is gone.
+    /// Observes only session-set additions/removals (`sessionSetVersion`), never `sessions`.
+    func collapsedSession(for sessionId: String) -> CollapsedSessionState? {
+        _ = sessionSetVersion
+        return collapsedSessions[sessionId]
+    }
+
     /// Brings the rows, the list's order and entries and the panel's
     /// session counts up to date after `sessions` changed. Each is written
     /// only when it differs, so a view reading one redraws only when what it
@@ -75,6 +183,7 @@ final class AppState {
     /// a working session's tool or reply moves no card.
     private func sessionsDidChange() {
         var changed: [String] = []
+        var added = false
         var reorder = false
         for (id, snapshot) in sessions {
             if let row = sessionRows[id] {
@@ -83,8 +192,15 @@ final class AppState {
                     reorder = true
                 }
                 row.snapshot = snapshot
+                if let collapsed = collapsedSessions[id] {
+                    collapsed.update(from: snapshot)
+                } else {
+                    collapsedSessions[id] = CollapsedSessionState(snapshot)
+                }
             } else {
                 sessionRows[id] = SessionRow(snapshot)
+                collapsedSessions[id] = CollapsedSessionState(snapshot)
+                added = true
                 reorder = true
             }
             changed.append(id)
@@ -92,11 +208,32 @@ final class AppState {
         let removed = sessionRows.count > sessions.count
         if removed {
             sessionRows = sessionRows.filter { sessions[$0.key] != nil }
+            collapsedSessions = collapsedSessions.filter { sessions[$0.key] != nil }
+        }
+        if added || removed {
+            sessionSetVersion &+= 1
+            let firstId = sessions.keys.min()
+            if firstSortedSessionId != firstId { firstSortedSessionId = firstId }
         }
 
         let any = !sessions.isEmpty
         if hasSessions != any { hasSessions = any }
         if totalSessionCount != sessions.count { totalSessionCount = sessions.count }
+
+        if !suspendedTranscriptPaths.isEmpty {
+            if removed {
+                for id in Array(suspendedTranscriptPaths.keys) where sessions[id] == nil {
+                    suspendedTranscriptPaths.removeValue(forKey: id)
+                    transcriptTailer.detach(sessionId: id)
+                }
+            }
+            for id in changed where suspendedTranscriptPaths[id] != nil {
+                if let session = sessions[id], session.status != .idle {
+                    resumeTranscriptTailerIfNeeded(sessionId: id)
+                }
+            }
+        }
+        updateCleanupTimerState()
 
         guard removed || !changed.isEmpty else { return }
         var updated: [String: SessionListEntry] = [:]
@@ -134,7 +271,21 @@ final class AppState {
         if removableIdleSessions != removable { removableIdleSessions = removable }
     }
 
-    var activeSessionId: String?
+    @ObservationIgnored private var _activeSessionId: String?
+    /// Equality-guarded so repeated hook writes of the same session id do not
+    /// trigger spurious `@Observable` invalidations on collapsed views.
+    var activeSessionId: String? {
+        get {
+            access(keyPath: \.activeSessionId)
+            return _activeSessionId
+        }
+        set {
+            guard _activeSessionId != newValue else { return }
+            withMutation(keyPath: \.activeSessionId) {
+                _activeSessionId = newValue
+            }
+        }
+    }
     var permissionQueue: [PermissionRequest] = [] {
         didSet {
             sessionListOrderDidChange()
@@ -229,6 +380,10 @@ final class AppState {
     /// reattach when the path actually changes. See AppState+TranscriptTailer.
     @ObservationIgnored
     var attachedTranscriptPaths: [String: String] = [:]
+    /// Transcript paths whose open FD was closed while the session sat idle;
+    /// `JSONLTailer` retains their exact byte offset so resuming misses no lines.
+    @ObservationIgnored
+    var suspendedTranscriptPaths: [String: String] = [:]
     /// Token for the exact JSONLTailer attachment currently owned by a session.
     /// A queued delta from an older attachment must not mutate a same-id session
     /// that was closed and subsequently re-created.
@@ -458,6 +613,22 @@ final class AppState {
     /// XCTest ARC). Only mutated on the main actor while `self` is alive.
     @ObservationIgnored
     nonisolated(unsafe) private var cleanupTimer: Timer?
+    /// True between `startCleanupTimer()` and `stopSessionDiscovery()`. While
+    /// true, `cleanupTimer` is automatically suspended whenever no sessions,
+    /// pending tool uses, or Codex Desktop are active, and resumed on demand.
+    @ObservationIgnored
+    private var cleanupTimerDesired = false
+    /// Event-driven cache of running application bundle IDs (keyed by PID so
+    /// multiple instances of the same bundle ID ref-count accurately). Replaces
+    /// 3-second main-thread `NSWorkspace.shared.runningApplications` XPC scans.
+    @ObservationIgnored
+    private var runningAppsByPid: [pid_t: String] = [:]
+    @ObservationIgnored
+    private var cachedRunningBundleIds: Set<String> = []
+    @ObservationIgnored
+    private var runningAppsSeeded = false
+    @ObservationIgnored
+    nonisolated(unsafe) private var workspaceAppObservers: [NSObjectProtocol] = []
     private var autoCollapseTask: Task<Void, Never>?
     /// How long a completion card stays up on its own. Tests shorten it.
     @ObservationIgnored
@@ -657,12 +828,108 @@ final class AppState {
     }
 
     private func startCleanupTimer() {
-        guard cleanupTimer == nil else { return }
-        cleanupTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                self?.cleanupIdleSessions()
+        cleanupTimerDesired = true
+        startWorkspaceAppTrackingIfNeeded()
+        updateCleanupTimerState()
+    }
+
+    /// Keep the 3-second cleanup timer suspended whenever there are no sessions,
+    /// no pending tool-use records, and Codex Desktop isn't running; auto-resume
+    /// the instant a session arrives or Codex Desktop launches.
+    private func updateCleanupTimerState() {
+        guard cleanupTimerDesired else {
+            cleanupTimer?.invalidate()
+            cleanupTimer = nil
+            return
+        }
+        let needsTick = !sessions.isEmpty
+            || !pendingToolUses.isEmpty
+            || cachedRunningBundleIds.contains(Self.codexAppBundleId)
+        if needsTick {
+            guard cleanupTimer == nil else { return }
+            cleanupTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
+                Task { @MainActor in
+                    self?.cleanupIdleSessions()
+                }
+            }
+        } else if cleanupTimer != nil {
+            cleanupTimer?.invalidate()
+            cleanupTimer = nil
+        }
+    }
+
+    private func startWorkspaceAppTrackingIfNeeded() {
+        guard !runningAppsSeeded else { return }
+        runningAppsSeeded = true
+        let center = NSWorkspace.shared.notificationCenter
+        let launchObserver = center.addObserver(
+            forName: NSWorkspace.didLaunchApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                  let bundleId = app.bundleIdentifier else { return }
+            let pid = app.processIdentifier
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.runningAppsByPid[pid] = bundleId
+                self.cachedRunningBundleIds.insert(bundleId)
+                if bundleId == Self.codexAppBundleId {
+                    self.updateCleanupTimerState()
+                }
             }
         }
+        let terminateObserver = center.addObserver(
+            forName: NSWorkspace.didTerminateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else {
+                return
+            }
+            let pid = app.processIdentifier
+            let fallbackBundleId = app.bundleIdentifier
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let removedBundleId = self.runningAppsByPid.removeValue(forKey: pid) ?? fallbackBundleId
+                if let removedBundleId, !self.runningAppsByPid.values.contains(removedBundleId) {
+                    self.cachedRunningBundleIds.remove(removedBundleId)
+                }
+                if removedBundleId == Self.codexAppBundleId {
+                    self.updateCleanupTimerState()
+                }
+            }
+        }
+        workspaceAppObservers = [launchObserver, terminateObserver]
+
+        var byPid: [pid_t: String] = [:]
+        var ids: Set<String> = []
+        for app in NSWorkspace.shared.runningApplications {
+            if let bid = app.bundleIdentifier {
+                byPid[app.processIdentifier] = bid
+                ids.insert(bid)
+            }
+        }
+        runningAppsByPid = byPid
+        cachedRunningBundleIds = ids
+    }
+
+    private func stopWorkspaceAppTracking() {
+        let center = NSWorkspace.shared.notificationCenter
+        for observer in workspaceAppObservers {
+            center.removeObserver(observer)
+        }
+        workspaceAppObservers.removeAll()
+        runningAppsByPid.removeAll()
+        cachedRunningBundleIds.removeAll()
+        runningAppsSeeded = false
+    }
+
+    /// O(1) cached set of running application bundle IDs, seeded once and kept
+    /// up to date by `NSWorkspace` launch/terminate notifications.
+    func runningAppBundleIdentifiers() -> Set<String> {
+        startWorkspaceAppTrackingIfNeeded()
+        return cachedRunningBundleIds
     }
 
     /// Agents whose tracked process is a long-lived daemon rather than a
@@ -878,23 +1145,9 @@ final class AppState {
 
         // 3b. Native app sessions (OpenCode desktop, Codex app, etc.) whose app is no longer
         //     running should be cleaned up — these apps can't send SessionEnd when force-quit.
-        //     Don't check PID liveness here: the dedup in integrateDiscovered may have
-        //     reattached a CLI PID to the old native app session, keeping it alive incorrectly.
-        // `NSWorkspace.runningApplications` is not a cheap array read: touching
-        // `bundleIdentifier` on each entry goes out to LaunchServices over XPC,
-        // and this timer fires every 3 seconds forever. Only two things below
-        // need it, and on an idle Mac neither does — so build it lazily and, in
-        // the common case, never at all (#299).
-        var cachedRunningBundleIds: Set<String>?
-        func runningBundleIds() -> Set<String> {
-            if let cachedRunningBundleIds { return cachedRunningBundleIds }
-            let ids = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
-            cachedRunningBundleIds = ids
-            return ids
-        }
-
+        //     Uses the event-driven `runningAppBundleIdentifiers()` cache (zero LaunchServices XPC).
         if sessions.values.contains(where: { $0.isNativeAppMode }) {
-            let running = runningBundleIds()
+            let running = runningAppBundleIdentifiers()
             for (key, session) in sessions {
                 guard session.isNativeAppMode,
                       let bundleId = session.termBundleId,
@@ -902,7 +1155,7 @@ final class AppState {
                 removeSession(key)
             }
         }
-        discovery.pollCodexDesktopIfDue(now: Date(), runningBundleIdentifiers: runningBundleIds)
+        discovery.pollCodexDesktopIfDue(now: Date(), runningBundleIdentifiers: { self.runningAppBundleIdentifiers() })
 
         // 4. Remove idle sessions past timeout (user setting, or 10 min default for no-monitor sessions)
         let userTimeout = SettingsManager.shared.sessionTimeout
@@ -939,10 +1192,13 @@ final class AppState {
             removeSession(key)
         }
 
-        // 5. Reclaim memory for abandoned tool_use_id cache entries.
+        // 5. Reclaim memory for abandoned tool_use_id cache entries and close
+        //    open JSONLTailer FDs for long-idle sessions (offsets preserved).
         prunePendingToolUses()
+        suspendIdleTranscriptTailers()
 
         refreshDerivedState()
+        updateCleanupTimerState()
     }
 
     /// Settle a native app's thinking card idle once its transcript shows
@@ -1341,6 +1597,24 @@ final class AppState {
     // MARK: - Compact bar mascot rotation
 
     private func startRotationIfNeeded() {
+        // Fast path: when rotation isn't running and at most one session is active,
+        // skip `rotation.update(sessions:)` which unconditionally assigns
+        // `rotatingSessionId = nil` and triggers spurious `@Observable` invalidations.
+        if rotation.rotatingSessionId == nil {
+            var firstActiveId: String?
+            var activeCount = 0
+            for (id, session) in sessions where session.status != .idle {
+                if firstActiveId == nil { firstActiveId = id }
+                activeCount += 1
+                if activeCount > 1 { break }
+            }
+            if activeCount <= 1 {
+                if let active = firstActiveId, activeSessionId != active {
+                    activeSessionId = active
+                }
+                return
+            }
+        }
         // When rotation stops, ensure activeSessionId points to the remaining
         // active session (if any) so the collapsed bar doesn't stick on an idle one.
         if let active = rotation.update(sessions: sessions),
@@ -1908,6 +2182,10 @@ final class AppState {
 
     // Cached derived state (refreshed by refreshDerivedState after session mutations)
     private(set) var status: AgentStatus = .idle
+    /// Narrow booleans derived from `status` so collapsed views don't invalidate
+    /// on `.processing` ↔ `.running` transitions when their layout/chrome doesn't care.
+    private(set) var isIdle: Bool = true
+    private(set) var isWaitingForUser: Bool = false
     private(set) var primarySource: String = "claude"
     private(set) var activeSessionCount: Int = 0
     private(set) var totalSessionCount: Int = 0
@@ -1967,7 +2245,11 @@ final class AppState {
             effectiveSource = summary.primarySource
         }
         // Only assign when changed (avoids unnecessary @Observable notifications)
+        let allIdle = summary.status == .idle
+        let waitingForUser = summary.status == .waitingApproval || summary.status == .waitingQuestion
         if status != summary.status { status = summary.status }
+        if isIdle != allIdle { isIdle = allIdle }
+        if isWaitingForUser != waitingForUser { isWaitingForUser = waitingForUser }
         if primarySource != effectiveSource { primarySource = effectiveSource }
         if activeSessionCount != summary.activeSessionCount { activeSessionCount = summary.activeSessionCount }
         if totalSessionCount != summary.totalSessionCount { totalSessionCount = summary.totalSessionCount }
@@ -3808,12 +4090,16 @@ final class AppState {
         saveTimer?.invalidate()
         saveTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: false) { [weak self] _ in
             Task { @MainActor in
-                self?.saveSessions()
+                guard let self else { return }
+                let snapshot = self.sessions
+                SessionPersistence.saveAsync(snapshot)
             }
         }
     }
 
     func saveSessions() {
+        saveTimer?.invalidate()
+        saveTimer = nil
         SessionPersistence.save(sessions)
     }
 
@@ -4150,7 +4436,7 @@ final class AppState {
                 // the PID was likely reattached incorrectly. If the native app IS running, allow merge.
                 if existing.isNativeAppMode,
                    let bid = existing.termBundleId,
-                   !NSWorkspace.shared.runningApplications.contains(where: { $0.bundleIdentifier == bid }) {
+                   !runningAppBundleIdentifiers().contains(bid) {
                     return false
                 }
                 // If we have PIDs for both and the existing one is still alive, they must match.
@@ -5273,10 +5559,12 @@ final class AppState {
     }
 
     func stopSessionDiscovery() {
+        cleanupTimerDesired = false
         discovery.stop()
         rotation.stopTimer()
         cleanupTimer?.invalidate()
         cleanupTimer = nil
+        stopWorkspaceAppTracking()
         saveTimer?.invalidate()
         saveTimer = nil
         cursorSubagentIndexTask?.cancel()
@@ -5304,6 +5592,11 @@ final class AppState {
             rotation.tearDownAssumingMain()
             cleanupTimer?.invalidate()
             cleanupTimer = nil
+            let observers = workspaceAppObservers
+            workspaceAppObservers.removeAll()
+            for observer in observers {
+                NSWorkspace.shared.notificationCenter.removeObserver(observer)
+            }
             saveTimer?.invalidate()
             saveTimer = nil
         }

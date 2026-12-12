@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 import SQLite3
 import CodeIslandCore
 
@@ -195,27 +196,258 @@ enum CodexDiscovery {
         return AppState.codexAppSessionPrefix + rawId
     }
 
+    // MARK: - Bounded (inode, mtime, size) Rollout Cache
+
+    private struct RolloutFingerprint: Equatable, Sendable {
+        let inode: UInt64
+        let mtimeSec: Int
+        let mtimeNsec: Int
+        let size: Int64
+    }
+
+    private struct CachedRolloutHeader: Sendable {
+        let fingerprint: RolloutFingerprint
+        let isSessionMeta: Bool
+        let sessionId: String?
+        let origin: CodexTranscriptOrigin
+        let cwd: String?
+        let subagentInspection: CodexTranscriptSubagentInspection
+    }
+
+    private struct CachedTurnStatus: Sendable {
+        let fingerprint: RolloutFingerprint
+        let maxBytesToScan: UInt64
+        let maxLineBytes: Int
+        let status: ConversationTurnStatus?
+    }
+
+    private struct CachedRecentTranscript: Sendable {
+        let fingerprint: RolloutFingerprint
+        let model: String?
+        let messages: [ChatMessage]
+    }
+
+    private final class CodexRolloutCache: @unchecked Sendable {
+        static let shared = CodexRolloutCache()
+
+        private let lock = NSLock()
+        private let maxEntries = 128
+        private var tick: UInt64 = 0
+        private var headers: [String: (entry: CachedRolloutHeader, tick: UInt64)] = [:]
+        private var turnStatuses: [String: (entry: CachedTurnStatus, tick: UInt64)] = [:]
+        private var recentTranscripts: [String: (entry: CachedRecentTranscript, tick: UInt64)] = [:]
+        private var memoryPressureObserver: NSObjectProtocol?
+
+        private init() {
+            memoryPressureObserver = NotificationCenter.default.addObserver(
+                forName: Notification.Name("CodeIslandReleaseTransientMemory"),
+                object: nil,
+                queue: nil
+            ) { [weak self] _ in
+                self?.clear()
+            }
+        }
+
+        deinit {
+            if let memoryPressureObserver {
+                NotificationCenter.default.removeObserver(memoryPressureObserver)
+            }
+        }
+
+        func clear() {
+            lock.lock()
+            headers.removeAll(keepingCapacity: false)
+            turnStatuses.removeAll(keepingCapacity: false)
+            recentTranscripts.removeAll(keepingCapacity: false)
+            lock.unlock()
+        }
+
+        func header(for path: String, fingerprint: RolloutFingerprint) -> CachedRolloutHeader? {
+            lock.lock()
+            defer { lock.unlock() }
+            guard var hit = headers[path], hit.entry.fingerprint == fingerprint else { return nil }
+            tick &+= 1
+            hit.tick = tick
+            headers[path] = hit
+            return hit.entry
+        }
+
+        func storeHeader(_ entry: CachedRolloutHeader, for path: String) {
+            lock.lock()
+            defer { lock.unlock() }
+            if headers[path] == nil, headers.count >= maxEntries {
+                evictOldest(from: &headers)
+            }
+            tick &+= 1
+            headers[path] = (entry, tick)
+        }
+
+        func turnStatus(
+            for path: String,
+            fingerprint: RolloutFingerprint,
+            maxBytesToScan: UInt64,
+            maxLineBytes: Int
+        ) -> ConversationTurnStatus?? {
+            lock.lock()
+            defer { lock.unlock() }
+            guard var hit = turnStatuses[path],
+                  hit.entry.fingerprint == fingerprint,
+                  hit.entry.maxBytesToScan == maxBytesToScan,
+                  hit.entry.maxLineBytes == maxLineBytes else {
+                return nil
+            }
+            tick &+= 1
+            hit.tick = tick
+            turnStatuses[path] = hit
+            return .some(hit.entry.status)
+        }
+
+        func storeTurnStatus(_ entry: CachedTurnStatus, for path: String) {
+            lock.lock()
+            defer { lock.unlock() }
+            if turnStatuses[path] == nil, turnStatuses.count >= maxEntries {
+                evictOldest(from: &turnStatuses)
+            }
+            tick &+= 1
+            turnStatuses[path] = (entry, tick)
+        }
+
+        func recentTranscript(for path: String, fingerprint: RolloutFingerprint) -> (String?, [ChatMessage])? {
+            lock.lock()
+            defer { lock.unlock() }
+            guard var hit = recentTranscripts[path], hit.entry.fingerprint == fingerprint else { return nil }
+            tick &+= 1
+            hit.tick = tick
+            recentTranscripts[path] = hit
+            return (hit.entry.model, hit.entry.messages)
+        }
+
+        func storeRecentTranscript(_ entry: CachedRecentTranscript, for path: String) {
+            lock.lock()
+            defer { lock.unlock() }
+            if recentTranscripts[path] == nil, recentTranscripts.count >= maxEntries {
+                evictOldest(from: &recentTranscripts)
+            }
+            tick &+= 1
+            recentTranscripts[path] = (entry, tick)
+        }
+
+        private func evictOldest<T>(from map: inout [String: (entry: T, tick: UInt64)]) {
+            let removeCount = max(1, map.count / 4)
+            let victims = map.sorted { $0.value.tick < $1.value.tick }.prefix(removeCount)
+            for (key, _) in victims {
+                map.removeValue(forKey: key)
+            }
+        }
+    }
+
+    private static func rolloutFingerprint(atPath path: String) -> (fingerprint: RolloutFingerprint, modifiedAt: Date)? {
+        var st = stat()
+        guard stat(path, &st) == 0 else { return nil }
+        let fp = RolloutFingerprint(
+            inode: UInt64(st.st_ino),
+            mtimeSec: st.st_mtimespec.tv_sec,
+            mtimeNsec: st.st_mtimespec.tv_nsec,
+            size: Int64(st.st_size)
+        )
+        let modified = Double(st.st_mtimespec.tv_sec) + Double(st.st_mtimespec.tv_nsec) / 1_000_000_000.0
+        return (fp, Date(timeIntervalSince1970: modified))
+    }
+
+    private static func cachedRolloutHeader(atPath path: String) -> CachedRolloutHeader? {
+        guard let (fp, _) = rolloutFingerprint(atPath: path) else { return nil }
+        if let hit = CodexRolloutCache.shared.header(for: path, fingerprint: fp) {
+            return hit
+        }
+
+        let parsed: CachedRolloutHeader = autoreleasepool {
+            guard let data = SessionDiscovery.readFirstLineData(path: path),
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let payload = json["payload"] as? [String: Any] else {
+                return CachedRolloutHeader(
+                    fingerprint: fp,
+                    isSessionMeta: false,
+                    sessionId: nil,
+                    origin: .unknown,
+                    cwd: nil,
+                    subagentInspection: .unavailable
+                )
+            }
+            let isSessionMeta = (json["type"] as? String == "session_meta")
+            let origin = codexThreadOrigin(
+                originator: payload["originator"] as? String,
+                source: payload["source"] as? String,
+                isSubagentSource: payload["source"] is [String: Any]
+            )
+            let inspection: CodexTranscriptSubagentInspection = isSessionMeta
+                ? parseSubagentInspection(fromSessionMetaPayload: payload)
+                : .unavailable
+            return CachedRolloutHeader(
+                fingerprint: fp,
+                isSessionMeta: isSessionMeta,
+                sessionId: payload["id"] as? String,
+                origin: origin,
+                cwd: payload["cwd"] as? String,
+                subagentInspection: inspection
+            )
+        }
+        CodexRolloutCache.shared.storeHeader(parsed, for: path)
+        return parsed
+    }
+
+    private static func parseSubagentInspection(
+        fromSessionMetaPayload payload: [String: Any]
+    ) -> CodexTranscriptSubagentInspection {
+        guard let source = payload["source"] as? [String: Any] else {
+            return .root
+        }
+        let threadId = (payload["id"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        let payloadParent = (payload["parent_thread_id"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        // Unit variants (`review`, `compact`, `memory_consolidation`) serialize as
+        // a bare string and only record their parent on the payload. Without
+        // one there is no spawn edge to fall back to either.
+        if let label = source["subagent"] as? String, !label.isEmpty {
+            guard let payloadParent else { return .root }
+            return .subagent(CodexSubagentMetadata(
+                parentThreadId: payloadParent,
+                agentType: label,
+                agentNickname: nil,
+                threadId: threadId
+            ))
+        }
+        guard let subagent = source["subagent"] as? [String: Any],
+              !subagent.isEmpty else {
+            return .root
+        }
+        // Spawned workers nest the parent under `source.subagent.thread_spawn`;
+        // auto-review (guardian) threads record it on the payload itself.
+        let parent = SessionDiscovery.firstStringRecursively(in: subagent, key: "parent_thread_id")
+            ?? payloadParent
+        guard let parent, !parent.isEmpty else { return .unavailable }
+
+        let agentType = SessionDiscovery.firstStringRecursively(in: subagent, key: "agent_role")
+            ?? subagent["other"] as? String
+            ?? subagent.keys.sorted().first
+        let nickname = SessionDiscovery.firstStringRecursively(in: subagent, key: "agent_nickname")
+        return .subagent(CodexSubagentMetadata(
+            parentThreadId: parent,
+            agentType: agentType,
+            agentNickname: nickname,
+            threadId: threadId
+        ))
+    }
+
     /// Read only the rollout's first `session_meta` row to distinguish Desktop
     /// rollouts from CLI rollouts when both exist under `~/.codex/sessions`.
     /// Unknown future shapes remain eligible for the owning process as a
     /// best-effort fallback instead of being dropped.
     static func codexTranscriptOrigin(path: String, matchingSessionId: String? = nil) -> CodexTranscriptOrigin {
-        guard let firstLine = SessionDiscovery.readFirstLine(path: path),
-              let data = firstLine.data(using: .utf8),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let payload = json["payload"] as? [String: Any] else {
-            return .unknown
-        }
+        guard let header = cachedRolloutHeader(atPath: path) else { return .unknown }
         if let matchingSessionId,
-           json["type"] as? String != "session_meta" || payload["id"] as? String != matchingSessionId {
+           !header.isSessionMeta || header.sessionId != matchingSessionId {
             return .unknown
         }
-
-        return codexThreadOrigin(
-            originator: payload["originator"] as? String,
-            source: payload["source"] as? String,
-            isSubagentSource: payload["source"] is [String: Any]
-        )
+        return header.origin
     }
 
     static func codexThreadOrigin(originator: String?, source: String?, isSubagentSource: Bool) -> CodexTranscriptOrigin {
@@ -243,82 +475,145 @@ enum CodexDiscovery {
         return .unknown
     }
 
-    /// Scan a rollout backwards in chunks until the latest lifecycle marker is
-    /// found. This avoids both a full-file read and a fixed-tail limit while
-    /// reusing `JSONLTailer`'s canonical Codex event interpretation.
+    /// Scan a rollout backwards in bounded chunks until the latest lifecycle
+    /// marker is found, caching results by `(inode, mtime, size)`. Lines are
+    /// byte-prefiltered directly in the chunk buffer via
+    /// `JSONLTailer.codexTurnStatus(inLine:length:)` inside `autoreleasepool`
+    /// so multi-MB rollouts never spike heap memory or parse unrelated rows.
     static func latestCodexTurnStatus(
         path: String,
-        chunkSize: UInt64 = 256 * 1024,
+        chunkSize: UInt64 = 64 * 1024,
         maxBytesToScan: UInt64 = 64 * 1024 * 1024,
         maxLineBytes: Int = 4 * 1024 * 1024
     ) -> ConversationTurnStatus? {
         guard chunkSize > 0, maxBytesToScan > 0, maxLineBytes > 0 else { return nil }
-        guard let handle = FileHandle(forReadingAtPath: path) else { return nil }
-        defer { handle.closeFile() }
+        guard let (fp, _) = rolloutFingerprint(atPath: path) else { return nil }
+        if let cached = CodexRolloutCache.shared.turnStatus(
+            for: path,
+            fingerprint: fp,
+            maxBytesToScan: maxBytesToScan,
+            maxLineBytes: maxLineBytes
+        ) {
+            return cached
+        }
 
-        let fileSize = handle.seekToEndOfFile()
+        guard let handle = FileHandle(forReadingAtPath: path) else { return nil }
+        defer { try? handle.close() }
+
+        guard let fileSize = try? handle.seekToEnd() else { return nil }
         let lowerBound = fileSize > maxBytesToScan ? fileSize - maxBytesToScan : 0
         var cursor = fileSize
         var leadingFragment = Data()
         var discardingOversizedLine = false
+        var resolvedStatus: ConversationTurnStatus?
+        var hadIOError = false
 
         while cursor > lowerBound {
             let readSize = min(cursor - lowerBound, chunkSize)
             cursor -= readSize
-            handle.seek(toFileOffset: cursor)
-            let chunk = handle.readData(ofLength: Int(readSize))
-            var combined: Data
-            if discardingOversizedLine {
-                // We are walking backwards through one over-budget line. Drop
-                // its bytes until the previous newline, then resume with older
-                // complete lines instead of retaining/copying an unbounded blob.
-                guard let newline = chunk.lastIndex(of: 0x0A) else { continue }
-                combined = Data(chunk[...newline])
-                discardingOversizedLine = false
-            } else {
-                combined = chunk
-                combined.append(leadingFragment)
-            }
+            var stopScan = false
 
-            var lines: [Data] = []
-            var lineStart = combined.startIndex
-            for index in combined.indices where combined[index] == 0x0A {
-                lines.append(Data(combined[lineStart..<index]))
-                lineStart = combined.index(after: index)
-            }
-            lines.append(Data(combined[lineStart..<combined.endIndex]))
-            if cursor > lowerBound, !lines.isEmpty {
-                let fragment = lines.removeFirst()
-                if fragment.count > maxLineBytes {
-                    leadingFragment.removeAll(keepingCapacity: true)
-                    discardingOversizedLine = true
+            autoreleasepool {
+                guard (try? handle.seek(toOffset: cursor)) != nil,
+                      let chunk = try? handle.read(upToCount: Int(readSize)),
+                      !chunk.isEmpty else {
+                    hadIOError = true
+                    stopScan = true
+                    return
+                }
+
+                var combined: Data
+                if discardingOversizedLine {
+                    // We are walking backwards through one over-budget line. Drop
+                    // its bytes until the previous newline, then resume with older
+                    // complete lines instead of retaining/copying an unbounded blob.
+                    guard let newline = chunk.lastIndex(of: 0x0A) else { return }
+                    combined = Data(chunk[...newline])
+                    discardingOversizedLine = false
+                } else if leadingFragment.isEmpty {
+                    combined = chunk
                 } else {
-                    leadingFragment = fragment
+                    combined = chunk
+                    combined.append(leadingFragment)
                 }
-            } else {
-                leadingFragment.removeAll(keepingCapacity: true)
-                // A capped scan begins in the middle of an unknown line. Never
-                // parse that boundary fragment as if it were complete JSON.
-                if lowerBound > 0, !lines.isEmpty {
-                    lines.removeFirst()
+
+                let firstNewline = combined.firstIndex(of: 0x0A)
+                let scanStart: Data.Index
+                if cursor > lowerBound {
+                    guard let nl = firstNewline else {
+                        if combined.count > maxLineBytes {
+                            leadingFragment.removeAll(keepingCapacity: false)
+                            discardingOversizedLine = true
+                        } else {
+                            leadingFragment = combined
+                        }
+                        return
+                    }
+                    let fragmentLen = combined.distance(from: combined.startIndex, to: nl)
+                    if fragmentLen > maxLineBytes {
+                        leadingFragment.removeAll(keepingCapacity: false)
+                        discardingOversizedLine = true
+                    } else {
+                        leadingFragment = Data(combined[..<nl])
+                    }
+                    scanStart = combined.index(after: nl)
+                } else {
+                    leadingFragment.removeAll(keepingCapacity: false)
+                    // A capped scan begins in the middle of an unknown line. Never
+                    // parse that boundary fragment as if it were complete JSON.
+                    if lowerBound > 0 {
+                        guard let nl = firstNewline else { return }
+                        scanStart = combined.index(after: nl)
+                    } else {
+                        scanStart = combined.startIndex
+                    }
+                }
+
+                let floorOffset = combined.distance(from: combined.startIndex, to: scanStart)
+                guard floorOffset < combined.count else { return }
+
+                combined.withUnsafeBytes { raw in
+                    guard let base = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
+                    guard JSONLTailer.mayContainCodexTurnStatus(
+                        base + floorOffset,
+                        length: raw.count - floorOffset
+                    ) else {
+                        return
+                    }
+                    var lineEnd = raw.count
+                    while lineEnd > floorOffset {
+                        var lineStart = lineEnd - 1
+                        while lineStart >= floorOffset && base[lineStart] != 0x0A {
+                            lineStart -= 1
+                        }
+                        let start = lineStart + 1
+                        let length = lineEnd - start
+                        if length > 0, length <= maxLineBytes,
+                           let status = JSONLTailer.codexTurnStatus(inLine: base + start, length: length) {
+                            resolvedStatus = status
+                            stopScan = true
+                            return
+                        }
+                        lineEnd = lineStart
+                    }
                 }
             }
 
-            for line in lines.reversed()
-            where !line.isEmpty && line.count <= maxLineBytes {
-                if let status = codexTurnStatus(fromCompleteLine: line) {
-                    return status
-                }
-            }
+            if stopScan { break }
         }
 
-        return nil
-    }
-
-    private static func codexTurnStatus(fromCompleteLine line: Data) -> ConversationTurnStatus? {
-        var newlineTerminated = line
-        newlineTerminated.append(0x0A)
-        return JSONLTailer.latestTurnStatus(in: newlineTerminated)
+        if !hadIOError, Int64(fileSize) == fp.size {
+            CodexRolloutCache.shared.storeTurnStatus(
+                CachedTurnStatus(
+                    fingerprint: fp,
+                    maxBytesToScan: maxBytesToScan,
+                    maxLineBytes: maxLineBytes,
+                    status: resolvedStatus
+                ),
+                for: path
+            )
+        }
+        return resolvedStatus
     }
 
     /// Load recently touched Codex Desktop threads from Codex's own state DB.
@@ -388,11 +683,19 @@ enum CodexDiscovery {
             sqlite3_bind_double(statement, 1, cutoff)
 
             var records: [CodexDesktopThreadRecord] = []
+            let freshnessCutoff = now.addingTimeInterval(-freshnessWindow)
             while sqlite3_step(statement) == SQLITE_ROW {
                 guard let sessionId = SQLiteReader.sqliteColumnString(statement, index: 0),
                       let transcriptPath = SQLiteReader.sqliteColumnString(statement, index: 1),
                       let cwd = SQLiteReader.sqliteColumnString(statement, index: 2),
-                      fileManager.fileExists(atPath: transcriptPath) else { continue }
+                      let (_, fileModifiedAt) = rolloutFingerprint(atPath: transcriptPath) else { continue }
+
+                // Check timestamp freshness before reading rollout contents so
+                // threads outside the freshness window pay only a single stat().
+                let dbUpdatedAt = Date(timeIntervalSince1970: sqlite3_column_double(statement, 3))
+                let modifiedAt = max(dbUpdatedAt, fileModifiedAt)
+                guard modifiedAt >= freshnessCutoff else { continue }
+
                 // JSON `source` rows can also belong to a concurrent Codex CLI
                 // subagent. Never re-key an explicitly CLI-origin rollout into
                 // the Desktop namespace merely because the Desktop host is open.
@@ -406,13 +709,8 @@ enum CodexDiscovery {
                     guard transcriptOrigin != .cli else { continue }
                 }
 
-                let dbUpdatedAt = Date(timeIntervalSince1970: sqlite3_column_double(statement, 3))
-                let fileModifiedAt = (try? fileManager.attributesOfItem(atPath: transcriptPath))?[.modificationDate] as? Date
-                let modifiedAt = max(dbUpdatedAt, fileModifiedAt ?? dbUpdatedAt)
-                guard modifiedAt >= now.addingTimeInterval(-freshnessWindow) else { continue }
-
-                let dbModel = SQLiteReader.sqliteColumnString(statement, index: 4)
-                let (transcriptModel, messages) = readRecentFromCodexTranscript(path: transcriptPath)
+                // Resolve turn status before reading recent messages so idle
+                // threads older than the settle window skip tail parsing.
                 let turnStatus = latestCodexTurnStatus(path: transcriptPath)
                 let isFresh = now.timeIntervalSince(modifiedAt) <= 300
                 let isActive = isFresh && turnStatus == .processing
@@ -420,6 +718,9 @@ enum CodexDiscovery {
                    now.timeIntervalSince(modifiedAt) > completionSettleWindow {
                     continue
                 }
+
+                let dbModel = SQLiteReader.sqliteColumnString(statement, index: 4)
+                let (transcriptModel, messages) = readRecentFromCodexTranscript(path: transcriptPath)
 
                 records.append(CodexDesktopThreadRecord(
                     sessionId: sessionId,
@@ -662,51 +963,7 @@ enum CodexDiscovery {
     static func inspectCodexSubagentMetadata(
         inTranscriptPath path: String
     ) -> CodexTranscriptSubagentInspection {
-        guard let firstLine = SessionDiscovery.readFirstLine(path: path),
-              let data = firstLine.data(using: .utf8),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              json["type"] as? String == "session_meta",
-              let payload = json["payload"] as? [String: Any] else {
-            return .unavailable
-        }
-
-        guard let source = payload["source"] as? [String: Any] else {
-            return .root
-        }
-        let threadId = (payload["id"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-        let payloadParent = (payload["parent_thread_id"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-        // Unit variants (`review`, `compact`, `memory_consolidation`) serialize as
-        // a bare string and only record their parent on the payload. Without
-        // one there is no spawn edge to fall back to either.
-        if let label = source["subagent"] as? String, !label.isEmpty {
-            guard let payloadParent else { return .root }
-            return .subagent(CodexSubagentMetadata(
-                parentThreadId: payloadParent,
-                agentType: label,
-                agentNickname: nil,
-                threadId: threadId
-            ))
-        }
-        guard let subagent = source["subagent"] as? [String: Any],
-              !subagent.isEmpty else {
-            return .root
-        }
-        // Spawned workers nest the parent under `source.subagent.thread_spawn`;
-        // auto-review (guardian) threads record it on the payload itself.
-        let parent = SessionDiscovery.firstStringRecursively(in: subagent, key: "parent_thread_id")
-            ?? payloadParent
-        guard let parent, !parent.isEmpty else { return .unavailable }
-
-        let agentType = SessionDiscovery.firstStringRecursively(in: subagent, key: "agent_role")
-            ?? subagent["other"] as? String
-            ?? subagent.keys.sorted().first
-        let nickname = SessionDiscovery.firstStringRecursively(in: subagent, key: "agent_nickname")
-        return .subagent(CodexSubagentMetadata(
-            parentThreadId: parent,
-            agentType: agentType,
-            agentNickname: nickname,
-            threadId: threadId
-        ))
+        cachedRolloutHeader(atPath: path)?.subagentInspection ?? .unavailable
     }
 
     static func codexSubagentMetadata(inTranscriptPath path: String) -> CodexSubagentMetadata? {
@@ -806,11 +1063,14 @@ enum CodexDiscovery {
                     }
                     var agentType = SQLiteReader.nonEmptySQLiteColumnString(statement, index: 3)
                     var nickname = SQLiteReader.nonEmptySQLiteColumnString(statement, index: 4)
-                    if let source = SQLiteReader.nonEmptySQLiteColumnString(statement, index: 5),
-                       let data = source.data(using: .utf8),
-                       let json = try? JSONSerialization.jsonObject(with: data) {
-                        agentType = agentType ?? SessionDiscovery.firstStringRecursively(in: json, key: "agent_role")
-                        nickname = nickname ?? SessionDiscovery.firstStringRecursively(in: json, key: "agent_nickname")
+                    if let source = SQLiteReader.nonEmptySQLiteColumnString(statement, index: 5) {
+                        autoreleasepool {
+                            if let data = source.data(using: .utf8),
+                               let json = try? JSONSerialization.jsonObject(with: data) {
+                                agentType = agentType ?? SessionDiscovery.firstStringRecursively(in: json, key: "agent_role")
+                                nickname = nickname ?? SessionDiscovery.firstStringRecursively(in: json, key: "agent_nickname")
+                            }
+                        }
                     }
                     records[child] = CodexSpawnEdgeRecord(
                         metadata: CodexSubagentMetadata(
@@ -881,12 +1141,7 @@ enum CodexDiscovery {
     }
 
     static func codexSessionCwd(path: String) -> String? {
-        guard let firstLine = SessionDiscovery.readFirstLine(path: path),
-              let lineData = firstLine.data(using: .utf8),
-              let json = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
-              let payload = json["payload"] as? [String: Any],
-              let sessionCwd = payload["cwd"] as? String else { return nil }
-        return sessionCwd
+        cachedRolloutHeader(atPath: path)?.cwd
     }
 
     /// Extract session ID from Codex filename: rollout-2026-04-04T20-54-48-{uuid}.jsonl
@@ -904,32 +1159,63 @@ enum CodexDiscovery {
         return name
     }
 
+    private static let terminalEventTypes: Set<String> = ["task_complete", "turn_aborted", "turn_failed"]
+
     static func codexLatestTerminalTurnTimestamp(in transcriptTail: String) -> Date? {
-        let terminalEventTypes: Set<String> = ["task_complete", "turn_aborted", "turn_failed"]
         var latest: Date?
 
-        for line in transcriptTail.components(separatedBy: "\n") {
-            guard !line.isEmpty,
-                  let lineData = line.data(using: .utf8),
-                  let json = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
-                  (json["type"] as? String) == "event_msg",
-                  let payload = json["payload"] as? [String: Any],
-                  let eventType = payload["type"] as? String,
-                  terminalEventTypes.contains(eventType),
-                  let timestamp = json["timestamp"] as? String,
-                  let date = SessionDiscovery.parseISO8601Timestamp(timestamp) else { continue }
+        for line in transcriptTail.split(separator: "\n", omittingEmptySubsequences: true) {
+            guard line.contains("event_msg"),
+                  line.contains("task_complete") || line.contains("turn_aborted") || line.contains("turn_failed") else {
+                continue
+            }
+            autoreleasepool {
+                guard let lineData = String(line).data(using: .utf8),
+                      let json = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
+                      (json["type"] as? String) == "event_msg",
+                      let payload = json["payload"] as? [String: Any],
+                      let eventType = payload["type"] as? String,
+                      terminalEventTypes.contains(eventType),
+                      let timestamp = json["timestamp"] as? String,
+                      let date = SessionDiscovery.parseISO8601Timestamp(timestamp) else { return }
 
-            if latest == nil || date > latest! {
-                latest = date
+                if latest == nil || date > latest! {
+                    latest = date
+                }
             }
         }
 
         return latest
     }
 
+    private static let sessionMetaMarker: [UInt8] = Array(#""session_meta""#.utf8)
+    private static let turnContextMarker: [UInt8] = Array(#""turn_context""#.utf8)
+    private static let eventMsgMarker: [UInt8] = Array(#""event_msg""#.utf8)
+    private static let userMessageMarker: [UInt8] = Array(#""user_message""#.utf8)
+    private static let agentMessageMarker: [UInt8] = Array(#""agent_message""#.utf8)
+    private static let responseItemMarker: [UInt8] = Array(#""response_item""#.utf8)
+    private static let outputTextMarker: [UInt8] = Array(#""output_text""#.utf8)
+    private static let inputTextMarker: [UInt8] = Array(#""input_text""#.utf8)
+
+    private static func lineContains(
+        _ ptr: UnsafePointer<UInt8>,
+        length: Int,
+        marker: [UInt8]
+    ) -> Bool {
+        guard length >= marker.count, !marker.isEmpty else { return false }
+        return marker.withUnsafeBytes { needle in
+            guard let base = needle.baseAddress else { return false }
+            return memmem(ptr, length, base, needle.count) != nil
+        }
+    }
+
     /// Read model and recent messages from a Codex transcript file
     static func readRecentFromCodexTranscript(path: String) -> (String?, [ChatMessage]) {
-        guard let text = SessionDiscovery.readTranscriptTail(path: path) else { return (nil, []) }
+        guard let (fp, _) = rolloutFingerprint(atPath: path) else { return (nil, []) }
+        if let cached = CodexRolloutCache.shared.recentTranscript(for: path, fingerprint: fp) {
+            return cached
+        }
+        guard let tailData = SessionDiscovery.readTranscriptTailData(path: path) else { return (nil, []) }
 
         var model: String?
         var turnModel: String?
@@ -937,54 +1223,87 @@ enum CodexDiscovery {
         var assistantMessages: [(Int, String)] = []
         var index = 0
 
-        for line in text.components(separatedBy: "\n") {
-            guard !line.isEmpty,
-                  let lineData = line.data(using: .utf8),
-                  let json = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any] else { continue }
+        let processLine: (UnsafePointer<UInt8>, Int) -> Void = { ptr, length in
+            defer { index += 1 }
+            // Byte-prefilter so token_count / reasoning / tool-output lines
+            // never invoke JSONSerialization.
+            let candidate: Bool =
+                (model == nil && lineContains(ptr, length: length, marker: sessionMetaMarker))
+                || lineContains(ptr, length: length, marker: turnContextMarker)
+                || (lineContains(ptr, length: length, marker: eventMsgMarker)
+                    && (lineContains(ptr, length: length, marker: userMessageMarker)
+                        || lineContains(ptr, length: length, marker: agentMessageMarker)))
+                || (lineContains(ptr, length: length, marker: responseItemMarker)
+                    && (lineContains(ptr, length: length, marker: outputTextMarker)
+                        || (userMessages.isEmpty && lineContains(ptr, length: length, marker: inputTextMarker))))
+            guard candidate else { return }
 
-            let type = json["type"] as? String ?? ""
+            autoreleasepool {
+                let lineData = Data(bytes: ptr, count: length)
+                guard let json = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any] else { return }
 
-            // Extract model from session_meta
-            if type == "session_meta", model == nil,
-               let payload = json["payload"] as? [String: Any] {
-                model = payload["model"] as? String
-                    ?? payload["model_provider"] as? String
-            }
-            // turn_context names the model each turn actually ran on; current
-            // session_meta only has the provider ("openai"), which is no label.
-            if type == "turn_context",
-               let payload = json["payload"] as? [String: Any],
-               let observation = ModelObservation.from(model: payload["model"], effort: nil) {
-                turnModel = observation.model
-            }
+                let type = json["type"] as? String ?? ""
 
-            // Prefer event_msg (cleaner user messages from Codex).
-            if type == "event_msg",
-               let payload = json["payload"] as? [String: Any],
-               let msgType = payload["type"] as? String,
-               let msg = payload["message"] as? String, !msg.isEmpty {
-                if msgType == "user_message" {
-                    userMessages.append((index, msg))
+                // Extract model from session_meta
+                if type == "session_meta", model == nil,
+                   let payload = json["payload"] as? [String: Any] {
+                    model = payload["model"] as? String
+                        ?? payload["model_provider"] as? String
+                }
+                // turn_context names the model each turn actually ran on; current
+                // session_meta only has the provider ("openai"), which is no label.
+                if type == "turn_context",
+                   let payload = json["payload"] as? [String: Any],
+                   let observation = ModelObservation.from(model: payload["model"], effort: nil) {
+                    turnModel = observation.model
+                }
+
+                // Prefer event_msg (cleaner user messages from Codex).
+                if type == "event_msg",
+                   let payload = json["payload"] as? [String: Any],
+                   let msgType = payload["type"] as? String,
+                   let msg = payload["message"] as? String, !msg.isEmpty {
+                    if msgType == "user_message" {
+                        userMessages.append((index, msg))
+                    }
+                }
+
+                if let assistantText = JSONLTailer.codexPublicAssistantText(from: json),
+                   assistantMessages.last?.1 != assistantText {
+                    assistantMessages.append((index, assistantText))
+                }
+
+                // response_item user entries often include injected system/tool
+                // context, so only use them when no cleaner event_msg was found.
+                if type == "response_item", userMessages.isEmpty,
+                   let payload = json["payload"] as? [String: Any],
+                   payload["type"] as? String == "message",
+                   payload["role"] as? String == "user",
+                   let content = payload["content"] as? [[String: Any]],
+                   let text = content.first(where: { $0["type"] as? String == "input_text" })?["text"] as? String,
+                   !text.isEmpty {
+                    userMessages.append((index, text))
                 }
             }
+        }
 
-            if let assistantText = JSONLTailer.codexPublicAssistantText(from: json),
-               assistantMessages.last?.1 != assistantText {
-                assistantMessages.append((index, assistantText))
+        tailData.withUnsafeBytes { raw in
+            guard let base = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
+            let total = raw.count
+            var lineStart = 0
+            while lineStart < total {
+                let lineEnd: Int
+                if let newline = memchr(base + lineStart, 0x0A, total - lineStart) {
+                    lineEnd = UnsafeRawPointer(base).distance(to: UnsafeRawPointer(newline))
+                } else {
+                    lineEnd = total
+                }
+                let length = lineEnd - lineStart
+                if length > 0 {
+                    processLine(base + lineStart, length)
+                }
+                lineStart = lineEnd + 1
             }
-
-            // response_item user entries often include injected system/tool
-            // context, so only use them when no cleaner event_msg was found.
-            if type == "response_item", userMessages.isEmpty,
-               let payload = json["payload"] as? [String: Any],
-               payload["type"] as? String == "message",
-               payload["role"] as? String == "user",
-               let content = payload["content"] as? [[String: Any]],
-               let text = content.first(where: { $0["type"] as? String == "input_text" })?["text"] as? String,
-               !text.isEmpty {
-                userMessages.append((index, text))
-            }
-            index += 1
         }
 
         var combined: [(Int, ChatMessage)] = []
@@ -996,7 +1315,12 @@ enum CodexDiscovery {
         }
         combined.sort { $0.0 < $1.0 }
         let recent = Array(combined.suffix(3).map { $0.1 })
+        let resolvedModel = turnModel ?? model
 
-        return (turnModel ?? model, recent)
+        CodexRolloutCache.shared.storeRecentTranscript(
+            CachedRecentTranscript(fingerprint: fp, model: resolvedModel, messages: recent),
+            for: path
+        )
+        return (resolvedModel, recent)
     }
 }

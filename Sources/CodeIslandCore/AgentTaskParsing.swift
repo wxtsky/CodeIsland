@@ -418,9 +418,10 @@ public enum AgentTaskTranscript {
 
     /// Read checklist events from the transcript bytes before `endOffset`
     /// (the size captured when the live tailer attached, so the two never
-    /// overlap). Only the last `maxBytes` are read, and rows larger than
-    /// `maxLineBytes` — giant tool results, never checklist calls — are
-    /// skipped unparsed. Blocking file I/O: call off the main actor.
+    /// overlap). Streams in bounded 64 KB chunks over at most the last
+    /// `maxBytes` so concurrent backfills never spike heap memory, and skips
+    /// rows larger than `maxLineBytes` unparsed. Blocking file I/O: call off
+    /// the main actor.
     public static func scanFile(
         atPath path: String,
         endOffset: UInt64,
@@ -430,12 +431,96 @@ public enum AgentTaskTranscript {
         guard endOffset > 0, let handle = FileHandle(forReadingAtPath: path) else { return nil }
         defer { try? handle.close() }
         let start = endOffset > maxBytes ? endOffset - maxBytes : 0
-        guard (try? handle.seek(toOffset: start)) != nil,
-              let data = try? handle.read(upToCount: Int(endOffset - start)) else { return nil }
-        return Backfill(
-            events: scan(data, startsAtLineBoundary: start == 0, maxLineBytes: maxLineBytes),
-            coversWholeFile: start == 0
-        )
+        guard (try? handle.seek(toOffset: start)) != nil else { return nil }
+
+        let chunkSize = 64 * 1024
+        var remaining = endOffset - start
+        var skipFirst = (start != 0)
+        var discardingOversizedLine = false
+        var pending = Data()
+        var events: [AgentTaskEvent] = []
+
+        while remaining > 0 {
+            let toRead = Int(min(remaining, UInt64(chunkSize)))
+            var chunkReadError = false
+            var reachedEOF = false
+
+            autoreleasepool {
+                let chunk: Data
+                do {
+                    guard let read = try handle.read(upToCount: toRead), !read.isEmpty else {
+                        reachedEOF = true
+                        return
+                    }
+                    chunk = read
+                } catch {
+                    chunkReadError = true
+                    return
+                }
+
+                remaining -= UInt64(chunk.count)
+                chunk.withUnsafeBytes { raw in
+                    guard let base = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
+                    let total = raw.count
+                    var lineStart = 0
+
+                    while lineStart < total {
+                        guard let newline = memchr(base + lineStart, 0x0A, total - lineStart) else {
+                            break
+                        }
+                        let lineEnd = UnsafeRawPointer(base).distance(to: UnsafeRawPointer(newline))
+                        let length = lineEnd - lineStart
+                        defer { lineStart = lineEnd + 1 }
+
+                        if skipFirst {
+                            skipFirst = false
+                            discardingOversizedLine = false
+                            if !pending.isEmpty { pending.removeAll(keepingCapacity: true) }
+                            continue
+                        }
+                        if discardingOversizedLine {
+                            discardingOversizedLine = false
+                            if !pending.isEmpty { pending.removeAll(keepingCapacity: true) }
+                            continue
+                        }
+
+                        if pending.isEmpty {
+                            if length > 0, length <= maxLineBytes {
+                                appendEvents(fromLine: base + lineStart, length: length, into: &events)
+                            }
+                        } else {
+                            if pending.count + length <= maxLineBytes {
+                                if length > 0 {
+                                    pending.append(base + lineStart, count: length)
+                                }
+                                pending.withUnsafeBytes { lineRaw in
+                                    guard let lineBase = lineRaw.baseAddress?.assumingMemoryBound(to: UInt8.self),
+                                          lineRaw.count > 0 else { return }
+                                    appendEvents(fromLine: lineBase, length: lineRaw.count, into: &events)
+                                }
+                            }
+                            pending.removeAll(keepingCapacity: true)
+                        }
+                    }
+
+                    // Retain only a bounded trailing fragment until the next chunk's newline.
+                    if lineStart < total, !skipFirst, !discardingOversizedLine {
+                        let tailLen = total - lineStart
+                        if pending.count + tailLen > maxLineBytes {
+                            pending.removeAll(keepingCapacity: false)
+                            discardingOversizedLine = true
+                        } else {
+                            pending.append(base + lineStart, count: tailLen)
+                        }
+                    }
+                }
+            }
+
+            if chunkReadError { return nil }
+            if reachedEOF { break }
+        }
+
+        return Backfill(events: events, coversWholeFile: start == 0)
     }
 
     /// Checklist events in a JSONL blob, in order. A leading partial row
@@ -456,14 +541,24 @@ public enum AgentTaskTranscript {
                     continue
                 }
                 let length = lineEnd - lineStart
-                guard length > 0, length <= maxLineBytes,
-                      mayCarryTaskEvent(base + lineStart, length: length) else { continue }
-                let lineData = Data(bytes: base + lineStart, count: length)
-                guard let json = (try? JSONSerialization.jsonObject(with: lineData)) as? [String: Any] else { continue }
-                events.append(contentsOf: self.events(fromLine: json))
+                guard length > 0, length <= maxLineBytes else { continue }
+                appendEvents(fromLine: base + lineStart, length: length, into: &events)
             }
         }
         return events
+    }
+
+    private static func appendEvents(
+        fromLine ptr: UnsafePointer<UInt8>,
+        length: Int,
+        into events: inout [AgentTaskEvent]
+    ) {
+        guard mayCarryTaskEvent(ptr, length: length) else { return }
+        autoreleasepool {
+            let lineData = Data(bytes: ptr, count: length)
+            guard let json = (try? JSONSerialization.jsonObject(with: lineData)) as? [String: Any] else { return }
+            events.append(contentsOf: self.events(fromLine: json))
+        }
     }
 
     /// Byte prefilter so the backfill decodes only rows that can matter. It

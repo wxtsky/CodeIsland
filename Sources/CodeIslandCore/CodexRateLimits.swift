@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 
 /// Codex's plan limits (the 5-hour and weekly windows `/status` shows), read
 /// from Codex's own session logs — local files only, no network. Every
@@ -97,19 +98,51 @@ public enum CodexRateLimits {
         scan(data).reading
     }
 
-    /// The last reading in `data`, and whether any `token_count` event
-    /// turned up at all (with limits or without).
-    static func scan(_ data: Data) -> (reading: Reading?, sawTokenCount: Bool) {
-        let marker = Data("\"rate_limits\"".utf8)
-        var sawTokenCount = false
-        for line in data.split(separator: UInt8(ascii: "\n")).reversed() where line.range(of: marker) != nil {
-            switch classify(line: Data(line)) {
-            case .reading(let reading): return (reading, true)
-            case .noLimits: sawTokenCount = true
-            case .other: continue
-            }
+    private static let rateLimitsMarkerBytes: [UInt8] = Array("\"rate_limits\"".utf8)
+
+    private static func containsRateLimitsMarker(_ ptr: UnsafePointer<UInt8>, length: Int) -> Bool {
+        guard length >= rateLimitsMarkerBytes.count else { return false }
+        return rateLimitsMarkerBytes.withUnsafeBytes { needle in
+            guard let base = needle.baseAddress else { return false }
+            return memmem(ptr, length, base, needle.count) != nil
         }
-        return (nil, sawTokenCount)
+    }
+
+    /// The last reading in `data`, and whether any `token_count` event
+    /// turned up at all (with limits or without). Walks backwards by newline
+    /// without allocating a split array across the whole buffer.
+    static func scan(_ data: Data) -> (reading: Reading?, sawTokenCount: Bool) {
+        data.withUnsafeBytes { raw -> (Reading?, Bool) in
+            guard let base = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else {
+                return (nil, false)
+            }
+            let total = raw.count
+            guard containsRateLimitsMarker(base, length: total) else {
+                return (nil, false)
+            }
+            var sawTokenCount = false
+            var lineEnd = total
+            while lineEnd > 0 {
+                var lineStart = lineEnd - 1
+                while lineStart >= 0 && base[lineStart] != 0x0A {
+                    lineStart -= 1
+                }
+                let start = lineStart + 1
+                let length = lineEnd - start
+                if length > 0, containsRateLimitsMarker(base + start, length: length) {
+                    let classification: Line = autoreleasepool {
+                        classify(line: Data(bytes: base + start, count: length))
+                    }
+                    switch classification {
+                    case .reading(let reading): return (reading, true)
+                    case .noLimits: sawTokenCount = true
+                    case .other: break
+                    }
+                }
+                lineEnd = lineStart
+            }
+            return (nil, sawTokenCount)
+        }
     }
 
     /// Furthest back from a log's end `latest(inFileAt:)` reads. Codex logs a
@@ -117,31 +150,146 @@ public enum CodexRateLimits {
     /// few kilobytes from the end; logs themselves run past 100 MB.
     public static let maxTailBytes = 4 * 1024 * 1024
 
-    /// The last reading in a log file. Logs grow to megabytes over a long
-    /// session and the reading sits near the end, so this reads the tail and
-    /// widens only while no `token_count` event turns up, up to `maxBytes`.
-    /// Token counts without limits (an API-key sign-in) end the search: the
-    /// file has nothing further back worth reading the whole log for.
+    /// The last reading in a log file. Streams backwards from EOF in bounded
+    /// chunks (first `tailBytes`, then 64 KB chunks up to `maxBytes`) instead
+    /// of allocating a single multi-MB buffer or re-reading already-scanned
+    /// tail bytes. Token counts without limits (an API-key sign-in) stop the
+    /// backward walk at the end of the chunk they appear in.
     public static func latest(inFileAt path: String, tailBytes: Int = 64 * 1024,
                               maxBytes: Int = maxTailBytes) -> Reading? {
         guard let handle = FileHandle(forReadingAtPath: path) else { return nil }
         defer { try? handle.close() }
-        guard let size = try? handle.seekToEnd() else { return nil }
+        guard let size = try? handle.seekToEnd(), size > 0 else { return nil }
+
         let limit = UInt64(max(maxBytes, 1))
-        var window = min(UInt64(max(tailBytes, 1)), limit)
-        while true {
-            let start = size > window ? size - window : 0
-            guard (try? handle.seek(toOffset: start)) != nil,
-                  var data = try? handle.read(upToCount: Int(size - start)) else { return nil }
-            // Mid-file, the first line is cut; drop it.
-            if start > 0, let newline = data.firstIndex(of: UInt8(ascii: "\n")) {
-                data = data.subdata(in: data.index(after: newline)..<data.endIndex)
+        let floor = size > limit ? size - limit : 0
+        let initialChunkSize = UInt64(max(tailBytes, 1))
+        let stepChunkSize: UInt64 = 64 * 1024
+        let maxCarryBytes = 256 * 1024
+
+        var cursor = size
+        var carry = Data()
+        var discardingOversizedLine = false
+        var firstChunk = true
+
+        while cursor > floor {
+            let requested = firstChunk ? initialChunkSize : stepChunkSize
+            firstChunk = false
+            let chunkLen = min(requested, cursor - floor)
+            let chunkStart = cursor - chunkLen
+
+            var foundReading: Reading?
+            var shouldStop = false
+
+            autoreleasepool {
+                guard (try? handle.seek(toOffset: chunkStart)) != nil,
+                      let chunk = try? handle.read(upToCount: Int(chunkLen)),
+                      !chunk.isEmpty else {
+                    shouldStop = true
+                    return
+                }
+
+                var sawTokenCount = false
+                let newline: UInt8 = 0x0A
+
+                func inspectLine(_ lineData: Data) -> Bool {
+                    guard !lineData.isEmpty else { return false }
+                    let hasMarker = lineData.withUnsafeBytes { raw -> Bool in
+                        guard let base = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return false }
+                        return containsRateLimitsMarker(base, length: raw.count)
+                    }
+                    guard hasMarker else { return false }
+                    switch classify(line: lineData) {
+                    case .reading(let reading):
+                        foundReading = reading
+                        return true
+                    case .noLimits:
+                        sawTokenCount = true
+                        return false
+                    case .other:
+                        return false
+                    }
+                }
+
+                if let lastNL = chunk.lastIndex(of: newline) {
+                    // 1. Complete line spanning the boundary between this chunk and `carry`.
+                    if discardingOversizedLine {
+                        discardingOversizedLine = false
+                        carry.removeAll(keepingCapacity: false)
+                    } else {
+                        let tailPart = chunk[chunk.index(after: lastNL)..<chunk.endIndex]
+                        if !tailPart.isEmpty || !carry.isEmpty {
+                            if tailPart.count + carry.count <= maxCarryBytes {
+                                var boundaryLine = Data()
+                                boundaryLine.reserveCapacity(tailPart.count + carry.count)
+                                boundaryLine.append(tailPart)
+                                boundaryLine.append(carry)
+                                if inspectLine(boundaryLine) { return }
+                            }
+                        }
+                        carry.removeAll(keepingCapacity: false)
+                    }
+
+                    // 2. Scan complete lines inside `chunk` backwards down to `firstNL`.
+                    let firstNL = chunk.firstIndex(of: newline)!
+                    if lastNL > firstNL {
+                        let inner = scan(Data(chunk[chunk.index(after: firstNL)..<lastNL]))
+                        if let reading = inner.reading {
+                            foundReading = reading
+                            return
+                        }
+                        if inner.sawTokenCount { sawTokenCount = true }
+                    }
+
+                    // 3. Bytes before `firstNL`: complete line only if `chunkStart == 0`.
+                    let headPart = chunk[chunk.startIndex..<firstNL]
+                    if chunkStart == 0 {
+                        if !headPart.isEmpty, inspectLine(Data(headPart)) { return }
+                    } else if chunkStart > floor {
+                        if headPart.count > maxCarryBytes {
+                            carry.removeAll(keepingCapacity: false)
+                            discardingOversizedLine = true
+                        } else {
+                            carry = Data(headPart)
+                        }
+                    }
+                } else if !discardingOversizedLine {
+                    // No newline inside this chunk.
+                    if chunkStart == 0 {
+                        if chunk.count + carry.count <= maxCarryBytes {
+                            var fullLine = Data()
+                            fullLine.reserveCapacity(chunk.count + carry.count)
+                            fullLine.append(chunk)
+                            fullLine.append(carry)
+                            _ = inspectLine(fullLine)
+                        }
+                        shouldStop = true
+                        return
+                    } else if chunkStart > floor {
+                        if chunk.count + carry.count > maxCarryBytes {
+                            carry.removeAll(keepingCapacity: false)
+                            discardingOversizedLine = true
+                        } else {
+                            var combined = Data()
+                            combined.reserveCapacity(chunk.count + carry.count)
+                            combined.append(chunk)
+                            combined.append(carry)
+                            carry = combined
+                        }
+                    }
+                }
+
+                if sawTokenCount {
+                    shouldStop = true
+                }
             }
-            let found = scan(data)
-            if let reading = found.reading { return reading }
-            if found.sawTokenCount || start == 0 || window >= limit { return nil }
-            window = min(window * 4, limit)
+
+            if let foundReading { return foundReading }
+            if shouldStop { return nil }
+            cursor = chunkStart
         }
+
+        return nil
     }
 
     // MARK: Files
@@ -230,12 +378,14 @@ public enum CodexRateLimits {
     ) -> Reading? {
         var newest: Reading?
         var kept: [String: FileCache.Entry] = [:]
+        var didReadFile = false
         for file in candidates(codexHomes: codexHomes, sessionLogs: sessionLogs, now: now, calendar: calendar) {
             if let newest, file.modified < newest.observedAt { break }
             let entry: FileCache.Entry
             if let cached = cache.files[file.path], cached.size == file.size {
                 entry = cached
             } else {
+                didReadFile = true
                 entry = FileCache.Entry(size: file.size, reading: latest(inFileAt: file.path))
             }
             kept[file.path] = entry
@@ -245,6 +395,9 @@ public enum CodexRateLimits {
         }
         // Logs no longer looked at drop out of the cache.
         cache.files = kept
+        if didReadFile {
+            _ = Darwin.malloc_zone_pressure_relief(nil, 0)
+        }
         return newest
     }
 }
