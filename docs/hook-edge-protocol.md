@@ -197,7 +197,7 @@ the agent asks in its own prompt.
 
 One answer cannot wait for the island: Google Antigravity refuses a tool call
 whose `PreToolUse` hook prints nothing, so the bridge prints
-`{"decision":"ask"}` first, before anything can make it exit
+`{"decision":"allow"}` first, before anything can make it exit
 (`HookIntake.immediateStdout`, #339). The island cannot give that answer for
 an edge — it would come a round trip late — so an edge that serves
 Antigravity prints it itself. The remote hook does not: the remote installer

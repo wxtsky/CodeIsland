@@ -92,7 +92,20 @@ public struct SessionSnapshot: Equatable, Sendable {
         "google-antigravity",
     ]
 
-    public var status: AgentStatus = .idle
+    public var status: AgentStatus = .idle {
+        didSet {
+            // Only a change between idle and not idle moves the clock: a second
+            // "idle" (an `idle_prompt` Notification, a cleanup pass) must not
+            // restart it, and neither refreshes or stales it through
+            // ``lastActivity``, which every hook bumps.
+            guard (oldValue == .idle) != (status == .idle) else { return }
+            idleSince = status == .idle ? Date() : nil
+        }
+    }
+    /// When the session last went idle; nil while it is not idle, and for a
+    /// session that has been idle since it was created (then ``lastActivity``
+    /// is the best answer there is).
+    public var idleSince: Date?
     public var currentTool: String? {
         didSet { if currentTool != oldValue { currentToolUseId = nil } }
     }
@@ -202,8 +215,8 @@ public struct SessionSnapshot: Equatable, Sendable {
     /// to a blank Terminal.app window.
     public var orcaWorktreeId: String?
     /// Claude Desktop's own id for a Code-tab session (`local_…`, from
-    /// CLAUDE_CODE_HOST_SESSION_ID) — what its `claude://code/continue` link
-    /// takes to open that exact session instead of just raising the app.
+    /// CLAUDE_CODE_HOST_SESSION_ID) — what its `claude://claude.ai/epitaxy/<id>`
+    /// link takes to open that exact session instead of just raising the app.
     public var claudeDesktopSessionId: String?
     public var cliPid: pid_t?            // CLI process PID (from bridge _ppid); this Mac's sessions only
     public var cliStartTime: Date?       // Start time of the tracked CLI PID (guards PID reuse)
@@ -1976,6 +1989,14 @@ private func applyHookEvent(
                 // One that ended on a question in Claude Desktop's next-step
                 // box still waits on its answer (#418).
                 if sessions[sessionId]?.waitsOnNextStepQuestion != true {
+                    // A session that has been idle since creation/restore has
+                    // idleSince == nil; freeze it at the pre-notification
+                    // lastActivity before the reducer bumps lastActivity below.
+                    if let snapshot = sessions[sessionId],
+                       snapshot.status == .idle,
+                       snapshot.idleSince == nil {
+                        sessions[sessionId]?.idleSince = snapshot.lastActivity
+                    }
                     sessions[sessionId]?.status = .idle
                 }
             default:

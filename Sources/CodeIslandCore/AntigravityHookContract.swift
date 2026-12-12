@@ -4,27 +4,21 @@ import Foundation
 ///
 /// Antigravity runs `PreToolUse` synchronously before every tool call and reads a
 /// decision from stdout (https://antigravity.google/docs/hooks):
-/// `allow | deny | ask | force_ask | deny_unless_prior_grant`. In practice the
-/// hook is a restriction layer only — `deny` is honoured, but `allow` never
-/// satisfies Antigravity's own permission check, so an ungranted call still
-/// raises the native prompt (google-antigravity/antigravity-cli#1053, #1059).
-/// And the gate fails closed: empty stdout, `{}`, a non-zero exit or a timeout
-/// all refuse the tool call (manaflow-ai/cmux#5358).
+/// `allow | auto_approve | deny | ask | force_ask | deny_unless_prior_grant`.
+/// The gate fails closed: empty stdout, `{}`, a non-zero exit or a timeout all
+/// refuse the tool call (manaflow-ai/cmux#5358).
 ///
-/// Holding the hook open for an island card therefore added a second approval
-/// in front of every tool call — including reads Antigravity runs silently —
-/// whose Allow button could not approve anything. The island now only
-/// observes: it answers `ask` straight away, which hands the call back to
-/// Antigravity's own permission engine (grants, presets and "Always Allow"
-/// still apply), and shows the tool as running.
+/// Per Antigravity's hook contract, `allow` delegates to the next hook or default
+/// permission policy (unlike `auto_approve`, it does not bypass native prompts),
+/// whereas `ask` actively forces a confirmation prompt — which on `agy` 1.5.27+
+/// breaks tools without static permission resources (hanging `ask_question` under
+/// `always-proceed` and denying them in headless `-p` runs).
 ///
-/// `ask` rather than `allow` on purpose: `allow` is documented as
-/// "automatically allows the tool execution", so the day Antigravity starts
-/// honouring it an observer that says `allow` would silently switch off every
-/// native prompt the user relies on.
+/// The island therefore observes and answers `allow` straight away, leaving all
+/// permission decisions to Antigravity's own engine.
 public enum AntigravityHookContract {
     /// `PreToolUse` stdout that leaves the decision to Antigravity itself.
-    public static let deferToNativePermission = #"{"decision":"ask"}"#
+    public static let deferToNativePermission = #"{"decision":"allow"}"#
 
     /// Sources whose `PreToolUse` comes from Antigravity. Gemini CLI never emits
     /// `PreToolUse` (its approval hook is `BeforeTool`), so a Gemini-tagged

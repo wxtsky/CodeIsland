@@ -1,8 +1,8 @@
 import XCTest
 @testable import CodeIslandCore
 
-/// #339 — Antigravity's PreToolUse gate fails closed and ignores `allow`, so the
-/// island answers every Antigravity PreToolUse with `ask` and never holds it.
+/// #339 — Antigravity's PreToolUse gate fails closed and `allow` delegates to
+/// Antigravity's default permission policy without bypassing native prompts.
 final class AntigravityHookContractTests: XCTestCase {
     func testAntigravityPreToolUseDefersToNativePermissionWithADocumentedDecision() throws {
         let stdout = try XCTUnwrap(
@@ -12,16 +12,16 @@ final class AntigravityHookContractTests: XCTestCase {
             JSONSerialization.jsonObject(with: Data(stdout.utf8)) as? [String: Any]
         )
         // Exactly one field, camelCase, from the documented vocabulary
-        // (allow | deny | ask | force_ask | deny_unless_prior_grant).
+        // (allow | auto_approve | deny | ask | force_ask | deny_unless_prior_grant).
         XCTAssertEqual(object.count, 1)
-        XCTAssertEqual(object["decision"] as? String, "ask")
+        XCTAssertEqual(object["decision"] as? String, "allow")
     }
 
     func testAliasesOfAgyGetTheSameAnswer() {
         for source in ["agy", "antigravity-cli", "Google-Antigravity"] {
             XCTAssertEqual(
                 AntigravityHookContract.hookStdout(source: source, eventName: "PreToolUse"),
-                #"{"decision":"ask"}"#,
+                #"{"decision":"allow"}"#,
                 source
             )
         }

@@ -239,7 +239,11 @@ extension AppState {
     func applyCoworkUpdate(_ update: CoworkSessionWatcher.SessionUpdate, isLaunch: Bool = false) {
         let key = Self.coworkSessionKey(update.sessionId)
         let metadata = update.metadata
-        guard CoworkSessionPolicy.isTrackable(metadata),
+        let cwdExcluded = metadata.hostCwd.map {
+            HookServer.cwdMatchesAnyPattern($0, patternsCSV: SettingsManager.shared.excludedHookCwdSubstrings)
+        } ?? false
+        guard !cwdExcluded,
+              CoworkSessionPolicy.isTrackable(metadata),
               !CoworkSessionPolicy.isShadowedByHookSession(
                 cliSessionId: metadata.cliSessionId,
                 existingSessionKeys: Set(sessions.keys)

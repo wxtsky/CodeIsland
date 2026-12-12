@@ -3853,6 +3853,7 @@ final class AppState {
 
     func restoreSessions() {
         let persisted = SessionPersistence.load()
+        let excludedCwds = SettingsManager.shared.excludedHookCwdSubstrings
         let cutoff = Date().addingTimeInterval(-30 * 60) // 30 minutes
         // Two saved keys can now resolve to the same Desktop card. Prefer the
         // latest snapshot regardless of their order in the persisted file.
@@ -3871,6 +3872,7 @@ final class AppState {
             if restoredSessionId != p.sessionId {
                 log.debug("Restoring legacy Codex Desktop card under its canonical key")
             }
+            if let cwd = p.cwd, HookServer.cwdMatchesAnyPattern(cwd, patternsCSV: excludedCwds) { continue }
             var snapshot = SessionSnapshot(startTime: p.startTime)
             snapshot.cwd = p.cwd
             snapshot.source = source
@@ -3912,6 +3914,7 @@ final class AppState {
             snapshot.hooksFromAppServerDaemon = p.hooksFromAppServerDaemon ?? false
             snapshot.parentSessionId = p.parentSessionId
             snapshot.lastActivity = p.lastActivity
+            snapshot.idleSince = p.idleSince ?? p.lastActivity
             snapshot.transcriptPath = p.transcriptPath
             snapshot.recap = p.recap
             snapshot.reasoningEffort = p.reasoningEffort
@@ -4076,7 +4079,9 @@ final class AppState {
     /// Merge discovered sessions into current state (skip already-known ones)
     func integrateDiscovered(_ discovered: [DiscoveredSession]) {
         var didMutate = false
+        let excludedCwds = SettingsManager.shared.excludedHookCwdSubstrings
         for info in discovered {
+            if HookServer.cwdMatchesAnyPattern(info.cwd, patternsCSV: excludedCwds) { continue }
             guard shouldAdmitRemovedSession(
                 info.sessionId,
                 evidence: info.status.map { $0 == .idle ? .passive : .activeWork } ?? .passive,

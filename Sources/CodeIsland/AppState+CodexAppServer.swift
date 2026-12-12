@@ -506,6 +506,10 @@ extension AppState {
     private func applyCodexThreadStartedNotification(params: [String: AnyCodableLike]) {
         guard let thread = params["thread"]?.asObject else { return }
         guard let threadId = thread["id"]?.asString else { return }
+        if let cwd = thread["cwd"]?.asString, !cwd.isEmpty,
+           HookServer.cwdMatchesAnyPattern(cwd, patternsCSV: SettingsManager.shared.excludedHookCwdSubstrings) {
+            return
+        }
         let sessionId = AppState.codexAppSessionPrefix + threadId
         guard shouldAdmitRemovedSession(sessionId, evidence: .activeWork) else { return }
         closedCodexAppThreads.removeValue(forKey: threadId)

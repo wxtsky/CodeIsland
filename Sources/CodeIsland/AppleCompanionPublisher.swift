@@ -30,12 +30,12 @@ final class AppleCompanionPublisher: NSObject, ObservableObject {
 
     private weak var appState: AppState?
     private let peerID: MCPeerID
-    private lazy var session = MCSession(peer: peerID, securityIdentity: nil, encryptionPreference: .required)
-    private lazy var advertiser = MCNearbyServiceAdvertiser(
-        peer: peerID,
-        discoveryInfo: ["protocol": "1"],
-        serviceType: Self.serviceType
-    )
+    /// Built only once iPhone Buddy is turned on, as the Bluetooth peripheral
+    /// is, and released when it is turned off: a live MCSession keeps three
+    /// threads of its own polling their sockets, peer or no peer, and Buddy
+    /// is off by default.
+    private var session: MCSession?
+    private var advertiser: MCNearbyServiceAdvertiser?
     private var heartbeatTimer: Timer?
     private var sequence: UInt64 = 0
     private let bluetooth = AppleCompanionBluetoothPeripheral()
@@ -52,14 +52,40 @@ final class AppleCompanionPublisher: NSObject, ObservableObject {
         return decoder
     }()
 
-    private override init() {
+    override init() {
         let hostName = Host.current().localizedName ?? "Mac"
         let displayName = "CodeIsland \(hostName)"
         self.peerID = MCPeerID(displayName: String(displayName.prefix(63)))
         super.init()
-        self.session.delegate = self
-        self.advertiser.delegate = self
     }
+
+    @discardableResult
+    func startTransport() -> (session: MCSession, advertiser: MCNearbyServiceAdvertiser) {
+        if let session, let advertiser { return (session, advertiser) }
+        let session = MCSession(peer: peerID, securityIdentity: nil, encryptionPreference: .required)
+        let advertiser = MCNearbyServiceAdvertiser(
+            peer: peerID,
+            discoveryInfo: ["protocol": "1"],
+            serviceType: Self.serviceType
+        )
+        session.delegate = self
+        advertiser.delegate = self
+        self.session = session
+        self.advertiser = advertiser
+        return (session, advertiser)
+    }
+
+    func stopTransport() {
+        advertiser?.delegate = nil
+        advertiser?.stopAdvertisingPeer()
+        session?.delegate = nil
+        session?.disconnect()
+        advertiser = nil
+        session = nil
+    }
+
+    /// Internal so tests can check that a disabled Buddy holds no session.
+    var hasMultipeerTransport: Bool { session != nil || advertiser != nil }
 
     func attach(_ appState: AppState) {
         self.appState = appState
@@ -71,16 +97,15 @@ final class AppleCompanionPublisher: NSObject, ObservableObject {
         heartbeatTimer = nil
 
         guard enabled else {
-            advertiser.stopAdvertisingPeer()
+            stopTransport()
             bluetooth.configure(enabled: false)
             advertising = false
             connectedPeerNames = []
-            session.disconnect()
             return
         }
 
         lastError = nil
-        advertiser.startAdvertisingPeer()
+        startTransport().advertiser.startAdvertisingPeer()
         bluetooth.configure(enabled: true)
         advertising = true
         heartbeatTimer = Timer.scheduledTimer(withTimeInterval: max(1.0, heartbeatSeconds), repeats: true) { [weak self] _ in
@@ -97,10 +122,9 @@ final class AppleCompanionPublisher: NSObject, ObservableObject {
 
     func reconnect() {
         guard enabled else { return }
-        advertiser.stopAdvertisingPeer()
-        session.disconnect()
+        stopTransport()
         connectedPeerNames = []
-        advertiser.startAdvertisingPeer()
+        startTransport().advertiser.startAdvertisingPeer()
         advertising = true
         bluetooth.configure(enabled: true)
         flush(reason: "reconnect")
@@ -113,11 +137,11 @@ final class AppleCompanionPublisher: NSObject, ObservableObject {
 
         bluetooth.publish(payload)
 
-        guard !session.connectedPeers.isEmpty else { return }
+        guard let session, !session.connectedPeers.isEmpty else { return }
         do {
             let data = try encoder.encode(payload)
             try session.send(data, toPeers: session.connectedPeers, with: .reliable)
-            Self.log.debug("push(\(reason)): seq=\(payload.sequence) source=\(payload.source) status=\(payload.status.rawValue) peers=\(self.session.connectedPeers.count)")
+            Self.log.debug("push(\(reason)): seq=\(payload.sequence) source=\(payload.source) status=\(payload.status.rawValue) peers=\(session.connectedPeers.count)")
         } catch {
             lastError = error.localizedDescription
             Self.log.error("push failed: \(error.localizedDescription)")
@@ -150,7 +174,7 @@ final class AppleCompanionPublisher: NSObject, ObservableObject {
     }
 
     private func refreshConnectedPeers() {
-        connectedPeerNames = session.connectedPeers.map(\.displayName).sorted()
+        connectedPeerNames = session?.connectedPeers.map(\.displayName).sorted() ?? []
     }
 }
 
@@ -162,17 +186,18 @@ extension AppleCompanionPublisher: MCNearbyServiceAdvertiserDelegate {
         invitationHandler: @escaping (Bool, MCSession?) -> Void
     ) {
         Task { @MainActor in
-            guard self.enabled else {
+            guard self.enabled, self.advertiser === advertiser, let session = self.session else {
                 invitationHandler(false, nil)
                 return
             }
             Self.log.info("accepted invitation from \(peerID.displayName)")
-            invitationHandler(true, self.session)
+            invitationHandler(true, session)
         }
     }
 
     nonisolated func advertiser(_ advertiser: MCNearbyServiceAdvertiser, didNotStartAdvertisingPeer error: Error) {
         Task { @MainActor in
+            guard self.enabled, self.advertiser === advertiser else { return }
             self.advertising = false
             self.lastError = error.localizedDescription
             Self.log.error("advertising failed: \(error.localizedDescription)")
@@ -183,6 +208,7 @@ extension AppleCompanionPublisher: MCNearbyServiceAdvertiserDelegate {
 extension AppleCompanionPublisher: MCSessionDelegate {
     nonisolated func session(_ session: MCSession, peer peerID: MCPeerID, didChange state: MCSessionState) {
         Task { @MainActor in
+            guard self.enabled, self.session === session else { return }
             self.refreshConnectedPeers()
             if state == .connected {
                 self.flush(reason: "peer-connected")
@@ -192,6 +218,7 @@ extension AppleCompanionPublisher: MCSessionDelegate {
 
     nonisolated func session(_ session: MCSession, didReceive data: Data, fromPeer peerID: MCPeerID) {
         Task { @MainActor in
+            guard self.enabled, self.session === session else { return }
             do {
                 let command = try self.decoder.decode(AppleCompanionCommandPayload.self, from: data)
                 self.handleCommand(command)
