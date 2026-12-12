@@ -186,6 +186,46 @@ final class GoogleAntigravitySupportTests: XCTestCase {
         )
     }
 
+    func testPreInvocationRejectsJSONBooleanFalseAndSupportsAliases() throws {
+        // JSONSerialization decodes `false` as __NSCFBoolean which bridges to Int(0);
+        // it must never be mistaken for invocationNum == 0.
+        let boolPayload = try XCTUnwrap(
+            JSONSerialization.jsonObject(
+                with: Data(#"{"hookEventName":"PreInvocation","conversationId":"c1","invocationNum":false}"#.utf8)
+            ) as? [String: Any]
+        )
+        let facts = HookIntake.Facts(sourceTag: "google-antigravity")
+        XCTAssertNil(HookIntake(stdin: boolPayload, facts: facts))
+
+        let aliasFacts = HookIntake.Facts(sourceTag: "agy")
+        let aliasIntake = try XCTUnwrap(HookIntake(stdin: [
+            "hookEventName": "PreInvocation",
+            "conversationId": "c2",
+            "invocationNum": 0,
+            "modelName": "gemini-2.5-pro",
+        ], facts: aliasFacts))
+        XCTAssertEqual(aliasIntake.normalizedEventName, "UserPromptSubmit")
+        XCTAssertEqual(aliasIntake.payload["_source"] as? String, "google-antigravity")
+        XCTAssertEqual(aliasIntake.payload["model"] as? String, "gemini-2.5-pro")
+    }
+
+    func testRemoteAntigravityTranscriptTildeIsNotExpandedAgainstLocalHome() throws {
+        let remoteFacts = HookIntake.Facts(
+            sourceTag: "google-antigravity",
+            expandingTildeInPath: { $0.replacingOccurrences(of: "~/", with: "/local-home/") },
+            remoteHost: HookIntake.EdgeHost(id: "devbox", name: "devbox")
+        )
+        let intake = try XCTUnwrap(HookIntake(stdin: [
+            "hookEventName": "PreToolUse",
+            "conversationId": "remote-turn",
+            "transcriptPath": "~/.gemini/antigravity/brain/remote-turn/.system_generated/logs/transcript.jsonl",
+        ], facts: remoteFacts))
+        XCTAssertEqual(
+            intake.payload["transcript_path"] as? String,
+            "~/.gemini/antigravity/brain/remote-turn/.system_generated/logs/transcript.jsonl"
+        )
+    }
+
     /// A config written before #297 (Stop wrapped in a `hooks` array) must read
     /// as "needs repair" so verifyAndRepair rewrites it — `containsOurHook`
     /// accepts both shapes, so without the shape check it looked healthy forever.

@@ -888,9 +888,9 @@ struct ConfigInstaller {
             // PreInvocation covers turns that reply without calling a tool.
             // Timeout is in SECONDS (docs default 30).
             // PreToolUse no longer waits on an island card — the bridge answers
-            // `ask` at once (#339) — and a hook Antigravity has to kill counts
-            // as a denial, so it keeps the documented default rather than a
-            // day-long ceiling nothing should ever reach.
+            // `allow` at once (delegating to Antigravity's own policy, #442) — and
+            // a hook Antigravity has to kill counts as a denial, so it keeps the
+            // documented default rather than a day-long ceiling nothing should ever reach.
             return [
                 ("PreInvocation", 5, false),
                 ("PreToolUse", 30, false),

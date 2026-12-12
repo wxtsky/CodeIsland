@@ -513,12 +513,12 @@ public struct HookIntake {
         if let source = effectiveSource {
             json["_source"] = source
         }
-        if effectiveSource == "google-antigravity" {
+        if SessionSnapshot.normalizedSupportedSource(effectiveSource) == "google-antigravity" {
             let model = Self.nonEmptyString(json["model"]) ?? Self.nonEmptyString(json["modelName"])
             if json["hook_event_name"] as? String == "PreInvocation" {
                 // Subsequent model calls in the turn must neither chime again
                 // nor clear the current tool from the card.
-                guard json["invocationNum"] as? Int == 0,
+                guard Self.nonBooleanInt(json["invocationNum"]) == 0,
                       let sessionId = Self.nonEmptyString(json["session_id"]) else { return nil }
                 let cwd = Self.nonEmptyString(json["cwd"])
                 json = ["hook_event_name": "UserPromptSubmit", "_source": "google-antigravity", "session_id": sessionId]
@@ -956,5 +956,14 @@ public struct HookIntake {
         guard let raw = value as? String else { return nil }
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
+    }
+
+    /// Reads a JSON integer without accepting `NSNumber`-bridged booleans
+    /// (`JSONSerialization` decodes `false` as `__NSCFBoolean`, which casts to `Int(0)`).
+    static func nonBooleanInt(_ value: Any?) -> Int? {
+        guard let number = value as? NSNumber,
+              CFGetTypeID(number) != CFBooleanGetTypeID(),
+              number.doubleValue == Double(number.intValue) else { return nil }
+        return number.intValue
     }
 }

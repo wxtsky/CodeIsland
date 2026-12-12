@@ -268,8 +268,13 @@ let stdinObject = HookIntake.stdinObject(input, sourceTag: sourceTag)
 // of the event (Hermes's copy of the conversation) stays out of it even then.
 // Antigravity's model-start hook reports the prompt, but the island needs
 // only its session and status. The forwarded payload is logged below.
-let isAntigravityModelStart = sourceTag == "google-antigravity"
-    && (eventTag == "PreInvocation" || stdinObject?["hookEventName"] as? String == "PreInvocation")
+let antigravityRawEvent = eventTag
+    ?? (stdinObject?["hookEventName"] as? String)
+    ?? (stdinObject?["hook_event_name"] as? String)
+    ?? (stdinObject?["eventName"] as? String)
+    ?? (stdinObject?["event"] as? String)
+let isAntigravityModelStart = SessionSnapshot.normalizedSupportedSource(sourceTag) == "google-antigravity"
+    && antigravityRawEvent == "PreInvocation"
 if bridgeLog.logsPayloads && !isAntigravityModelStart {
     if HookIntake.dropsPartsOfStdin(sourceTag: sourceTag),
        let stdinObject,
@@ -318,7 +323,9 @@ let facts = HookIntake.Facts(
 )
 
 guard var intake = HookIntake(stdin: stdinObject, facts: facts) else {
-    bridgeLog.note("no session_id, dropping: source=\(BridgeLog.field(sourceTag ?? "-")) keys=\(BridgeLog.keyList(Array(stdinObject.keys)))")
+    if !isAntigravityModelStart {
+        bridgeLog.note("no session_id, dropping: source=\(BridgeLog.field(sourceTag ?? "-")) keys=\(BridgeLog.keyList(Array(stdinObject.keys)))")
+    }
     exit(0)
 }
 if intake.sessionIdIsFallback {

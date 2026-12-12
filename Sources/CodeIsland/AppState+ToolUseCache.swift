@@ -71,7 +71,7 @@ extension AppState {
     ///   OpenCode's plugin sends OpenCode no reply, which keeps its own prompt.
     /// - Nothing of Cursor's, Copilot's or Antigravity's is ever held: the
     ///   bridge prints nothing to a Cursor hook, Copilot sends no permission
-    ///   request, and Antigravity's `PreToolUse` is answered `ask` at the edge.
+    ///   request, and Antigravity's `PreToolUse` is answered `allow` at the edge.
     nonisolated static let noDecisionAnswer = Data("{}".utf8)
 
     /// "Allow" this one call, and nothing more. Codex's PermissionRequest
