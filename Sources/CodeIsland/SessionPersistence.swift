@@ -75,6 +75,10 @@ struct PersistedSession: Codable {
     /// still not sent to the daemon's tmux pane. nil = false, as in older
     /// files.
     var hooksFromAppServerDaemon: Bool? = nil
+    /// When the session last went idle (`SessionSnapshot.idleSince`), so an
+    /// auto-hide idle timeout survives a relaunch. nil in older files (restore
+    /// falls back to `lastActivity`).
+    var idleSince: Date? = nil
 }
 
 enum SessionPersistence {
@@ -188,7 +192,8 @@ enum SessionPersistence {
                 hermesChatElsewhere: s.hermesChatElsewhere ? true : nil,
                 parentSessionId: s.parentSessionId,
                 cliInAppTerminal: s.cliInAppTerminal ? true : nil,
-                hooksFromAppServerDaemon: s.hooksFromAppServerDaemon ? true : nil
+                hooksFromAppServerDaemon: s.hooksFromAppServerDaemon ? true : nil,
+                idleSince: s.idleSince
             )
         }
         do {

@@ -415,4 +415,34 @@ final class SessionPersistenceTests: XCTestCase {
         XCTAssertEqual(restored["short"]?.lastUserPrompt, "fix the build")
         XCTAssertEqual(restored["short"]?.lastAssistantMessage, "Done.")
     }
+
+    @MainActor
+    func testRestorePreservesIdleSinceAcrossRelaunch() throws {
+        defer { SessionPersistence.clear() }
+        let wentIdle = Date(timeIntervalSince1970: floor(Date().addingTimeInterval(-8 * 60).timeIntervalSince1970))
+        let activity = Date(timeIntervalSince1970: floor(Date().addingTimeInterval(-2 * 60).timeIntervalSince1970))
+
+        var saved = SessionSnapshot(startTime: wentIdle.addingTimeInterval(-600))
+        saved.source = "claude"
+        saved.cwd = "/tmp/project"
+        saved.lastUserPrompt = "check"
+        saved.lastActivity = activity
+        saved.idleSince = wentIdle
+        SessionPersistence.save(["restored-idle": saved])
+
+        let state = AppState()
+        state.restoreSessions()
+        let restored = try XCTUnwrap(state.sessions["restored-idle"])
+        XCTAssertEqual(restored.idleSince, wentIdle)
+
+        // A subsequent idle_prompt must not postpone the restored idle clock.
+        let idlePrompt = try XCTUnwrap(HookEvent(json: [
+            "hook_event_name": "Notification",
+            "notification_type": "idle_prompt",
+            "session_id": "restored-idle",
+            "_source": "claude",
+        ]))
+        state.handleEvent(idlePrompt)
+        XCTAssertEqual(state.sessions["restored-idle"]?.idleSince, wentIdle)
+    }
 }
