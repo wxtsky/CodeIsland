@@ -202,8 +202,8 @@ public struct SessionSnapshot: Equatable, Sendable {
     /// to a blank Terminal.app window.
     public var orcaWorktreeId: String?
     /// Claude Desktop's own id for a Code-tab session (`local_…`, from
-    /// CLAUDE_CODE_HOST_SESSION_ID) — what its `claude://code/continue` link
-    /// takes to open that exact session instead of just raising the app.
+    /// CLAUDE_CODE_HOST_SESSION_ID) — what its `claude://claude.ai/epitaxy/<id>`
+    /// link takes to open that exact session instead of just raising the app.
     public var claudeDesktopSessionId: String?
     public var cliPid: pid_t?            // CLI process PID (from bridge _ppid); this Mac's sessions only
     public var cliStartTime: Date?       // Start time of the tracked CLI PID (guards PID reuse)
