@@ -356,6 +356,14 @@ extension AppState {
         var snapshot = sessions[sessionId] ?? SessionSnapshot(startTime: Date())
         snapshot.providerSessionId = daemonSessionId
         AppState.applyAiWorkSessionMetadata(&snapshot, data: frame.dataObject)
+        if let cwd = snapshot.cwd,
+           HookServer.cwdMatchesAnyPattern(cwd, patternsCSV: SettingsManager.shared.excludedHookCwdSubstrings) {
+            if sessions[sessionId] != nil {
+                removeSession(sessionId)
+                forgetAiWorkHydrateState(daemonSessionId)
+            }
+            return
+        }
         // After metadata: identity depends on the client_type it may carry.
         AppState.applyAiWorkAppIdentity(&snapshot)
 
@@ -765,6 +773,12 @@ extension AppState {
             entry: entry,
             preserveLiveStatus: true
         )
+        if let cwd = snapshot.cwd,
+           HookServer.cwdMatchesAnyPattern(cwd, patternsCSV: SettingsManager.shared.excludedHookCwdSubstrings) {
+            if sessions[key] != nil { removeSession(key) }
+            forgetAiWorkHydrateState(daemonSessionId)
+            return
+        }
         guard ConfigInstaller.isEnabled(source: snapshot.source) else {
             if sessions[key] != nil { removeSession(key) }
             forgetAiWorkHydrateState(daemonSessionId)

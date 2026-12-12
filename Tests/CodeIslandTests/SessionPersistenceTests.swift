@@ -21,10 +21,13 @@ final class SessionPersistenceTests: XCTestCase {
         }
         let discovery = AppState()
         discovery.integrateDiscovered([
-            discovered("hidden", cwd: excluded), discovered("visible", cwd: allowed),
+            discovered("hidden", cwd: excluded),
+            discovered("visible", cwd: allowed),
+            discovered("empty-cwd", cwd: ""),
         ])
         XCTAssertNil(discovery.sessions["hidden"])
         XCTAssertNotNil(discovery.sessions["visible"])
+        XCTAssertNotNil(discovery.sessions["empty-cwd"], "an empty cwd must not match exclusion patterns")
 
         var worker = SessionSnapshot()
         worker.source = "grok"
@@ -32,12 +35,23 @@ final class SessionPersistenceTests: XCTestCase {
         worker.lastUserPrompt = "Example prompt"
         var project = worker
         project.cwd = allowed
-        SessionPersistence.save(["hidden": worker, "visible": project])
+        var noCwd = worker
+        noCwd.cwd = nil
+        var emptyCwd = worker
+        emptyCwd.cwd = ""
+        SessionPersistence.save([
+            "hidden": worker,
+            "visible": project,
+            "no-cwd": noCwd,
+            "empty-cwd": emptyCwd,
+        ])
 
         let restoration = AppState()
         restoration.restoreSessions()
         XCTAssertNil(restoration.sessions["hidden"])
         XCTAssertNotNil(restoration.sessions["visible"])
+        XCTAssertNotNil(restoration.sessions["no-cwd"])
+        XCTAssertNotNil(restoration.sessions["empty-cwd"])
     }
 
     /// A Gemini Desktop card has no process and no prompt, which restore
