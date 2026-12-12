@@ -3,6 +3,57 @@ import XCTest
 import CodeIslandCore
 
 final class SessionPersistenceTests: XCTestCase {
+    @MainActor
+    func testWorkingDirectoryExclusionAppliesToDiscoveryAndRestore() {
+        let settings = SettingsManager.shared
+        let previous = settings.excludedHookCwdSubstrings
+        settings.excludedHookCwdSubstrings = " , /workers/ , "
+        defer {
+            settings.excludedHookCwdSubstrings = previous
+            SessionPersistence.clear()
+        }
+
+        let excluded = "/tmp/example/workers/task"
+        let allowed = "/tmp/example"
+        func discovered(_ id: String, cwd: String) -> DiscoveredSession {
+            DiscoveredSession(sessionId: id, cwd: cwd, tty: nil, model: nil,
+                              pid: nil, modifiedAt: Date(), recentMessages: [], source: "grok")
+        }
+        let discovery = AppState()
+        discovery.integrateDiscovered([
+            discovered("hidden", cwd: excluded),
+            discovered("visible", cwd: allowed),
+            discovered("empty-cwd", cwd: ""),
+        ])
+        XCTAssertNil(discovery.sessions["hidden"])
+        XCTAssertNotNil(discovery.sessions["visible"])
+        XCTAssertNotNil(discovery.sessions["empty-cwd"], "an empty cwd must not match exclusion patterns")
+
+        var worker = SessionSnapshot()
+        worker.source = "grok"
+        worker.cwd = excluded
+        worker.lastUserPrompt = "Example prompt"
+        var project = worker
+        project.cwd = allowed
+        var noCwd = worker
+        noCwd.cwd = nil
+        var emptyCwd = worker
+        emptyCwd.cwd = ""
+        SessionPersistence.save([
+            "hidden": worker,
+            "visible": project,
+            "no-cwd": noCwd,
+            "empty-cwd": emptyCwd,
+        ])
+
+        let restoration = AppState()
+        restoration.restoreSessions()
+        XCTAssertNil(restoration.sessions["hidden"])
+        XCTAssertNotNil(restoration.sessions["visible"])
+        XCTAssertNotNil(restoration.sessions["no-cwd"])
+        XCTAssertNotNil(restoration.sessions["empty-cwd"])
+    }
+
     /// A Gemini Desktop card has no process and no prompt, which restore
     /// otherwise takes for a finished card with nothing to show.
     @MainActor

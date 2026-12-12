@@ -208,8 +208,8 @@ final class L10n: ObservableObject {
         "auto_approve_ExitPlanMode": "Exit plan mode and request approval",
 
         // Excluded hook cwd
-        "excluded_hook_cwd_title": "Ignore Hooks From Paths",
-        "excluded_hook_cwd_desc": "Comma-separated substrings. Any hook event whose working directory contains one of them is silently dropped — useful for filtering out background plugins like claude-mem. Example: .claude-mem,.cache/agents",
+        "excluded_hook_cwd_title": "Ignore Sessions From Paths",
+        "excluded_hook_cwd_desc": "Enter comma-separated path fragments. CodeIsland skips matching hooks and does not discover or restore local sessions in matching working directories. Example: .claude-mem,.cache/agents",
         "excluded_hook_cwd_placeholder": "e.g. .claude-mem,.cache/agents",
         "extra_config_dirs_title": "Additional Config Directories",
         "extra_config_dirs_desc": "Run Claude Code, Codex or Grok with more than one config directory — e.g. one per account via CLAUDE_CONFIG_DIR, CODEX_HOME or GROK_HOME? Add each extra directory here. CodeIsland installs its hooks there, finds the sessions and transcripts in it, and counts its Claude token usage. Those sessions show up as ordinary Claude / Codex / Grok sessions.",
@@ -857,8 +857,8 @@ final class L10n: ObservableObject {
         "auto_approve_ExitPlanMode": "Planmodus verlassen und Genehmigung anfordern",
 
         // Excluded hook cwd
-        "excluded_hook_cwd_title": "Hooks aus Pfaden ignorieren",
-        "excluded_hook_cwd_desc": "Kommagetrennte Teilstrings. Hook-Ereignisse, deren Arbeitsverzeichnis einen davon enthält, werden still verworfen - nützlich zum Filtern von Hintergrund-Plugins wie claude-mem. Beispiel: .claude-mem,.cache/agents",
+        "excluded_hook_cwd_title": "Sitzungen aus Pfaden ignorieren",
+        "excluded_hook_cwd_desc": "Kommagetrennte Pfadfragmente. CodeIsland ignoriert passende Hooks und erkennt oder lädt keine lokalen Sitzungen in passenden Arbeitsverzeichnissen. Beispiel: .claude-mem,.cache/agents",
         "excluded_hook_cwd_placeholder": "z. B. .claude-mem,.cache/agents",
         "extra_config_dirs_title": "Weitere Konfigurationsordner",
         "extra_config_dirs_desc": "Du nutzt Claude Code, Codex oder Grok mit mehreren Konfigurationsordnern – etwa einem pro Konto über CLAUDE_CONFIG_DIR, CODEX_HOME oder GROK_HOME? Füge jeden weiteren Ordner hier hinzu. CodeIsland installiert dort seine Hooks, findet die Sitzungen und Transkripte darin und zählt die Claude-Token-Nutzung mit. Diese Sitzungen erscheinen wie gewohnte Claude-/Codex-/Grok-Sitzungen.",
@@ -1506,8 +1506,8 @@ final class L10n: ObservableObject {
         "auto_approve_ExitPlanMode": "退出计划模式并请求审批",
 
         // Excluded hook cwd
-        "excluded_hook_cwd_title": "忽略指定路径的 Hook",
-        "excluded_hook_cwd_desc": "用逗号分隔的子串。任何 hook 事件的工作目录如果包含其中之一就会被静默丢弃 —— 适合过滤 claude-mem 等后台插件。示例：.claude-mem,.cache/agents",
+        "excluded_hook_cwd_title": "忽略指定路径的会话",
+        "excluded_hook_cwd_desc": "输入用逗号分隔的路径片段。CodeIsland 会忽略匹配的 Hook，也不会发现或恢复工作目录匹配的本地会话。示例：.claude-mem,.cache/agents",
         "excluded_hook_cwd_placeholder": "例如 .claude-mem,.cache/agents",
         "extra_config_dirs_title": "额外的配置目录",
         "extra_config_dirs_desc": "用多个配置目录运行 Claude Code、Codex 或 Grok（比如通过 CLAUDE_CONFIG_DIR、CODEX_HOME、GROK_HOME 为每个账号各用一个）？把每个额外目录加到这里。CodeIsland 会在其中安装 hooks，发现其中的会话并读取 transcript，并把它的 Claude 用量计入统计。这些会话会像普通的 Claude / Codex / Grok 会话一样显示。",
@@ -2155,8 +2155,8 @@ final class L10n: ObservableObject {
         "auto_approve_ExitPlanMode": "退出計畫模式並請求審核",
 
         // Excluded hook cwd
-        "excluded_hook_cwd_title": "忽略指定路徑的 Hook",
-        "excluded_hook_cwd_desc": "以逗號分隔的子字串。任何 hook 事件的工作目錄如果包含其中之一就會被靜默丟棄 —— 適合過濾 claude-mem 等背景外掛。範例：.claude-mem,.cache/agents",
+        "excluded_hook_cwd_title": "忽略指定路徑的工作階段",
+        "excluded_hook_cwd_desc": "輸入以逗號分隔的路徑片段。CodeIsland 會忽略符合的 Hook，也不會探索或還原工作目錄符合的本機工作階段。範例：.claude-mem,.cache/agents",
         "excluded_hook_cwd_placeholder": "例如 .claude-mem,.cache/agents",
         "extra_config_dirs_title": "額外的設定目錄",
         "extra_config_dirs_desc": "用多個設定目錄執行 Claude Code、Codex 或 Grok（例如透過 CLAUDE_CONFIG_DIR、CODEX_HOME、GROK_HOME 為每個帳號各用一個）？把每個額外目錄加到這裡。CodeIsland 會在其中安裝 hooks，找出其中的工作階段並讀取 transcript，並把它的 Claude 用量計入統計。這些工作階段會像一般的 Claude / Codex / Grok 工作階段一樣顯示。",
@@ -2804,8 +2804,8 @@ final class L10n: ObservableObject {
         "auto_approve_ExitPlanMode": "プランモードを終了して承認を要求",
 
         // Excluded hook cwd
-        "excluded_hook_cwd_title": "指定パスの Hook を無視",
-        "excluded_hook_cwd_desc": "カンマ区切りの部分文字列。作業ディレクトリにいずれかを含む hook イベントは静かに破棄されます。claude-mem 等のバックグラウンドプラグイン除外に便利です。例：.claude-mem,.cache/agents",
+        "excluded_hook_cwd_title": "指定パスのセッションを無視",
+        "excluded_hook_cwd_desc": "パスの一部をカンマ区切りで入力します。一致する Hook は無視され、作業ディレクトリが一致するローカルセッションは検出・復元されません。例: .claude-mem,.cache/agents",
         "excluded_hook_cwd_placeholder": "例: .claude-mem,.cache/agents",
         "extra_config_dirs_title": "追加の設定ディレクトリ",
         "extra_config_dirs_desc": "Claude Code、Codex、Grok を複数の設定ディレクトリで使っていますか（例: CLAUDE_CONFIG_DIR、CODEX_HOME、GROK_HOME でアカウントごとに分ける）？追加のディレクトリをここに登録してください。CodeIsland はそこにフックをインストールし、中のセッションとトランスクリプトを検出し、Claude のトークン使用量も集計します。これらのセッションは通常の Claude / Codex / Grok セッションとして表示されます。",
@@ -3453,8 +3453,8 @@ final class L10n: ObservableObject {
         "auto_approve_ExitPlanMode": "계획 모드 종료 및 승인 요청",
 
         // Excluded hook cwd
-        "excluded_hook_cwd_title": "지정 경로의 Hook 무시",
-        "excluded_hook_cwd_desc": "쉼표로 구분된 부분 문자열. 작업 디렉터리에 하나라도 포함된 hook 이벤트는 조용히 폐기됩니다. claude-mem 같은 백그라운드 플러그인 필터링에 유용합니다. 예: .claude-mem,.cache/agents",
+        "excluded_hook_cwd_title": "지정 경로의 세션 무시",
+        "excluded_hook_cwd_desc": "쉼표로 구분된 경로 조각을 입력하세요. 일치하는 Hook을 무시하고 작업 디렉터리가 일치하는 로컬 세션을 검색하거나 복원하지 않습니다. 예: .claude-mem,.cache/agents",
         "excluded_hook_cwd_placeholder": "예: .claude-mem,.cache/agents",
         "extra_config_dirs_title": "추가 설정 디렉터리",
         "extra_config_dirs_desc": "Claude Code, Codex 또는 Grok을 여러 설정 디렉터리로 쓰시나요(예: CLAUDE_CONFIG_DIR, CODEX_HOME, GROK_HOME으로 계정마다 하나씩)? 추가 디렉터리를 여기에 등록하세요. CodeIsland가 그곳에 훅을 설치하고, 그 안의 세션과 트랜스크립트를 찾고, Claude 토큰 사용량도 함께 집계합니다. 이 세션들은 일반 Claude / Codex / Grok 세션으로 표시됩니다.",
@@ -4102,8 +4102,8 @@ final class L10n: ObservableObject {
         "auto_approve_ExitPlanMode": "Plan modundan çık ve onay iste",
 
         // Excluded hook cwd
-        "excluded_hook_cwd_title": "Belirli Yolların Hook'larını Yoksay",
-        "excluded_hook_cwd_desc": "Virgülle ayrılmış alt dizeler. Çalışma dizini bunlardan birini içeren hook olayları sessizce yok sayılır — claude-mem gibi arka plan eklentilerini filtrelemek için kullanışlı. Örn: .claude-mem,.cache/agents",
+        "excluded_hook_cwd_title": "Belirli Yollardaki Oturumları Yoksay",
+        "excluded_hook_cwd_desc": "Yol parçalarını virgülle ayırın. CodeIsland eşleşen hook olaylarını yok sayar ve çalışma dizini eşleşen yerel oturumları bulmaz veya geri yüklemez. Örnek: .claude-mem,.cache/agents",
         "excluded_hook_cwd_placeholder": "örn. .claude-mem,.cache/agents",
         "extra_config_dirs_title": "Ek Yapılandırma Klasörleri",
         "extra_config_dirs_desc": "Claude Code, Codex veya Grok'u birden fazla yapılandırma klasörüyle mi kullanıyorsunuz — örneğin CLAUDE_CONFIG_DIR, CODEX_HOME ya da GROK_HOME ile her hesap için bir tane? Her ek klasörü buraya ekleyin. CodeIsland kancalarını oraya kurar, içindeki oturumları ve dökümleri bulur ve Claude token kullanımını da sayar. Bu oturumlar normal Claude / Codex / Grok oturumları olarak görünür.",
