@@ -436,6 +436,8 @@ private struct BehaviorPage: View {
 
     @AppStorage(SettingsKey.hideInFullscreen) private var hideInFullscreen = SettingsDefaults.hideInFullscreen
     @AppStorage(SettingsKey.hideWhenNoSession) private var hideWhenNoSession = SettingsDefaults.hideWhenNoSession
+    @AppStorage(SettingsKey.autoHideScope) private var autoHideScope = SettingsDefaults.autoHideScope
+    @AppStorage(SettingsKey.autoHideIdleMinutes) private var autoHideIdleMinutes = SettingsDefaults.autoHideIdleMinutes
     @AppStorage(SettingsKey.smartSuppress) private var smartSuppress = SettingsDefaults.smartSuppress
     @AppStorage(SettingsKey.permissionOnlyMode) private var permissionOnlyMode = SettingsDefaults.permissionOnlyMode
     @AppStorage(SettingsKey.collapseOnMouseLeave) private var collapseOnMouseLeave = SettingsDefaults.collapseOnMouseLeave
@@ -500,6 +502,33 @@ private struct BehaviorPage: View {
                     isOn: $hideWhenNoSession,
                     animation: .hideNoSession
                 )
+                if hideWhenNoSession {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Picker(l10n["auto_hide_scope"], selection: $autoHideScope) {
+                            Text(l10n["auto_hide_scope_active"]).tag(AutoHideScope.activeOnly.rawValue)
+                            Text(l10n["auto_hide_scope_any"]).tag(AutoHideScope.anySession.rawValue)
+                        }
+                        Text(l10n[AutoHideScope(stored: autoHideScope) == .anySession
+                                  ? "auto_hide_scope_any_desc" : "auto_hide_scope_active_desc"])
+                            .font(.system(size: 11))
+                            .foregroundStyle(.tertiary)
+                    }
+                    if AutoHideScope(stored: autoHideScope) == .anySession {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Picker(l10n["auto_hide_idle_timeout"], selection: $autoHideIdleMinutes) {
+                                ForEach(IslandAutoHidePolicy.idleTimeoutChoices, id: \.self) { minutes in
+                                    Text(minutes == 0
+                                         ? l10n["auto_hide_idle_never"]
+                                         : String(format: l10n["auto_hide_idle_after_minutes"], minutes))
+                                        .tag(minutes)
+                                }
+                            }
+                            Text(l10n["auto_hide_idle_timeout_desc"])
+                                .font(.system(size: 11))
+                                .foregroundStyle(.tertiary)
+                        }
+                    }
+                }
                 BehaviorToggleRow(
                     title: l10n["smart_suppress"],
                     desc: l10n["smart_suppress_desc"],

@@ -145,6 +145,11 @@ enum SessionDiscovery {
     }
 
     static func findDiscoveredSessions() -> [DiscoveredSession] {
+        // One read of each process for all the scanners below.
+        ProcessTable.withScanCache { findDiscoveredSessionsUncached() }
+    }
+
+    private static func findDiscoveredSessionsUncached() -> [DiscoveredSession] {
         let candidatePids = ProcessTable.allProcessIds()
         var discovered: [DiscoveredSession] = []
         if ConfigInstaller.isEnabled(source: "claude") {

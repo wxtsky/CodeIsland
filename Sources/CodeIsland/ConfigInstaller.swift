@@ -886,14 +886,14 @@ struct ConfigInstaller {
             return []
         case .antigravityNamed:
             // Antigravity hooks.json uses Claude-style PascalCase event names.
-            // We install the three actionable events for status.
-            // PreInvocation/PostInvocation are pass-through with no internal
-            // meaning, so they're omitted. Timeout is in SECONDS (docs default 30).
+            // PreInvocation covers turns that reply without calling a tool.
+            // Timeout is in SECONDS (docs default 30).
             // PreToolUse no longer waits on an island card — the bridge answers
-            // `ask` at once (#339) — and a hook Antigravity has to kill counts
-            // as a denial, so it keeps the documented default rather than a
-            // day-long ceiling nothing should ever reach.
+            // `allow` at once (delegating to Antigravity's own policy, #442) — and
+            // a hook Antigravity has to kill counts as a denial, so it keeps the
+            // documented default rather than a day-long ceiling nothing should ever reach.
             return [
+                ("PreInvocation", 5, false),
                 ("PreToolUse", 30, false),
                 ("PostToolUse", 5, false),
                 ("Stop", 5, false),
@@ -4460,7 +4460,7 @@ struct ConfigInstaller {
 
     /// Current OpenCode plugin version — bump when codeisland-opencode.js changes
     /// (the MiMo Code copy is the same file, so it follows this too).
-    private static let opencodePluginVersion = "v12"
+    private static let opencodePluginVersion = "v13"
 
     private static func isOpencodePluginInstalled(fm: FileManager) -> Bool {
         guard fm.fileExists(atPath: opencodePluginPath) else { return false }

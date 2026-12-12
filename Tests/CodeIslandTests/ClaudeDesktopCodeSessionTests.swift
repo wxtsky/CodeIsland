@@ -3,8 +3,8 @@ import XCTest
 import CodeIslandCore
 
 /// A Claude Code session run from Claude Desktop's Code tab jumps to that exact
-/// session through `claude://code/continue?session=<local_…>`. The hook's
-/// session_id is the CLI's id, which that link refuses; Claude Desktop's own id
+/// session through `claude://claude.ai/epitaxy/<local_…>`. The hook's
+/// session_id is the CLI's id, which names no session there; Claude Desktop's own id
 /// arrives from CLAUDE_CODE_HOST_SESSION_ID via the bridge.
 final class ClaudeDesktopCodeSessionTests: XCTestCase {
     private let hostId = "local_835c10bc-3a81-46b9-80c3-b5356e034bd6"
@@ -33,7 +33,7 @@ final class ClaudeDesktopCodeSessionTests: XCTestCase {
     func testDeepLinkOpensThatSession() {
         XCTAssertEqual(
             ClaudeDesktopCodeSession.deepLinkURL(hostSessionId: hostId)?.absoluteString,
-            "claude://code/continue?session=\(hostId)"
+            "claude://claude.ai/epitaxy/\(hostId)"
         )
     }
 

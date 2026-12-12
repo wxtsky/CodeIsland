@@ -126,6 +126,8 @@ struct DiagnosticsExporter {
             "settings": [
                 "hideInFullscreen": UserDefaults.standard.bool(forKey: SettingsKey.hideInFullscreen),
                 "hideWhenNoSession": UserDefaults.standard.bool(forKey: SettingsKey.hideWhenNoSession),
+                "autoHideScope": UserDefaults.standard.string(forKey: SettingsKey.autoHideScope) ?? SettingsDefaults.autoHideScope,
+                "autoHideIdleMinutes": UserDefaults.standard.integer(forKey: SettingsKey.autoHideIdleMinutes),
                 "collapseOnMouseLeave": UserDefaults.standard.bool(forKey: SettingsKey.collapseOnMouseLeave),
                 "smartSuppress": UserDefaults.standard.bool(forKey: SettingsKey.smartSuppress),
                 "permissionOnlyMode": UserDefaults.standard.bool(forKey: SettingsKey.permissionOnlyMode),

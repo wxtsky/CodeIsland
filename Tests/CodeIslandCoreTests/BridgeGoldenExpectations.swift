@@ -211,17 +211,17 @@ enum BridgeGoldenExpectations {
         ),
         #"gemini-pretooluse-is-antigravity"#: .init(
             forwarded: #"{"_ppid":"$PID0","_source":"gemini","conversationId":"agy-conv-0","cwd":"$ROOT/work","hook_event_name":"PreToolUse","session_id":"agy-conv-0","stepIdx":2,"toolCall":{"args":{"AbsolutePath":"/Users/golden/project/a.txt"},"name":"view_file"}}"#,
-            stdout: #"{"decision":"ask"}"#,
+            stdout: #"{"decision":"allow"}"#,
             status: 0
         ),
         #"agy-pretooluse"#: .init(
             forwarded: #"{"_ppid":"$PID0","_source":"google-antigravity","conversationId":"agy-conv-1","cwd":"$ROOT/work","hook_event_name":"PreToolUse","session_id":"agy-conv-1","stepIdx":1,"toolCall":{"args":{"CommandLine":"npm test"},"name":"run_command"},"transcript_path":"/Users/golden/.gemini/antigravity/brain/agy-conv-1/transcript.jsonl","transcriptPath":"/Users/golden/.gemini/antigravity/brain/agy-conv-1/transcript.jsonl"}"#,
-            stdout: #"{"decision":"ask"}"#,
+            stdout: #"{"decision":"allow"}"#,
             status: 0
         ),
         #"agy-event-on-stdin"#: .init(
             forwarded: #"{"_ppid":"$PID0","_source":"google-antigravity","conversationId":"agy-conv-2","cwd":"$ROOT/work","hook_event_name":"PreToolUse","session_id":"agy-conv-2","toolCall":{"args":{"CommandLine":"ls"},"name":"run_command"}}"#,
-            stdout: #"{"decision":"ask"}"#,
+            stdout: #"{"decision":"allow"}"#,
             status: 0
         ),
         #"agy-permission-always"#: .init(
@@ -236,12 +236,12 @@ enum BridgeGoldenExpectations {
         ),
         #"agy-pretooluse-skip"#: .init(
             forwarded: nil,
-            stdout: #"{"decision":"ask"}"#,
+            stdout: #"{"decision":"allow"}"#,
             status: 0
         ),
         #"agy-pretooluse-island-not-running"#: .init(
             forwarded: nil,
-            stdout: #"{"decision":"ask"}"#,
+            stdout: #"{"decision":"allow"}"#,
             status: 0
         ),
         #"copilot-pretooluse-fallback-session"#: .init(
