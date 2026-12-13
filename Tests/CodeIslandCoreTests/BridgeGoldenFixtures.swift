@@ -461,9 +461,12 @@ enum BridgeGoldenFixtures {
             stdin: #"{"hookEventName":"SessionStart","sessionId":"grok-sess-3","cwd":"/Users/golden/project"}"#
         ),
         Fixture(
+            // The imported Stop is a duplicate only when Grok's own hook is
+            // installed. Keep this independent of the developer's home folder.
             name: "grok-runs-imported-claude-hook",
-            environment: ["GROK_SESSION_ID": "grok-sess-4", "GROK_HOOK_EVENT": "Stop"],
-            stdin: #"{"hook_event_name":"Stop","session_id":"grok-sess-4","cwd":"/Users/golden/project"}"#
+            environment: ["GROK_SESSION_ID": "grok-sess-4", "GROK_HOOK_EVENT": "Stop", "GROK_HOME": "$ROOT/grokhome"],
+            stdin: #"{"hook_event_name":"Stop","session_id":"grok-sess-4","cwd":"/Users/golden/project"}"#,
+            files: ["grokhome/hooks/codeisland.json": #"{"command":"codeisland-bridge --source grok"}"#]
         ),
         Fixture(
             name: "zcode-tool",
