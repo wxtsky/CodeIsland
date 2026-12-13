@@ -324,7 +324,7 @@ extension AppState {
                 questionStateChanged = true
             }
             if application == .markedWaiting(fresh: true) {
-                attend(.requestRaisedElsewhere, sessionId: delta.sessionId)
+                attend(.requestRaisedElsewhere(.question), sessionId: delta.sessionId)
             }
         }
 

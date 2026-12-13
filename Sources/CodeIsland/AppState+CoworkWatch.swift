@@ -315,7 +315,8 @@ extension AppState {
             // Display-only wait, like Cursor's in-IDE question (#265): the sound
             // and the waiting status say Cowork is blocked; nothing is queued,
             // since the answer can only be given in Claude Desktop.
-            attend(.requestRaisedElsewhere, sessionId: key)
+            let kind: FollowUpReminderKind = snapshot.status == .waitingQuestion ? .question : .approval
+            attend(.requestRaisedElsewhere(kind), sessionId: key)
         } else if update.promptsStarted > 0 {
             let isFreshSession = isNew && metadata.createdAt.map { Date().timeIntervalSince($0) < 120 } == true
             attend(.turnStarted(newSession: isFreshSession), sessionId: key)

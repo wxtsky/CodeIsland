@@ -440,6 +440,7 @@ private struct BehaviorPage: View {
     @AppStorage(SettingsKey.autoHideIdleMinutes) private var autoHideIdleMinutes = SettingsDefaults.autoHideIdleMinutes
     @AppStorage(SettingsKey.smartSuppress) private var smartSuppress = SettingsDefaults.smartSuppress
     @AppStorage(SettingsKey.permissionOnlyMode) private var permissionOnlyMode = SettingsDefaults.permissionOnlyMode
+    @AppStorage(SettingsKey.observerOnlyMode) private var observerOnlyMode = SettingsDefaults.observerOnlyMode
     @AppStorage(SettingsKey.collapseOnMouseLeave) private var collapseOnMouseLeave = SettingsDefaults.collapseOnMouseLeave
     @AppStorage(SettingsKey.autoCollapseAfterSessionJump) private var autoCollapseAfterSessionJump = SettingsDefaults.autoCollapseAfterSessionJump
     @AppStorage(SettingsKey.autoExpandOnPermission) private var autoExpandOnPermission = SettingsDefaults.autoExpandOnPermission
@@ -553,6 +554,15 @@ private struct BehaviorPage: View {
                     isOn: $permissionOnlyMode,
                     animation: .smartSuppress
                 )
+                BehaviorToggleRow(
+                    title: l10n["observer_only_mode"],
+                    desc: l10n["observer_only_mode_desc"],
+                    isOn: $observerOnlyMode,
+                    animation: .smartSuppress
+                )
+                .onChange(of: observerOnlyMode) { _, _ in
+                    appState?.observerOnlyModeChanged()
+                }
                 BehaviorToggleRow(
                     title: l10n["collapse_on_mouse_leave"],
                     desc: l10n["collapse_on_mouse_leave_desc"],
@@ -677,6 +687,13 @@ private struct BehaviorPage: View {
                 Text(l10n["auto_approve_tools_desc"])
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                if observerOnlyMode {
+                    // The island approves nothing in Observer Only Mode:
+                    // these rules wait, as set, for it to be switched off.
+                    Text(l10n["observer_only_mode_paused_rules"])
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
                 ForEach(SettingsManager.allAutoApproveTools, id: \.name) { tool in
                     Toggle(isOn: autoApproveBinding(for: tool.name)) {
                         VStack(alignment: .leading, spacing: 1) {

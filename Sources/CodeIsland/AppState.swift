@@ -1800,6 +1800,21 @@ final class AppState {
         return defaults.bool(forKey: SettingsKey.permissionOnlyMode)
     }
 
+    /// Observer Only Mode: the island watches every agent and decides
+    /// nothing. An approval is never held, auto-approved or denied here: it
+    /// is answered at once with no decision (``noDecisionAnswer``, before any
+    /// auto-approve rule, HookServer), and the agent asks in its own prompt.
+    /// Questions stay the user's to answer on the island. Only a finished
+    /// turn and a question get the user's attention
+    /// (``AttentionPolicy/observerOnly(_:for:)``), through the user's own
+    /// sound, completion, push and reminder settings.
+    nonisolated static func observerOnlyMode(_ defaults: UserDefaults = .standard) -> Bool {
+        guard defaults.object(forKey: SettingsKey.observerOnlyMode) != nil else {
+            return SettingsDefaults.observerOnlyMode
+        }
+        return defaults.bool(forKey: SettingsKey.observerOnlyMode)
+    }
+
     /// Session of a queued question the island is not showing — what the
     /// collapsed bar's question badge advertises and a click opens.
     var hiddenPendingQuestionSessionId: String? {
@@ -2414,7 +2429,7 @@ final class AppState {
         if promptIsTheOnlySignal,
            displayOnlyWaitBefore != .approval,
            displayOnlyWaitKind(forSession: sessionId) == .approval {
-            attend(.requestRaisedElsewhere, sessionId: sessionId)
+            attend(.requestRaisedElsewhere(.approval), sessionId: sessionId)
         }
 
         scheduleSave()
@@ -3581,6 +3596,38 @@ final class AppState {
             item.continuation.resume(returning: Self.noDecisionAnswer)
             return true
         }
+    }
+
+    /// Observer Only Mode was switched on or off. On, the approvals the
+    /// island already holds go back to their agents undecided
+    /// (``noDecisionAnswer``), and each asks in its own prompt: none waits on
+    /// the island any longer. Questions stay queued. A session keeps waiting
+    /// on its approval, now a wait the island only shows, until its agent
+    /// moves on.
+    func observerOnlyModeChanged() {
+        defer { followUps.settingsChanged() }
+        guard Self.observerOnlyMode(), !permissionQueue.isEmpty else { return }
+        let released = permissionQueue
+        let sessionIds = Set(released.map { $0.event.sessionId ?? "default" })
+        var waitsBefore: [String: FollowUpReminderKind] = [:]
+        for sessionId in sessionIds {
+            waitsBefore[sessionId] = displayOnlyWaitKind(forSession: sessionId)
+        }
+        permissionQueue = []
+        for request in released {
+            log.notice("permission released, no decision reason=observerOnlyMode session=\(request.event.sessionId ?? "default", privacy: .public) toolUseId=\(request.toolUseId ?? "nil", privacy: .public) tool=\(request.event.toolName ?? "nil", privacy: .public)")
+            request.continuation.resume(returning: Self.noDecisionAnswer)
+        }
+        for sessionId in sessionIds {
+            dismissedPermissionSessionIds.remove(sessionId)
+            // A question the session still has queued is what it waits on now.
+            if questionQueue.contains(where: { ($0.event.sessionId ?? "default") == sessionId }) {
+                sessions[sessionId]?.status = .waitingQuestion
+            }
+            noteDisplayOnlyWait(sessionId: sessionId, was: waitsBefore[sessionId])
+        }
+        showNextPending()
+        refreshDerivedState()
     }
 
     /// Drains every pending request of one agent in a session, as if all its

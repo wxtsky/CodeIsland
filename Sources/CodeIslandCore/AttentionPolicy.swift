@@ -154,7 +154,43 @@ public enum AttentionPolicy {
         subject: AttentionSubject = AttentionSubject(),
         context: AttentionContext
     ) -> AttentionDecision {
-        settle(intents(for: moment, subject: subject), context: context)
+        let called = intents(for: moment, subject: subject)
+        return settle(context.observerOnly ? observerOnly(called, for: moment) : called, context: context)
+    }
+
+    // MARK: - Observer Only Mode
+
+    /// What Observer Only Mode keeps of what `moment` calls for: the end of
+    /// a turn of the conversation the user started, and a question only the
+    /// user can answer. Everything else is watched and left alone — a
+    /// session or prompt starting, tool steps, approvals (the island holds
+    /// none: each agent asks in its own prompt), a child's or a subagent's
+    /// turn, and the launch chime. What is kept still goes through the
+    /// user's own sound, completion, push and reminder settings.
+    public static func observerOnly(_ intents: AttentionIntents, for moment: AttentionMoment) -> AttentionIntents {
+        switch moment {
+        case .hookEvent(let facts):
+            // A turn that ended asking (Claude Desktop's next-step box) is a
+            // question; any other kept event ends the conversation's own turn.
+            guard facts.endedTurnAsking || (facts.endedTurn && !facts.subagentTurn) else {
+                return AttentionIntents()
+            }
+            return intents
+        case .questionQueued, .turnEnded:
+            return intents
+        case .requestRaisedElsewhere(let kind),
+             .displayOnlyWaitBegan(let kind, _),
+             .reminderDue(let kind, _):
+            return observerOnlyFollows(kind) ? intents : AttentionIntents()
+        case .approvalQueued, .turnStarted, .appLaunched:
+            return AttentionIntents()
+        }
+    }
+
+    /// Whether Observer Only Mode alerts, pushes or reminds about a wait of
+    /// `kind`: a question or a finished turn, never an approval.
+    public static func observerOnlyFollows(_ kind: FollowUpReminderKind) -> Bool {
+        kind != .approval
     }
 
     /// The sound a cue plays as the user set things up: the master switch and
@@ -296,7 +332,8 @@ public enum AttentionMoment: Equatable, Sendable {
     /// An agent got blocked on the user somewhere the island cannot answer
     /// for it (`DisplayOnlyWait`): Cursor's in-IDE question, a Claude Desktop
     /// permission card, an AiWork approval / plan confirmation / question.
-    case requestRaisedElsewhere
+    /// `kind`: what it waits on, an approval or a question.
+    case requestRaisedElsewhere(FollowUpReminderKind)
     /// A session began waiting display-only on `kind`. `announce`: a live
     /// wait from a source the island can never own (Cowork, Cursor's
     /// question, AiWork) rather than a launch rebuild, a backfill, or a
@@ -568,19 +605,24 @@ public struct AttentionContext {
     /// and the session's own terminal (or host app) is in front. Read only
     /// for a push, at most once.
     public var sessionInFront: () -> Bool
+    /// Observer Only Mode is on: ``AttentionPolicy/decide(_:subject:context:)``
+    /// keeps only what ``AttentionPolicy/observerOnly(_:for:)`` does.
+    public var observerOnly: Bool
 
     public init(
         sounds: SoundPreferences,
         soundHold: SoundHold,
         completionStyle: CompletionStyle,
         pushEnabled: Bool,
-        sessionInFront: @escaping () -> Bool
+        sessionInFront: @escaping () -> Bool,
+        observerOnly: Bool = false
     ) {
         self.sounds = sounds
         self.soundHold = soundHold
         self.completionStyle = completionStyle
         self.pushEnabled = pushEnabled
         self.sessionInFront = sessionInFront
+        self.observerOnly = observerOnly
     }
 }
 

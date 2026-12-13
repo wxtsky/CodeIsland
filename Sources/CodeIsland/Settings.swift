@@ -35,6 +35,7 @@ enum SettingsKey {
     static let autoHideIdleMinutes = "autoHideIdleMinutes" // 0 = until the session ends
     static let smartSuppress = "smartSuppress"
     static let permissionOnlyMode = "permissionOnlyMode"  // the island opens by itself only for a decision
+    static let observerOnlyMode = "observerOnlyMode"  // the island watches every agent and decides nothing
     static let collapseOnMouseLeave = "collapseOnMouseLeave"
     static let notchAnimationSpeed = "notchAnimationSpeed"
     static let autoCollapseAfterSessionJump = "autoCollapseAfterSessionJump"
@@ -194,6 +195,7 @@ struct SettingsDefaults {
     static let autoHideIdleMinutes = 0
     static let smartSuppress = true
     static let permissionOnlyMode = false
+    static let observerOnlyMode = false
     static let collapseOnMouseLeave = true
     static let notchAnimationSpeed = NotchAnimationSpeed.normal
     static let autoCollapseAfterSessionJump = false
@@ -312,6 +314,7 @@ class SettingsManager {
             SettingsKey.autoHideIdleMinutes: SettingsDefaults.autoHideIdleMinutes,
             SettingsKey.smartSuppress: SettingsDefaults.smartSuppress,
             SettingsKey.permissionOnlyMode: SettingsDefaults.permissionOnlyMode,
+            SettingsKey.observerOnlyMode: SettingsDefaults.observerOnlyMode,
             SettingsKey.collapseOnMouseLeave: SettingsDefaults.collapseOnMouseLeave,
             SettingsKey.notchAnimationSpeed: SettingsDefaults.notchAnimationSpeed,
             SettingsKey.autoCollapseAfterSessionJump: SettingsDefaults.autoCollapseAfterSessionJump,

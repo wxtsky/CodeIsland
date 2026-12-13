@@ -101,7 +101,8 @@ class SoundManager {
     }
 
     /// Play boot sound on app launch: the policy's `.appLaunched` moment,
-    /// settled like any other — master switch, its own switch, the hold.
+    /// settled like any other — master switch, its own switch, the hold,
+    /// and Observer Only Mode, which keeps it quiet.
     func playBoot() {
         let context = AttentionContext(
             sounds: preferences,
@@ -109,7 +110,8 @@ class SoundManager {
             // Only the sound settings matter for a launch.
             completionStyle: .off,
             pushEnabled: false,
-            sessionInFront: { false }
+            sessionInFront: { false },
+            observerOnly: AppState.observerOnlyMode()
         )
         guard let cue = AttentionPolicy.decide(.appLaunched, context: context).sound else { return }
         play(cue: cue)

@@ -423,8 +423,10 @@ extension AppState {
         switch name {
         case "stream.started":
             attend(.turnStarted(newSession: isNew), sessionId: sessionId)
-        case "stream.approval_required", "stream.plan_confirmation_required", "stream.question_required":
-            attend(.requestRaisedElsewhere, sessionId: sessionId)
+        case "stream.approval_required", "stream.plan_confirmation_required":
+            attend(.requestRaisedElsewhere(.approval), sessionId: sessionId)
+        case "stream.question_required":
+            attend(.requestRaisedElsewhere(.question), sessionId: sessionId)
         case "stream.completed":
             attend(.turnEnded(.completed, host: .aiwork), sessionId: sessionId)
         case "stream.failed":

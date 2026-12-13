@@ -32,7 +32,8 @@ extension AppState {
             sessionInFront: { [weak self] in
                 guard let self else { return false }
                 return self.isSmartSuppressed(sessionId: sessionId, isTerminalFrontmost: terminalFrontmost)
-            }
+            },
+            observerOnly: Self.observerOnlyMode()
         )
     }
 
