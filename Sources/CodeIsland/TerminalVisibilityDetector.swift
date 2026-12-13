@@ -552,13 +552,15 @@ struct TerminalVisibilityDetector {
     private static func isTmuxPaneActive(_ pane: String) -> Bool {
         guard let bin = findBinary("tmux") else { return false }
 
-        // Get the currently active pane
-        guard let data = runProcess(bin, args: ["display-message", "-p", "#{session_name}:#{window_index}.#{pane_index}"]),
+        // Get the currently active pane. Without `-u` two Chinese session
+        // names of one length would both read as underscores and match.
+        let utf8 = CodexTmuxRouting.utf8Output
+        guard let data = runProcess(bin, args: [utf8, "display-message", "-p", "#{session_name}:#{window_index}.#{pane_index}"]),
               let activePaneId = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
               !activePaneId.isEmpty else { return false }
 
         // The stored pane might be %N format; convert via list-panes
-        guard let listData = runProcess(bin, args: ["list-panes", "-a", "-F", "#{pane_id} #{session_name}:#{window_index}.#{pane_index}"]),
+        guard let listData = runProcess(bin, args: [utf8, "list-panes", "-a", "-F", "#{pane_id} #{session_name}:#{window_index}.#{pane_index}"]),
               let listStr = String(data: listData, encoding: .utf8) else { return pane == activePaneId }
 
         for line in listStr.split(separator: "\n") {

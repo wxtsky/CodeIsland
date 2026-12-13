@@ -46,6 +46,15 @@ enum CodexTmuxRouting {
         "#{pane_id}\t#{pane_pid}\t#{session_id}\t#{pane_current_command}\t#{pane_current_path}\t#{pane_title}"
     static let clientFormat = "#{client_tty}\t#{session_id}"
 
+    /// tmux's `-u`, ahead of every command whose answer is read. An app opened
+    /// from the Finder has no LANG, and tmux answers a client whose locale is
+    /// not UTF-8 with each tab, control and non-ASCII character as `_`: the
+    /// formats above would come back as one field, and a path or name in
+    /// Chinese as underscores.
+    static let utf8Output = "-u"
+    static let listPanesArgs = [utf8Output, "list-panes", "-a", "-F", paneFormat]
+    static let listClientsArgs = [utf8Output, "list-clients", "-F", clientFormat]
+
     /// The one place a session's tmux target is decided: for the jump
     /// (TerminalActivator) and for checking whether it landed or is in view
     /// (TerminalVisibilityDetector), so the two can't disagree. Only a Codex
@@ -61,8 +70,7 @@ enum CodexTmuxRouting {
     /// Read-only probe, also used by the integration tests. Never switches a pane.
     static func probe(session: SessionSnapshot, tmuxPath: String) -> Resolution {
         let env = session.tmuxEnv.map { ["TMUX": $0] }
-        guard let data = ProcessRunner.run(path: tmuxPath, args: ["list-panes", "-a", "-F", paneFormat],
-                                           env: env, timeout: 2),
+        guard let data = ProcessRunner.run(path: tmuxPath, args: listPanesArgs, env: env, timeout: 2),
               let output = String(data: data, encoding: .utf8) else { return .unverified }
         return resolve(session: session, panes: parsePanes(output), parentOf: { pid in
             processInfo(pid).map { pid_t($0.pbi_ppid) }
