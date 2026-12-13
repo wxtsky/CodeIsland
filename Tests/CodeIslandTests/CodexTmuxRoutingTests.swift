@@ -143,7 +143,14 @@ final class CodexTmuxRoutingTests: XCTestCase {
         // sessions, and the socket file tmux leaves behind is removed with it.
         let socket = FileManager.default.temporaryDirectory
             .appendingPathComponent("codeisland-routing-\(UUID().uuidString.prefix(8))").path
-        guard ProcessRunner.run(path: bin, args: ["-S", socket, "-f", "/dev/null", "new-session", "-d", "-s", "routing", "sleep 30"], timeout: 3) != nil else {
+        // A Chinese directory: tmux sends it as underscores to a client
+        // without a UTF-8 locale unless asked for UTF-8.
+        let directoryName = "路由-\(UUID().uuidString.prefix(8))"
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(directoryName).path
+        try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: directory) }
+        guard ProcessRunner.run(path: bin, args: ["-S", socket, "-f", "/dev/null", "new-session", "-d", "-s", "routing",
+                                                  "-c", directory, "sleep 30"], timeout: 3) != nil else {
             XCTFail("Could not start isolated tmux server")
             return
         }
@@ -151,8 +158,15 @@ final class CodexTmuxRoutingTests: XCTestCase {
             _ = ProcessRunner.run(path: bin, args: ["-S", socket, "kill-server"], timeout: 3)
             try? FileManager.default.removeItem(atPath: socket)
         }
+        // The app's own locale, as opened from the Finder: no UTF-8.
+        let listed = try XCTUnwrap(ProcessRunner.run(path: bin, args: ["-S", socket] + CodexTmuxRouting.listPanesArgs,
+                                                     env: ["LC_ALL": "C"], timeout: 3))
+        let panes = CodexTmuxRouting.parsePanes(try XCTUnwrap(String(data: listed, encoding: .utf8)))
+        XCTAssertEqual(panes.count, 1)
+        XCTAssertEqual(panes.first.map { ($0.cwd as NSString).lastPathComponent }, directoryName)
         let data = try XCTUnwrap(ProcessRunner.run(path: bin,
-            args: ["-S", socket, "display-message", "-p", "#{pane_pid}\t#{pane_id}\t#{session_id}"], timeout: 3))
+            args: ["-S", socket, CodexTmuxRouting.utf8Output, "display-message", "-p", "#{pane_pid}\t#{pane_id}\t#{session_id}"],
+            env: ["LC_ALL": "C"], timeout: 3))
         let fields = try XCTUnwrap(String(data: data, encoding: .utf8))
             .trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "\t")
         XCTAssertEqual(fields.count, 3)

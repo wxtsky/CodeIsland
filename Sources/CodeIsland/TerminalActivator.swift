@@ -645,7 +645,9 @@ struct TerminalActivator {
                 "#{session_name}",
             ]
             for fmt in formats {
-                if let data = runProcess(tmuxBin, args: ["display-message", "-p", "-t", pane, "-F", fmt], env: tmuxProcessEnv(tmuxEnv)),
+                // The window title shows a Chinese session name as it is.
+                let args = [CodexTmuxRouting.utf8Output, "display-message", "-p", "-t", pane, "-F", fmt]
+                if let data = runProcess(tmuxBin, args: args, env: tmuxProcessEnv(tmuxEnv)),
                    let result = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
                    !result.isEmpty {
                     if fmt.contains("window_index") {
@@ -1357,7 +1359,7 @@ struct TerminalActivator {
                 let env = tmuxProcessEnv(session.tmuxEnv)
                 switch CodexTmuxRouting.resolution(for: session, tmuxPath: bin) {
                 case .located(let pane):
-                    let clients = runProcess(bin, args: ["list-clients", "-F", CodexTmuxRouting.clientFormat], env: env)
+                    let clients = runProcess(bin, args: CodexTmuxRouting.listClientsArgs, env: env)
                         .flatMap { String(data: $0, encoding: .utf8) }
                         .map(CodexTmuxRouting.parseClients) ?? []
                     let client = CodexTmuxRouting.client(for: pane, clients: clients, preferred: session.tmuxClientTty)
