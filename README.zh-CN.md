@@ -153,6 +153,8 @@ Pi 上安装 `@juicesharp/rpiv-ask-user-question` 后，它的 `ask_user_questio
 
 **审批与提问：** hook 会等待决定的工具，都能直接在刘海上批准或回答——Claude Code、Codex、Gemini CLI、Qoder、Qwen Code、TRAE CLI 2.0、ZCode、OpenCode、MiMo Code / Xiaomi MiMo、Pi / Oh My Pi、DeepSeek Harness（需[按下面配置](#deepseek-harness)指向 CodeIsland）、Kiro CLI（V3，Kiro CLI 3.4 及以后）等；MiniMax Code 限 mcode 允许 hook 等待的 10 秒内。hook 无法回传决定的工具（Google Antigravity、AiWork）以只读方式显示，审批仍在它们自己的界面里完成。Copilot CLI 的权限提示（Copilot CLI 1.0.111 及以后）也会以只读方式显示在刘海上，需在终端里回答。
 
+在 **设置 → 行为** 中打开**仅观察模式**后，只有一轮任务结束或 Agent 需要你回答问题时，刘海才会提醒你。Bash 命令和 MCP 调用由各个工具按自己的权限规则处理。CodeIsland 会跳过审批卡片和自动放行规则。支持回传答案的工具仍可在刘海上直接作答。关闭此模式即可恢复原有审批设置。
+
 <details>
 <summary><b>各集成安装在哪里</b></summary>
 

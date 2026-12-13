@@ -276,12 +276,17 @@ final class AttentionPolicyTests: XCTestCase {
         ),
         IntentRow(
             rule: "a request raised where the island cannot answer it chimes",
-            moment: .requestRaisedElsewhere,
+            moment: .requestRaisedElsewhere(.approval),
+            expected: AttentionIntents(sound: "PermissionRequest")
+        ),
+        IntentRow(
+            rule: "a question raised where the island cannot answer it chimes",
+            moment: .requestRaisedElsewhere(.question),
             expected: AttentionIntents(sound: "PermissionRequest")
         ),
         IntentRow(
             rule: "a child's request raised elsewhere still chimes",
-            moment: .requestRaisedElsewhere,
+            moment: .requestRaisedElsewhere(.approval),
             subject: child,
             expected: AttentionIntents(sound: "PermissionRequest")
         ),
@@ -416,6 +421,7 @@ final class AttentionPolicyTests: XCTestCase {
         var completionStyle = CompletionStyle.expand
         var pushEnabled = true
         var sessionInFront = false
+        var observerOnly = false
 
         func make() -> AttentionContext {
             let quietHours = quietHours, sceneQuiet = sceneQuiet, sessionInFront = sessionInFront
@@ -424,7 +430,8 @@ final class AttentionPolicyTests: XCTestCase {
                 soundHold: SoundHold(quietHours: { quietHours }, muteWhenAway: muteWhenAway, sceneQuiet: { sceneQuiet }),
                 completionStyle: completionStyle,
                 pushEnabled: pushEnabled,
-                sessionInFront: { sessionInFront }
+                sessionInFront: { sessionInFront },
+                observerOnly: observerOnly
             )
         }
 
@@ -589,6 +596,92 @@ final class AttentionPolicyTests: XCTestCase {
             XCTAssertEqual(
                 AttentionPolicy.decide(row.moment, subject: row.subject, context: context),
                 AttentionPolicy.settle(row.expected, context: context),
+                row.rule
+            )
+        }
+    }
+
+    // MARK: - Observer Only Mode
+
+    private struct ObserverRow {
+        let rule: String
+        let moment: AttentionMoment
+        var subject = AttentionSubject()
+        /// Observer Only Mode keeps all the moment calls for, or none of it.
+        let kept: Bool
+    }
+
+    private static let observerRows: [ObserverRow] = [
+        ObserverRow(rule: "the user's own turn finishing alerts", moment: hook("Stop", endedTurn: true), kept: true),
+        ObserverRow(rule: "the user's own turn dying alerts",
+                    moment: hook("StopFailure", endedTurn: true, error: rateLimit), kept: true),
+        ObserverRow(rule: "an interrupted turn keeps its card as before",
+                    moment: hook("Stop", endedTurn: true), subject: interrupted, kept: true),
+        ObserverRow(rule: "a turn that ended asking in the next-step box is a question",
+                    moment: hook("Stop", asking: true), kept: true),
+        ObserverRow(rule: "a subagent's turn is watched", moment: hook("Stop", endedTurn: true, subagentTurn: true), kept: false),
+        ObserverRow(rule: "a session starting is watched", moment: hook("SessionStart"), kept: false),
+        ObserverRow(rule: "a prompt is watched", moment: hook("UserPromptSubmit"), kept: false),
+        ObserverRow(rule: "a tool step is watched", moment: hook("PreToolUse"), kept: false),
+        ObserverRow(rule: "an approval hook is watched", moment: hook("PermissionRequest"), kept: false),
+        ObserverRow(rule: "a notification is watched", moment: hook("Notification"), kept: false),
+        ObserverRow(rule: "a queued approval never alerts", moment: .approvalQueued(firstOfBurst: true), kept: false),
+        ObserverRow(rule: "a queued question alerts", moment: .questionQueued(firstOfBurst: true), kept: true),
+        ObserverRow(rule: "an approval raised elsewhere is watched", moment: .requestRaisedElsewhere(.approval), kept: false),
+        ObserverRow(rule: "a question raised elsewhere alerts", moment: .requestRaisedElsewhere(.question), kept: true),
+        ObserverRow(rule: "an approval wait is neither pushed nor reminded",
+                    moment: .displayOnlyWaitBegan(.approval, announce: true), kept: false),
+        ObserverRow(rule: "a question wait is pushed and reminded",
+                    moment: .displayOnlyWaitBegan(.question, announce: true), kept: true),
+        ObserverRow(rule: "a turn starting elsewhere is watched", moment: .turnStarted(newSession: true), kept: false),
+        ObserverRow(rule: "a turn finishing elsewhere alerts", moment: .turnEnded(.completed, host: .claudeDesktop), kept: true),
+        ObserverRow(rule: "a turn failing elsewhere alerts", moment: .turnEnded(.failed, host: .aiwork), kept: true),
+        ObserverRow(rule: "an approval is never reminded of", moment: .reminderDue(.approval, turnFailed: false), kept: false),
+        ObserverRow(rule: "a question is reminded of", moment: .reminderDue(.question, turnFailed: false), kept: true),
+        ObserverRow(rule: "a finished turn is reminded of", moment: .reminderDue(.completion, turnFailed: false), kept: true),
+        ObserverRow(rule: "the launch chime stays quiet", moment: .appLaunched, kept: false),
+    ]
+
+    func testObserverOnlyKeepsOnlyFinishedTurnsAndQuestions() {
+        for row in Self.observerRows {
+            let called = AttentionPolicy.intents(for: row.moment, subject: row.subject)
+            XCTAssertNotEqual(called, AttentionIntents(), "\(row.rule): the moment calls for nothing to keep or drop")
+            XCTAssertEqual(
+                AttentionPolicy.observerOnly(called, for: row.moment),
+                row.kept ? called : AttentionIntents(),
+                row.rule
+            )
+        }
+        XCTAssertFalse(AttentionPolicy.observerOnlyFollows(.approval))
+        XCTAssertTrue(AttentionPolicy.observerOnlyFollows(.question))
+        XCTAssertTrue(AttentionPolicy.observerOnlyFollows(.completion))
+    }
+
+    /// What Observer Only Mode keeps still goes through the user's own
+    /// sound, completion and push settings; with the mode off nothing changes.
+    func testObserverOnlyDecidesWhatItKeepsWithTheUsersOwnSettings() {
+        let contexts = [
+            Context().with { $0.observerOnly = true },
+            Context().with { $0.observerOnly = true; $0.completionStyle = .glance; $0.pushEnabled = false },
+            Context().with { $0.observerOnly = true; $0.soundEnabled = false; $0.completionStyle = .off },
+            Context().with { $0.observerOnly = true; $0.quietHours = true },
+        ]
+        for facts in contexts {
+            let context = facts.make()
+            for row in Self.observerRows {
+                let called = AttentionPolicy.intents(for: row.moment, subject: row.subject)
+                XCTAssertEqual(
+                    AttentionPolicy.decide(row.moment, subject: row.subject, context: context),
+                    AttentionPolicy.settle(row.kept ? called : AttentionIntents(), context: context),
+                    row.rule
+                )
+            }
+        }
+        let off = Context().make()
+        for row in Self.observerRows {
+            XCTAssertEqual(
+                AttentionPolicy.decide(row.moment, subject: row.subject, context: off),
+                AttentionPolicy.settle(AttentionPolicy.intents(for: row.moment, subject: row.subject), context: off),
                 row.rule
             )
         }

@@ -131,6 +131,7 @@ struct DiagnosticsExporter {
                 "collapseOnMouseLeave": UserDefaults.standard.bool(forKey: SettingsKey.collapseOnMouseLeave),
                 "smartSuppress": UserDefaults.standard.bool(forKey: SettingsKey.smartSuppress),
                 "permissionOnlyMode": UserDefaults.standard.bool(forKey: SettingsKey.permissionOnlyMode),
+                "observerOnlyMode": UserDefaults.standard.bool(forKey: SettingsKey.observerOnlyMode),
                 "sessionTimeout": UserDefaults.standard.integer(forKey: SettingsKey.sessionTimeout),
                 "maxVisibleSessions": UserDefaults.standard.integer(forKey: SettingsKey.maxVisibleSessions),
                 "listOnlyClaudeDesktopSessions": UserDefaults.standard.bool(forKey: SettingsKey.listOnlyClaudeDesktopSessions),

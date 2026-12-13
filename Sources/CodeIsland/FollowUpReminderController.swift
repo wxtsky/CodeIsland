@@ -47,6 +47,8 @@ final class FollowUpReminderController {
 
     @ObservationIgnored var clock: () -> Date = Date.init
     @ObservationIgnored var intervalProvider: () -> TimeInterval? = FollowUpReminderController.storedInterval
+    /// Observer Only Mode (``AppState/observerOnlyMode(_:)``); tests pin it.
+    @ObservationIgnored var observerOnly: () -> Bool = { AppState.observerOnlyMode() }
     /// Quiet hours or nobody at the screen: reminders wait and catch up later.
     @ObservationIgnored var isHeldBack: () -> Bool = { SoundManager.shared.isEventSoundDeferred }
     /// Set by `PanelWindowController`: is the pointer inside the panel's
@@ -322,11 +324,15 @@ final class FollowUpReminderController {
 
     private func syncDisplayOnly(now: Date) {
         guard let appState else { return }
+        let observerOnly = observerOnly()
         for kind in [FollowUpReminderKind.approval, .question] {
+            // Observer Only Mode does not chase an approval its agent asks
+            // in its own prompt: the card shows the wait, nothing reminds.
+            let follows = !observerOnly || AttentionPolicy.observerOnlyFollows(kind)
             scheduler.sync(
                 kind: kind,
                 origin: .displayOnly,
-                waiting: appState.displayOnlyWaitingSessionIds(kind: kind),
+                waiting: follows ? appState.displayOnlyWaitingSessionIds(kind: kind) : [],
                 now: now
             )
         }

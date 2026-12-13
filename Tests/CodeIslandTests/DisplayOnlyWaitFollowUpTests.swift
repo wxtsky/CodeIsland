@@ -32,6 +32,7 @@ final class DisplayOnlyWaitFollowUpTests: XCTestCase {
         SettingsKey.autoExpandOnQuestion,
         SettingsKey.smartSuppress,
         SettingsKey.completionNotificationStyle,
+        SettingsKey.observerOnlyMode,
     ]
 
     override func setUp() async throws {
@@ -391,6 +392,32 @@ final class DisplayOnlyWaitFollowUpTests: XCTestCase {
 
         appState.approvePermission(expectedSessionId: "term")
         XCTAssertNil(followUps.armedWakeDate, "answered on the island — the prompt's status does not linger as a wait")
+    }
+
+    // MARK: - Observer Only Mode
+
+    /// The terminal's own approval prompt is shown on the card, silently:
+    /// no reminder, no chime, no card. A question waiting elsewhere is still
+    /// reminded of.
+    func testObserverOnlyShowsATerminalPromptButNeverRemindsOfIt() async throws {
+        UserDefaults.standard.set(true, forKey: SettingsKey.observerOnlyMode)
+        appState.handleEvent(try event([
+            "hook_event_name": "Notification", "session_id": "term",
+            "notification_type": "permission_prompt", "message": "Claude needs your permission to use Bash",
+        ]))
+        XCTAssertEqual(appState.sessions["term"]?.status, .waitingApproval)
+        XCTAssertNil(followUps.scheduler.origin(of: Key(.approval, "term")))
+
+        let audit = coworkAudit(.permissionRequested(id: "q1", toolName: "AskUserQuestion", detail: "Which folder?"))
+        appState.applyCoworkUpdate(coworkUpdate(audit, permissionsRequested: 1))
+        XCTAssertEqual(appState.sessions[coworkKey]?.status, .waitingQuestion)
+        XCTAssertEqual(followUps.scheduler.origin(of: Key(.question, coworkKey)), .displayOnly)
+
+        await advance(600)
+        XCTAssertEqual(fired.map(\.kind), [.question])
+        XCTAssertEqual(fired.map(\.sessionId), [coworkKey])
+        XCTAssertEqual(appState.surface, .collapsed)
+        XCTAssertEqual(appState.sessions["term"]?.status, .waitingApproval, "the wait is still shown")
     }
 
     // MARK: - Helpers

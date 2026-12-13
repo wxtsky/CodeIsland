@@ -180,15 +180,19 @@ extension AppState {
         let waitBefore = displayOnlyWaitKind(forSession: sessionId)
         switch state {
         case .waitingForUser(let step):
-            let showsThisPrompt = waitBefore == .approval && antigravityPromptSteps[sessionId] == step
+            // Antigravity uses the same waiting state for tool approvals and
+            // its built-in question. Only the latter needs an answer in observer mode.
+            let call = antigravityOpenToolCalls[sessionId]?[step]
+            let isQuestion = Self.observerOnlyMode() && call?.tool == "ask_question"
+            let kind: FollowUpReminderKind = isQuestion ? .question : .approval
+            let showsThisPrompt = waitBefore == kind && antigravityPromptSteps[sessionId] == step
             let mayShowIt = snapshot.status == .running || snapshot.status == .processing
-                || waitBefore == .approval
+                || waitBefore == .approval || (waitBefore == .question && antigravityPromptSteps[sessionId] != nil)
             guard mayShowIt, !showsThisPrompt else { return }
             // With several calls open the card shows the newest; the prompt
             // is about this one. A prompt answered while another call still
             // has to be asked about hands the card on to that one.
-            let call = antigravityOpenToolCalls[sessionId]?[step]
-            snapshot.status = .waitingApproval
+            snapshot.status = isQuestion ? .waitingQuestion : .waitingApproval
             if let call {
                 snapshot.currentTool = call.tool
                 snapshot.toolDescription = call.description
@@ -198,16 +202,17 @@ extension AppState {
             noteDisplayOnlyWait(
                 sessionId: sessionId,
                 was: waitBefore,
-                asking: .permission(tool: call?.tool, detail: call?.description),
+                asking: isQuestion ? .question(items: [], isSecret: false)
+                    : .permission(tool: call?.tool, detail: call?.description),
                 announce: true
             )
-            if waitBefore == nil {
-                attend(.requestRaisedElsewhere, sessionId: sessionId)
+            if waitBefore != kind {
+                attend(.requestRaisedElsewhere(kind), sessionId: sessionId)
             }
         case .running:
             // Allowed in Antigravity, and the tool is at work: its
             // `PostToolUse` only comes when it is done.
-            guard waitBefore == .approval, antigravityPromptSteps[sessionId] != nil else { return }
+            guard waitBefore != nil, antigravityPromptSteps[sessionId] != nil else { return }
             snapshot.status = .running
             sessions[sessionId] = snapshot
             antigravityPromptSteps.removeValue(forKey: sessionId)

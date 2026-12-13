@@ -25,6 +25,28 @@ final class AntigravityOpenToolCallTests: XCTestCase {
 
     // MARK: - The card
 
+    func testObserverDistinguishesAnAntigravityQuestionFromApproval() throws {
+        let defaults = UserDefaults.standard
+        let saved = defaults.object(forKey: SettingsKey.observerOnlyMode)
+        defaults.set(true, forKey: SettingsKey.observerOnlyMode)
+        defer { defaults.set(saved, forKey: SettingsKey.observerOnlyMode) }
+
+        let state = appStateReadingNothing()
+        state.handleEvent(try agyEvent("PreToolUse", step: 1))
+        state.handleEvent(try agyEvent("PreToolUse", step: 2, tool: "ask_question", args: [:]))
+        XCTAssertNil(state.displayOnlyWaitKind(forSession: sessionId))
+        state.applyAntigravityToolCallState(.waitingForUser(step: 1), sessionId: sessionId)
+        XCTAssertEqual(state.displayOnlyWaitKind(forSession: sessionId), .approval)
+        state.applyAntigravityToolCallState(.waitingForUser(step: 2), sessionId: sessionId)
+        XCTAssertEqual(state.displayOnlyWaitKind(forSession: sessionId), .question)
+        XCTAssertTrue(state.questionQueue.isEmpty, "Answer in Antigravity")
+        state.handleEvent(try agyEvent("PostToolUse", step: 1))
+        XCTAssertEqual(state.displayOnlyWaitKind(forSession: sessionId), .question)
+        state.applyAntigravityToolCallState(.running, sessionId: sessionId)
+        XCTAssertNil(state.displayOnlyWaitKind(forSession: sessionId))
+        XCTAssertNil(state.antigravityPromptSteps[sessionId])
+    }
+
     func testACallAtAntigravitysPermissionPromptWaitsDisplayOnly() async throws {
         let appState = appStateReadingNothing()
         let probe = StepReadProbe()

@@ -26,6 +26,8 @@ class HookServer {
     private let hostCwdFilter: @MainActor (String) -> String?
     /// The tools a test approves without a card; nil reads the user's settings.
     private let pinnedAutoApproveTools: Set<String>?
+    /// Observer Only Mode as a test pins it; nil reads the user's settings.
+    private let pinnedObserverOnly: Bool?
     /// How often a held request's hook is checked for being gone: a backstop
     /// to its watch, which sees that at once (``monitorPeerDisconnect``).
     private let heldRequestCheckInterval: TimeInterval
@@ -45,10 +47,10 @@ class HookServer {
     /// `limits` are those of `origin`'s socket unless given
     /// (``HookSocketLimits/for(_:)``).
     ///
-    /// `socketPath`, `autoApproveTools`, `heldRequestCheckInterval` and
-    /// `limits` are for tests: a socket of their own, the tools approved
-    /// without a card, not read from the settings, a shorter backstop and
-    /// smaller limits.
+    /// `socketPath`, `autoApproveTools`, `observerOnly`,
+    /// `heldRequestCheckInterval` and `limits` are for tests: a socket of
+    /// their own, the tools approved without a card and Observer Only Mode,
+    /// not read from the settings, a shorter backstop and smaller limits.
     init(
         appState: AppState,
         socketPath: String = HookServer.socketPath,
@@ -57,6 +59,7 @@ class HookServer {
             RemoteManager.shared.hosts.first(where: { $0.id == id })?.cwdFilter
         },
         autoApproveTools: Set<String>? = nil,
+        observerOnly: Bool? = nil,
         heldRequestCheckInterval: TimeInterval = 300,
         limits: HookSocketLimits? = nil
     ) {
@@ -65,6 +68,7 @@ class HookServer {
         self.originBox = OriginBox(origin)
         self.hostCwdFilter = hostCwdFilter
         self.pinnedAutoApproveTools = autoApproveTools
+        self.pinnedObserverOnly = observerOnly
         self.heldRequestCheckInterval = heldRequestCheckInterval
         self.limits = limits ?? .for(origin)
     }
@@ -157,6 +161,11 @@ class HookServer {
     /// Read from user settings; defaults to all known internal tools.
     private var autoApproveTools: Set<String> {
         pinnedAutoApproveTools ?? SettingsManager.shared.autoApproveTools
+    }
+
+    /// Observer Only Mode (``AppState/observerOnlyMode(_:)``).
+    private var observerOnly: Bool {
+        pinnedObserverOnly ?? AppState.observerOnlyMode()
     }
 
     /// Whether this event's agent is on the user's always-proceed list (#283).
@@ -255,9 +264,14 @@ class HookServer {
     /// Wraps the raw event in a small envelope (event/source/session/cwd/tool/raw)
     /// so users on the receiving side don't need to dig through bridge-internal
     /// fields. Optional event-name allow-list filters noisy event types. (#115)
-    private static func forwardEventToWebhook(_ event: HookEvent) {
+    ///
+    /// `observerOnly`: Observer Only Mode, which forwards only what
+    /// ``webhookForwardsInObserverOnlyMode(_:session:)`` does; `session` is
+    /// the event's card as it stood before the event.
+    private static func forwardEventToWebhook(_ event: HookEvent, observerOnly: Bool, session: SessionSnapshot?) {
         let defaults = UserDefaults.standard
         guard defaults.bool(forKey: SettingsKey.webhookEnabled) else { return }
+        guard !observerOnly || webhookForwardsInObserverOnlyMode(event, session: session) else { return }
         // Trim whitespace — users routinely paste URLs with leading/trailing space
         // and URL(string:) silently rejects those (RFC 3986 forbids whitespace).
         let urlString = (defaults.string(forKey: SettingsKey.webhookURL) ?? "")
@@ -303,6 +317,36 @@ class HookServer {
             // Fire-and-forget. Failures are intentionally swallowed: a flaky
             // webhook should never break the hook event pipeline.
         }.resume()
+    }
+
+    /// Filter before serializing the event. An IDE response can be an
+    /// intermediate step, and a Stop can leave work running in the background.
+    nonisolated static func webhookForwardsInObserverOnlyMode(_ event: HookEvent, session: SessionSnapshot?) -> Bool {
+        let name = EventNormalizer.normalize(event.eventName)
+        switch name {
+        case "Stop", "AfterAgentResponse", "TaskRoundComplete":
+            if name == "AfterAgentResponse" {
+                let source = session?.source ?? event.rawJSON["_source"] as? String
+                guard let source, SessionSnapshot.ideCompletionSources.contains(source) else { return false }
+            }
+            if name != "TaskRoundComplete", session?.subagents.values.contains(where: { $0.status != .idle }) == true {
+                return false
+            }
+            let isSubtask = session?.parentSessionId != nil || PushEventClassifier.isSubagentCompletion(
+                agentId: event.agentId,
+                raw: event.rawJSON,
+                sessionId: event.sessionId ?? "default",
+                session: session
+            )
+            return !isSubtask
+                && !AntigravityHookContract.stopWaitsOnBackgroundWork(event, sessionSource: session?.source)
+        case "PermissionRequest":
+            return event.toolName == "AskUserQuestion"
+        case "Notification":
+            return QuestionPayload.from(event: event) != nil
+        default:
+            return false
+        }
     }
 
     /// A Grok event that came through a hook Grok imported from Claude Code's
@@ -646,12 +690,24 @@ class HookServer {
         // User-configured webhook forwarding: fire-and-forget POST to an external URL.
         // Runs *before* the route handlers so it doesn't add latency to user-facing
         // permission/question UI. Disabled by default. (#115)
-        Self.forwardEventToWebhook(event)
+        let observerOnly = observerOnly
+        Self.forwardEventToWebhook(
+            event,
+            observerOnly: observerOnly,
+            session: appState.sessions[event.sessionId ?? "default"]
+        )
 
         switch Self.routeKind(for: event) {
         case .permission:
-            // Auto-approve safe internal tools without showing UI
-            if let toolName = event.toolName, autoApproveTools.contains(toolName) {
+            // Return control before the auto-approve rules or any queue change.
+            // A concurrent tool must leave an unanswered question in place.
+            if observerOnly, event.toolName != "AskUserQuestion" {
+                sendResponse(connection: connection, data: AppState.noDecisionAnswer)
+                return
+            }
+
+            // A saved rule can name AskUserQuestion. Pause that rule as well.
+            if !observerOnly, let toolName = event.toolName, autoApproveTools.contains(toolName) {
                 let response = #"{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}"#
                 sendResponse(connection: connection, data: Data(response.utf8))
                 return
