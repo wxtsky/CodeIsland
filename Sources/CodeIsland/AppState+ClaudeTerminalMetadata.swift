@@ -12,21 +12,32 @@ extension AppState {
         process: ProcessIdentity,
         readEnvironment: (pid_t) -> [String: String]? = AppState.claudeTerminalEnvironment
     ) -> Bool {
+        let cmuxBundleId = "com.cmuxterm.app"
         guard var session = sessions[sessionId], session.source == "claude",
               !session.isRemote, !session.isNativeAppMode, session.hostHarness == nil,
               session.claudeDesktopSessionId == nil,
               session.cliPid == process.pid, session.cliStartTime == process.startTime,
               session.termApp == nil || session.termBundleId == nil
-                || session.tmuxPane == nil || session.tmuxEnv == nil,
+                || session.tmuxPane == nil || session.tmuxEnv == nil
+                || (session.termBundleId == cmuxBundleId
+                    && (session.cmuxSurfaceId == nil || session.cmuxWorkspaceId == nil)),
               // Fixed at exec: a second read can't find what the first didn't.
               claudeTerminalProbes[sessionId] != process,
               ProcessTable.isLiveProcess(process) else { return false }
         let environment = readEnvironment(process.pid)
         claudeTerminalProbes[sessionId] = process
-        guard let env = environment,
-              let tmux = env["TMUX"], !tmux.isEmpty,
-              let pane = env["TMUX_PANE"], !pane.isEmpty,
-              ProcessTable.isLiveProcess(process) else { return false }
+        guard let env = environment, ProcessTable.isLiveProcess(process) else { return false }
+        let tmux = env["TMUX"], pane = env["TMUX_PANE"]
+        let hasTmux = tmux?.isEmpty == false && pane?.isEmpty == false
+        // cmux can report TERM_PROGRAM=ghostty. Match the bundle and keep
+        // both parts of the jump target consistent with any hook metadata.
+        let surface = env["CMUX_SURFACE_ID"], workspace = env["CMUX_WORKSPACE_ID"]
+        let hasCmux = env["__CFBundleIdentifier"] == cmuxBundleId && surface?.isEmpty == false
+            && (session.termBundleId == nil || session.termBundleId == cmuxBundleId)
+            && (session.cmuxSurfaceId == nil || session.cmuxSurfaceId == surface)
+            && (session.cmuxWorkspaceId == nil || session.cmuxWorkspaceId == workspace)
+        guard hasTmux || hasCmux else { return false }
+
         var changed = false
         func fill(_ field: WritableKeyPath<SessionSnapshot, String?>, _ value: String?) {
             guard session[keyPath: field] == nil, let value, !value.isEmpty else { return }
@@ -36,10 +47,14 @@ extension AppState {
         fill(\.termApp, env["TERM_PROGRAM"])
         fill(\.termBundleId, env["__CFBundleIdentifier"])
         // Do not combine a pane from one tmux server with a socket from another.
-        if (session.tmuxEnv == nil && session.tmuxPane == nil)
+        if hasTmux, (session.tmuxEnv == nil && session.tmuxPane == nil)
             || session.tmuxEnv == tmux || session.tmuxPane == pane {
             fill(\.tmuxEnv, tmux)
             fill(\.tmuxPane, pane)
+        }
+        if hasCmux {
+            fill(\.cmuxSurfaceId, surface)
+            fill(\.cmuxWorkspaceId, workspace)
         }
         if changed { sessions[sessionId] = session }
         return changed
@@ -58,6 +73,7 @@ extension AppState {
         var buffer = [UInt8](repeating: 0, count: size)
         guard sysctl(&mib, 3, &buffer, &size, nil, 0) == 0 else { return nil }
         return ProcArgsParser.completeEnvironment(Array(buffer.prefix(size)),
-            keys: ["TERM_PROGRAM", "__CFBundleIdentifier", "TMUX", "TMUX_PANE"])
+            keys: ["TERM_PROGRAM", "__CFBundleIdentifier", "TMUX", "TMUX_PANE",
+                   "CMUX_SURFACE_ID", "CMUX_WORKSPACE_ID"])
     }
 }
