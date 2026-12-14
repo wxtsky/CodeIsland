@@ -1432,6 +1432,7 @@ private struct AppearancePage: View {
     @AppStorage(SettingsKey.listOnlyClaudeDesktopSessions) private var listOnlyClaudeDesktopSessions = SettingsDefaults.listOnlyClaudeDesktopSessions
     @AppStorage(SettingsKey.sessionListDensity) private var sessionListDensityRaw = SettingsDefaults.sessionListDensity
     @AppStorage(SettingsKey.islandTheme) private var islandThemeRaw = SettingsDefaults.islandTheme
+    @AppStorage(SettingsKey.frostedPanel) private var frostedPanel = SettingsDefaults.frostedPanel
     @AppStorage(SettingsKey.contentFontSize) private var contentFontSize = SettingsDefaults.contentFontSize
     @AppStorage(SettingsKey.aiMessageLines) private var aiMessageLines = SettingsDefaults.aiMessageLines
     @AppStorage(SettingsKey.showAgentDetails) private var showAgentDetails = SettingsDefaults.showAgentDetails
@@ -1544,6 +1545,7 @@ private struct AppearancePage: View {
                     Text(l10n["theme"])
                     Text(l10n["theme_desc"])
                 }
+                Toggle(l10n["frosted_panel"], isOn: $frostedPanel)
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
                         Text(l10n["collapsed_width_scale"])

@@ -60,6 +60,7 @@ enum SettingsKey {
     static let listOnlyClaudeDesktopSessions = "listOnlyClaudeDesktopSessions"  // hide Claude Code sessions run outside the desktop app
     static let sessionListDensity = "sessionListDensity"  // SessionListDensity raw value: "comfortable" | "compact"
     static let islandTheme = "islandTheme"  // IslandTheme raw value: "default" | "warm" | "mono" | "highContrast"
+    static let frostedPanel = "frostedPanel"
     static let contentFontSize = "contentFontSize"
     static let aiMessageLines = "aiMessageLines"
     static let showAgentDetails = "showAgentDetails"
@@ -216,6 +217,7 @@ struct SettingsDefaults {
     static let listOnlyClaudeDesktopSessions = false
     static let sessionListDensity = SessionListDensity.comfortable.rawValue
     static let islandTheme = IslandTheme.standard.rawValue
+    static let frostedPanel = true
     static let contentFontSize = 11
     static let aiMessageLines = 1
     static let showAgentDetails = false
@@ -333,6 +335,7 @@ class SettingsManager {
             SettingsKey.listOnlyClaudeDesktopSessions: SettingsDefaults.listOnlyClaudeDesktopSessions,
             SettingsKey.sessionListDensity: SettingsDefaults.sessionListDensity,
             SettingsKey.islandTheme: SettingsDefaults.islandTheme,
+            SettingsKey.frostedPanel: SettingsDefaults.frostedPanel,
             SettingsKey.contentFontSize: SettingsDefaults.contentFontSize,
             SettingsKey.aiMessageLines: SettingsDefaults.aiMessageLines,
             SettingsKey.showAgentDetails: SettingsDefaults.showAgentDetails,
