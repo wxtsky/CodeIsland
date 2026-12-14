@@ -122,10 +122,21 @@ final class PaletteTests: XCTestCase {
         XCTAssertEqual(IslandTheme(storedValue: nil), .standard)
     }
 
+    func testFrostedPanelDefaultsOnAndRespectsOptOut() {
+        let sandbox = DefaultsSandbox(keys: [SettingsKey.frostedPanel])
+        defer { sandbox.restore() }
+        _ = SettingsManager.shared
+        let defaults = UserDefaults.standard
+        defaults.removeObject(forKey: SettingsKey.frostedPanel)
+        XCTAssertTrue(defaults.bool(forKey: SettingsKey.frostedPanel))
+        defaults.set(false, forKey: SettingsKey.frostedPanel)
+        XCTAssertFalse(defaults.bool(forKey: SettingsKey.frostedPanel))
+    }
+
     func testThemeIsLocalizedInEveryLanguage() {
         let saved = L10n.shared.language
         defer { L10n.shared.language = saved }
-        let keys = ["theme", "theme_desc"] + IslandTheme.allCases.map(\.titleKey)
+        let keys = ["theme", "theme_desc", "frosted_panel"] + IslandTheme.allCases.map(\.titleKey)
         for language in ["en", "de", "zh", "zh-Hant", "ja", "ko", "tr"] {
             L10n.shared.language = language
             for key in keys {

@@ -125,7 +125,9 @@ struct NotchPanelView: View {
     @AppStorage(SettingsKey.smartSuppress) private var smartSuppress = SettingsDefaults.smartSuppress
     @AppStorage(SettingsKey.hideWhenNoSession) private var hideWhenNoSession = SettingsDefaults.hideWhenNoSession
     @AppStorage(SettingsKey.autoHideScope) private var autoHideScope = SettingsDefaults.autoHideScope
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @AppStorage(SettingsKey.islandTheme) private var islandTheme = SettingsDefaults.islandTheme
+    @AppStorage(SettingsKey.frostedPanel) private var frostedPanel = SettingsDefaults.frostedPanel
     @AppStorage(SettingsKey.showToolStatus) private var showToolStatus = SettingsDefaults.showToolStatus
     @AppStorage(SettingsKey.collapsedWidthScale) private var collapsedWidthScale = SettingsDefaults.collapsedWidthScale
     @AppStorage(SettingsKey.showClaudeQuota) private var showClaudeQuota = SettingsDefaults.showClaudeQuota
@@ -490,14 +492,26 @@ struct NotchPanelView: View {
             // Colours are read from the theme as views draw; a theme change
             // rebuilds the tree so every one of them reads the new palette.
             .id(islandTheme)
-            .background(
-                NotchPanelShape(
-                    topExtension: shouldShowExpanded ? 14 : 3,
-                    bottomRadius: shouldShowExpanded ? 24 : 12,
-                    minHeight: notchHeight
-                )
-                .fill(IslandTheme(storedValue: islandTheme).palette.panel)
-            )
+            .background(alignment: .top) {
+                let theme = IslandTheme(storedValue: islandTheme)
+                if shouldShowExpanded && frostedPanel && !reduceTransparency && theme != .highContrast {
+                    VStack(spacing: 0) {
+                        NotchPanelShape(topExtension: 14, bottomRadius: 0, minHeight: notchHeight)
+                            .fill(theme.palette.panel)
+                            .frame(height: notchHeight)
+                        FrostedIslandBody(palette: theme.palette)
+                    }
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                } else {
+                    NotchPanelShape(
+                        topExtension: shouldShowExpanded ? 14 : 3,
+                        bottomRadius: shouldShowExpanded ? 24 : 12,
+                        minHeight: notchHeight
+                    )
+                    .fill(theme.palette.panel)
+                }
+            }
             .offset(y: curtainOffset)
             .opacity(curtainOpacity)
             .onChange(of: showToolStatus) { _, newValue in
