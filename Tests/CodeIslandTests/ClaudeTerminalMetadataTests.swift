@@ -30,6 +30,61 @@ final class ClaudeTerminalMetadataTests: XCTestCase {
         XCTAssertEqual(session.tmuxEnv, env["TMUX"])
     }
 
+    private let cmuxEnv = ["TERM_PROGRAM": "ghostty", "__CFBundleIdentifier": "com.cmuxterm.app",
+                           "CMUX_SURFACE_ID": "10000000-0000-4000-8000-000000000001",
+                           "CMUX_WORKSPACE_ID": "20000000-0000-4000-8000-000000000002"]
+
+    func testDiscoveredClaudeRecoversCmuxJumpTargetWithoutTmux() throws {
+        let (state, process) = try fixture()
+        XCTAssertTrue(state.backfillClaudeTerminalMetadata(sessionId: "claude-test", process: process,
+            readEnvironment: { _ in self.cmuxEnv }))
+        let session = try XCTUnwrap(state.sessions["claude-test"])
+        XCTAssertEqual(session.terminalName, "cmux")
+        XCTAssertEqual(session.termApp, "ghostty")
+        XCTAssertEqual(session.cmuxSurfaceId, cmuxEnv["CMUX_SURFACE_ID"])
+        XCTAssertEqual(session.cmuxWorkspaceId, cmuxEnv["CMUX_WORKSPACE_ID"])
+        XCTAssertNil(session.tmuxPane)
+    }
+
+    func testCmuxRequiresItsOwnBundleAndANonemptySurface() throws {
+        for (key, value) in [("__CFBundleIdentifier", "com.mitchellh.ghostty"), ("CMUX_SURFACE_ID", "")] {
+            let (state, process) = try fixture()
+            var incomplete = cmuxEnv
+            incomplete[key] = value
+            XCTAssertFalse(state.backfillClaudeTerminalMetadata(sessionId: "claude-test", process: process,
+                readEnvironment: { _ in incomplete }))
+            XCTAssertNil(state.sessions["claude-test"]?.termBundleId)
+            XCTAssertNil(state.sessions["claude-test"]?.cmuxSurfaceId)
+        }
+    }
+
+    func testCmuxDoesNotMixConflictingHookTargets() throws {
+        for field in [\SessionSnapshot.cmuxWorkspaceId, \.cmuxSurfaceId, \.termBundleId] {
+            let (state, process) = try fixture()
+            state.sessions["claude-test"]?[keyPath: field] = "different"
+            XCTAssertFalse(state.backfillClaudeTerminalMetadata(sessionId: "claude-test", process: process,
+                readEnvironment: { _ in self.cmuxEnv }))
+            XCTAssertEqual(state.sessions["claude-test"]?[keyPath: field], "different")
+        }
+    }
+
+    func testCmuxCanCompleteAnExistingTmuxSession() throws {
+        let (state, process) = try fixture()
+        let nested = cmuxEnv.merging(env) { current, _ in current }
+        state.sessions["claude-test"]?.termBundleId = cmuxEnv["__CFBundleIdentifier"]
+        state.sessions["claude-test"]?.termApp = "tmux"
+        state.sessions["claude-test"]?.cmuxWorkspaceId = cmuxEnv["CMUX_WORKSPACE_ID"]
+        state.sessions["claude-test"]?.tmuxEnv = env["TMUX"]
+        state.sessions["claude-test"]?.tmuxPane = env["TMUX_PANE"]
+        XCTAssertTrue(state.backfillClaudeTerminalMetadata(sessionId: "claude-test", process: process,
+            readEnvironment: { _ in nested }))
+        let session = try XCTUnwrap(state.sessions["claude-test"])
+        XCTAssertEqual(session.cmuxSurfaceId, cmuxEnv["CMUX_SURFACE_ID"])
+        XCTAssertEqual(session.cmuxWorkspaceId, cmuxEnv["CMUX_WORKSPACE_ID"])
+        XCTAssertEqual(session.termApp, "tmux")
+        XCTAssertEqual(session.tmuxPane, "%13")
+    }
+
     func testExistingHookMetadataIsPreserved() throws {
         let (state, process) = try fixture()
         state.sessions["claude-test"]?.tmuxPane = "%19"
@@ -73,7 +128,7 @@ final class ClaudeTerminalMetadataTests: XCTestCase {
                 readEnvironment: { _ in reads += 1; return withoutTmux }))
         }
         XCTAssertEqual(reads, 1)
-        XCTAssertNil(state.sessions["claude-test"]?.termApp, "Only a tmux process is backfilled")
+        XCTAssertNil(state.sessions["claude-test"]?.termApp, "A plain terminal has no multiplexer target")
 
         // A removed and re-created card reads again.
         state.removeSession("claude-test")
