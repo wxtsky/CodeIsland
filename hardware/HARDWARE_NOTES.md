@@ -1,5 +1,8 @@
 # ESP32-C6-LCD-1.47 硬件基础信息
 
+> 本文件只针对 `Waveshare ESP32-C6-LCD-1.47`。AMOLED 新板见
+> [`../hardware_amoled_216/HARDWARE_NOTES.md`](../hardware_amoled_216/HARDWARE_NOTES.md)。
+
 本文件用于沉淀当前项目的开发板基础配置，避免重复检索。
 
 ## 1) 开发板信息

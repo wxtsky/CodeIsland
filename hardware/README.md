@@ -2,7 +2,7 @@
 
 > 把 macOS 灵动岛上的 AI Coding Agent 状态动画，搬到一颗放在桌上的 ESP32 小屏幕上。
 
-Buddy 是 [CodeIsland](https://github.com/wxtsky/CodeIsland) 的硬件外设功能。Mac 上运行的 CodeIsland 通过蓝牙低功耗（BLE）把当前 AI Coding Agent（Claude / Codex / Gemini / Cursor / Copilot / Trae / Qoder / Factory / CodeBuddy / OpenCode / Kimi / …）的工作状态实时推送给 ESP32，ESP32 在 1.47 寸彩屏上播放对应的像素吉祥物动画：
+Buddy 是 [CodeIsland](https://github.com/wxtsky/CodeIsland) 的硬件外设功能。Mac 上运行的 CodeIsland 通过蓝牙低功耗（BLE）把当前 AI Coding Agent（Claude / Codex / Gemini / Cursor / Copilot / Trae / Qoder / Factory / CodeBuddy / OpenCode / Kimi / …）的工作状态实时推送给 ESP32，ESP32 在彩屏上播放对应的像素吉祥物动画：
 
 - **空闲（idle）→ Sleep 场景**：吉祥物闭眼休眠
 - **处理中（processing / running）→ Work 场景**：吉祥物在敲代码
@@ -13,46 +13,62 @@ Buddy 是 [CodeIsland](https://github.com/wxtsky/CodeIsland) 的硬件外设功�
 
 ---
 
-## 0. 前提
+## 1. 选择开发板
 
-在上手 Buddy 桌宠之前，你需要有充足的动手能力（上手过程会比较坎坷）和基本的 AI 使用能力（便于辅助排查问题）。
+> 上手 Buddy 需要一定的动手能力和基本的 AI 使用能力（便于辅助排查问题）。
 
-## 1. 准备硬件
+当前固件适配两款微雪（Waveshare）开发板，业务逻辑完全一致，仅屏幕驱动、引脚和 UI 布局不同。
 
-Buddy 目前只适配下面这一款开发板，零售价约 60 CNY，淘宝上的第三方仿品同样可用。
-
-| 项目 | 型号 / 参数 |
-| --- | --- |
-| 开发板 | **Waveshare ESP32-C6-LCD-1.47**（微雪电子） |
-| 主控 | ESP32-C6FH4（RISC-V 单核，160 MHz，4 MB Flash） |
-| 屏幕 | 1.47 寸 IPS，172×320，ST7789 驱动 |
-| 无线 | Wi-Fi 6 + BLE 5（本项目使用 BLE） |
+| 项目 | ESP32-C6-LCD-1.47 | ESP32-S3-Touch-AMOLED-2.16 |
+| --- | --- | --- |
+| 主控 | ESP32-C6FH4（RISC-V 单核，160 MHz） | ESP32-S3R8（双核 LX7，240 MHz） |
+| 内存 / 存储 | 512 KB SRAM / 4 MB Flash | 512 KB SRAM + 8 MB PSRAM / 16 MB Flash |
+| 屏幕 | 1.47 寸 IPS，172×320，ST7789（SPI） | 2.16 寸 AMOLED，480×480，CO5300（QSPI） |
+| 业务按键 | 板载 `BOOT`（GPIO9） | 板载 `KEY3`（GPIO18） |
+| 固件工程 | [`hardware/`](.) | [`hardware_amoled_216/`](../hardware_amoled_216/) |
+| 参考价格 | 约 60 CNY | 以官方店铺为准 |
 
 **购买参考（非赞助）：**
 
-- 微雪官方：搜索关键字 `ESP32-C6-LCD-1.47`
+- **ESP32-C6-LCD-1.47**
   - 产品页：<https://www.waveshare.com/product/iot-communication/esp32-c6-lcd-1.47.htm>
   - Wiki：<https://www.waveshare.com/wiki/ESP32-C6-LCD-1.47>
+- **ESP32-S3-Touch-AMOLED-2.16**
+  - 产品页：<https://www.waveshare.net/shop/ESP32-S3-Touch-AMOLED-2.16.htm>
+  - 文档中心：<https://docs.waveshare.net/ESP32-S3-Touch-AMOLED-2.16/>
 
-> **关于按钮**：板上的 `BOOT` 键已被复用为业务按键（GPIO9），无需外接按钮——短按切换吉祥物、长按切换 Demo 模式。
+> **关于按键**：
+> - C6 板的 `BOOT` 键已被复用为业务按键（GPIO9），无需外接按钮。
+> - AMOLED 板使用独立的 `KEY3` 用户键（GPIO18，按下接地），不是 `BOOT`（GPIO0）。屏幕上原本显示 `BOOT` 的提示文字会自动替换为 `KEY3`。
 
-更多板子细节见 [HARDWARE_NOTES.md](HARDWARE_NOTES.md)。
+更多板级细节见：
+
+- C6：[HARDWARE_NOTES.md](HARDWARE_NOTES.md)
+- AMOLED：[../hardware_amoled_216/HARDWARE_NOTES.md](../hardware_amoled_216/HARDWARE_NOTES.md)
 
 ---
 
-## 2. 拉取代码
+## 2. 拉取代码与代码结构
 
 ```bash
 git clone https://github.com/wxtsky/CodeIsland.git
-cd CodeIsland/hardware
+cd CodeIsland
 ```
 
-`hardware/` 目录关键文件：
+`hardware/` 目录同时存放共享核心和 C6 工程，AMOLED 工程是独立 sketch：
 
-- [hardware.ino](hardware.ino) — 主程序入口（Arduino sketch）
-- `mascot_*.h` — 16 只吉祥物的像素动画绘制函数
-- [HARDWARE_NOTES.md](HARDWARE_NOTES.md) — 板子引脚 / 上传踩坑笔记
-- [RENDER_OPTIMIZATION.md](RENDER_OPTIMIZATION.md) — 双缓冲渲染优化笔记
+| 路径 | 说明 |
+| --- | --- |
+| [`hardware/hardware.ino`](hardware.ino) | C6 板级入口：ST7789 初始化、背光 PWM、按键、显示钩子 |
+| [`hardware/buddy_core.h`](buddy_core.h) | **共享固件核心**：BLE 协议、配对、场景状态机、全部 UI 绘制 |
+| [`hardware/buddy_gfx.h`](buddy_gfx.h) | 画布后端选择（Adafruit / Arduino GFX） |
+| [`hardware/mascot_*.h`](.) | 16 只吉祥物的像素动画绘制函数 |
+| [`hardware_amoled_216/hardware_amoled_216.ino`](../hardware_amoled_216/hardware_amoled_216.ino) | AMOLED 板级入口：CO5300 QSPI 初始化、亮度、按键、显示钩子 |
+| [`hardware/HARDWARE_NOTES.md`](HARDWARE_NOTES.md) | C6 引脚 / 上传踩坑笔记 |
+| [`hardware_amoled_216/HARDWARE_NOTES.md`](../hardware_amoled_216/HARDWARE_NOTES.md) | AMOLED 引脚 / 驱动 / 烧录笔记 |
+| [`hardware/RENDER_OPTIMIZATION.md`](RENDER_OPTIMIZATION.md) | C6 双缓冲渲染优化笔记 |
+
+> 两块板共用 `buddy_core.h` 和 `mascot_*.h`。新增第三块板时，只需再写一个板级 `.ino`，提供 4 个显示钩子并覆盖布局宏即可，不要复制 BLE 协议代码。
 
 ---
 
@@ -66,8 +82,6 @@ cd CodeIsland/hardware
 
 ## 4. 添加 ESP32 开发板支持
 
-ESP32-C6 需要 **Arduino-ESP32 v3.0 或更高**。
-
 1. 打开 **Arduino IDE → Settings…**（快捷键 `⌘,`）。
 2. 在 **Additional boards manager URLs** 里添加（已有其它链接时用逗号分隔）：
 
@@ -75,20 +89,39 @@ ESP32-C6 需要 **Arduino-ESP32 v3.0 或更高**。
    https://espressif.github.io/arduino-esp32/package_esp32_index.json
    ```
 
-3. 打开 **Tools → Board → Boards Manager…**，搜索 `esp32`，安装 **"esp32 by Espressif Systems"**（≥ 3.0.0）。
-4. 安装完成后，**Tools → Board → esp32** 列表里应能看到 `ESP32C6 Dev Module`。
+3. 打开 **Tools → Board → Boards Manager…**，搜索 `esp32`，安装 **"esp32 by Espressif Systems"**。
+
+> **重要：请使用 Arduino-ESP32 3.3.x（推荐 3.3.11），不要用 4.0.0。**
+> 4.0.0 移除了本固件使用的旧版 `BLEDevice` / `BLEServer` API，编译会直接报 `BLEDevice.h: No such file or directory`。3.3.11 也是微雪 AMOLED 示例的验证版本。
+
+安装完成后：
+
+- C6：**Tools → Board → esp32** 列表里应能看到 `ESP32C6 Dev Module`。
+- AMOLED：应能看到 `ESP32S3 Dev Module`。
 
 ---
 
 ## 5. 安装依赖库
 
-打开 **Sketch → Include Library → Manage Libraries…**，分别搜索并安装：
+打开 **Sketch → Include Library → Manage Libraries…**，按下表安装。
+
+### 5.1 ESP32-C6-LCD-1.47
 
 | 库名 | 作者 | 用途 |
 | --- | --- | --- |
 | `Adafruit GFX Library` | Adafruit | 2D 图形基础库 |
 | `Adafruit ST7735 and ST7789 Library` | Adafruit | ST7789 屏幕驱动 |
 | `Adafruit BusIO` | Adafruit | 前两者的依赖（IDE 通常会自动提示一起装） |
+
+### 5.2 ESP32-S3-Touch-AMOLED-2.16
+
+| 库名 | 版本要求 | 用途 |
+| --- | --- | --- |
+| `GFX Library for Arduino` | **≥ 1.7.0** | CO5300 QSPI 驱动 + Arduino_Canvas 双缓冲 |
+
+> **版本坑**：Waveshare 文档写的是 `GFX Library for Arduino` v1.6.4，但库管理器里的 1.6.4 与 Arduino-ESP32 3.3.11 的 SPI API 不兼容（`spiFrequencyToClockDiv` 参数变化），会编译失败。请安装 **1.7.0 或更新版本**；1.7.0 已包含本板所需的 `Arduino_CO5300` 和 `Arduino_Canvas`。
+>
+> AMOLED 工程**不需要** Adafruit 系列库，也不需要 LVGL。触摸（CST9220）、IMU（QMI8658）、RTC、音频 Codec 当前固件均未使用。
 
 > **BLE 库无需单独安装**：`BLEDevice` / `BLEServer` / `BLE2902` 已由 Arduino-ESP32 开发板包内置提供。
 
@@ -98,15 +131,21 @@ ESP32-C6 需要 **Arduino-ESP32 v3.0 或更高**。
 
 ## 6. 打开工程
 
-1. 在 Arduino IDE 中点击 **File → Open…**，选择 `CodeIsland/hardware/hardware.ino`。
-2. 若 IDE 弹出 "this sketch needs to be inside a folder named hardware" 的提示，直接确认/忽略即可——文件本身就在 `hardware/` 目录里。
-3. 打开后侧栏应能看到 `hardware.ino` 以及全部 `mascot_*.h` 头文件。
+**C6：**
+
+1. **File → Open…**，选择 `CodeIsland/hardware/hardware.ino`。
+2. 若 IDE 提示 "this sketch needs to be inside a folder named hardware"，直接确认/忽略即可。
+
+**AMOLED：**
+
+1. **File → Open…**，选择 `CodeIsland/hardware_amoled_216/hardware_amoled_216.ino`。
+2. 该 sketch 会通过相对路径 `#include "../hardware/buddy_core.h"` 复用共享核心与吉祥物头文件；**请保持仓库目录结构不变**，不要只单独拷贝 `hardware_amoled_216/` 文件夹。
 
 ---
 
 ## 7. 配置开发板参数
 
-用 USB-C 数据线把 ESP32-C6 接到 Mac，然后在 **Tools** 菜单里设置：
+### 7.1 ESP32-C6-LCD-1.47
 
 | 选项 | 推荐值 |
 | --- | --- |
@@ -118,31 +157,63 @@ ESP32-C6 需要 **Arduino-ESP32 v3.0 或更高**。
 | Upload Speed | 921600（失败时降到 460800） |
 | Port | `/dev/cu.usbmodem*` |
 
-> **关于分区方案与 OTA**：选择 "Huge APP (3MB No OTA)" 是因为固件体积较大，需要完整的 3MB APP 分区。固件中的 `ArduinoOTA` 功能是实验性的 WiFi network OTA，通过单分区直接覆写实现（非 ESP32 原生双分区 OTA），仅在通过 BLE 下发 WiFi 凭据后才会激活。生产环境建议仍通过 USB 烧录。
+### 7.2 ESP32-S3-Touch-AMOLED-2.16
 
-> 在 Port 列表里看不到 `/dev/cu.usbmodem*`？大概率是数据线只能充电。ESP32-C6 走原生 USB，macOS 免驱，换一根能传数据的线即可。
+| 选项 | 推荐值 |
+| --- | --- |
+| Board | **ESP32S3 Dev Module** |
+| USB CDC On Boot | **Enabled**（原生 USB 串口） |
+| CPU Frequency | **240 MHz** |
+| Flash Size | **16 MB (128 Mb)** |
+| PSRAM | **OPI PSRAM**（必须；480×480 画布约 450 KB） |
+| Partition Scheme | **16M Flash (3MB APP/9.9MB FATFS)** |
+| Upload Speed | 921600（失败时降到 460800） |
+| Port | `/dev/cu.usbmodem*` |
+
+> **PSRAM 必须开启**：本固件为 480×480 全屏双缓冲分配 `480 × 480 × 2 = 460800` 字节，必须落在 8 MB PSRAM 上。启动日志会打印 `Canvas buffer: 460800 bytes (PSRAM: yes)`；如果显示 `PSRAM: no` 或 `canvas allocation failed`，请检查 PSRAM 选项。
+
+> **关于分区方案与 OTA**：C6 使用 "Huge APP (3MB No OTA)" 是因为固件体积较大，需要完整 3MB APP 分区。固件中的 `ArduinoOTA` 是实验性 WiFi network OTA（单分区直接覆写，非 ESP32 原生双分区 OTA），仅在通过 BLE 下发 WiFi 凭据后才会激活。AMOLED 当前使用 3MB APP 分区，同样未启用 OTA。生产环境建议仍通过 USB 烧录。
 
 ---
 
 ## 8. 烧录固件
 
-1. 点击工具栏 **✓ Verify** 编译，首次编译耗时较长，请耐心等待。
-2. 编译通过后点击 **→ Upload**。
-3. 若上传卡在 `Connecting...`，按以下顺序手动进入下载模式：
+1. 用 USB-C **数据线**连接开发板与 Mac（只能充电的线不行）。
+2. 点击工具栏 **✓ Verify** 编译，首次编译耗时较长。
+3. 编译通过后点击 **→ Upload**。
+4. 若上传卡在 `Connecting...`，手动进入下载模式：
    1. 按住板上的 **BOOT** 键
-   2. 点按一下 **RESET** 键
+   2. 点按一下 **RESET** 键（AMOLED 板为 `RST` / `CHIP_PU`）
    3. 松开 **BOOT** 键
    4. 立即重新点 **Upload**
-4. 上传完成后开发板会自动复位，显示引导页（含 GitHub 二维码与设备名 `Buddy-XXXXXX`）。
+5. 上传完成后开发板会自动复位，显示引导页（含 GitHub 二维码与设备名 `Buddy-XXXXXX`）。
+
+> **AMOLED 首次烧录**：板子出厂带微雪演示固件，直接点 Upload 一般即可进入下载模式；若端口反复断开，按上面的 BOOT+RESET 组合进入 ROM 下载模式。烧录后若屏幕全黑但串口有日志，优先检查 `PSRAM=OPI PSRAM` 与 `Flash Size=16MB` 是否选对。
+
+### 8.1 命令行编译（可选）
+
+本仓库的两个工程已用以下命令在 Arduino-ESP32 3.3.11 下验证通过：
+
+```bash
+# ESP32-C6-LCD-1.47
+arduino-cli compile \
+  --fqbn "esp32:esp32:esp32c6:CDCOnBoot=cdc,FlashSize=4M,PartitionScheme=huge_app,CPUFreq=160" \
+  hardware
+
+# ESP32-S3-Touch-AMOLED-2.16
+arduino-cli compile \
+  --fqbn "esp32:esp32:esp32s3:CDCOnBoot=cdc,PSRAM=opi,FlashSize=16M,PartitionScheme=app3M_fat9M_16MB,CPUFreq=240" \
+  hardware_amoled_216
+```
 
 ---
 
 ## 9. 与 macOS 端 CodeIsland 配对
 
 1. 启动 [CodeIsland](https://github.com/wxtsky/CodeIsland) 主程序（需为支持 ESP32 桥接的版本）。
-2. 打开 **Preferences → ESP32 / Buddy** 面板，启用桥接开关。
+2. 打开 **Settings → Buddy**，启用 ESP32 桥接开关。
 3. 首次连接时 macOS 会请求蓝牙权限，授权后等待扫描到 `Buddy-XXXXXX`，点击连接。
-4. Buddy 屏幕出现 `Pair?` 后，短按 **BOOT** 确认配对；如果不想配对，长按 **BOOT** 拒绝。
+4. Buddy 屏幕出现 `Pair?` 后，短按业务键确认配对；如果不想配对，长按业务键拒绝。
 5. 触发任意 AI Coding Agent（例如让 Claude Code 跑一条命令），Buddy 屏幕会立即切到对应吉祥物的 **Work** 场景。
 6. 在 macOS 端可远程调节屏幕亮度（10%–100%）与翻转方向（朝上 / 朝下），无需重新烧录。
 
@@ -152,26 +223,60 @@ ESP32-C6 需要 **Arduino-ESP32 v3.0 或更高**。
 
 ## 10. 按键说明
 
-| 操作 | 行为 |
-| --- | --- |
-| 短按 BOOT | 切换到下一只吉祥物（Onboard / Demo 模式生效；BLE 已连上时由 Mac 决定显示哪只） |
-| 长按 ≥ 0.6 秒 | 切换 Demo 模式（自动轮播全部吉祥物） |
-| 配对页短按 BOOT | 确认当前 Mac 的配对请求 |
-| 配对页长按 BOOT | 拒绝当前 Mac 的配对请求 |
+| 场景 | C6（BOOT / GPIO9） | AMOLED（KEY3 / GPIO18） |
+| --- | --- | --- |
+| Onboard / Demo 短按 | Demo 下切下一只吉祥物；Onboard 下无动作 | 同左 |
+| Onboard / Demo 长按 | 切换 Demo 模式（自动轮播） | 同左 |
+| AGENT Alert（可回答的审批）短按 | 批准 | 同左 |
+| AGENT Alert 长按 | 拒绝（≥ 0.6 秒） | 拒绝（≥ 1 秒） |
+| AGENT Question 短按 / 长按 | 打开 / 跳过 | 同左 |
+| AGENT 普通画面短按 | 聚焦当前 Agent | 同左 |
+| AGENT 普通画面长按 | 忽略 | 同左 |
+| **AntiGravity Alert** 短按 | 聚焦 AntiGravity 窗口，需在 AntiGravity 应用内批准 | 同左 |
+| 配对页短按 / 长按 | 接受 / 拒绝 | 同左 |
+| 配对后长按 ≥ 3 秒 | 清除配对（工厂复位） | 同左 |
+
+> **AntiGravity 审批说明**：AntiGravity 的审批是 Mac 端的 display-only 状态，CodeIsland 只镜像、不接管，`permissionQueue` 为空。因此 Buddy 不能代批，短按只会把 AntiGravity 窗口带到前台；批准动作必须在 AntiGravity 自己的窗口完成。
+>
+> AMOLED 的长按阈值设为 1 秒（C6 为 0.6 秒），并改为每 1ms 采样按键，快速点按不会漏；短按批准、长按拒绝。
 
 ---
 
 ## 11. 串口调试
 
 - 波特率：`115200`
-- 启动时打印：开发板信息、BLE 设备名（`Buddy-XXXXXX`）
-- 此后每隔 ~2 秒打印一次：当前吉祥物 / 场景 / FPS / BLE 状态，便于排查问题
+- 启动时打印：开发板名称、芯片信息、PSRAM/画布大小、BLE 设备名（`Buddy-XXXXXX`）
+- 此后每隔 ~2 秒打印一次：当前吉祥物 / 场景 / FPS / BLE 状态 / 堆内存，便于排查问题
+- AMOLED 板使用原生 USB CDC；若串口监视器无输出，确认 `USB CDC On Boot = Enabled` 并重新选择端口
 
 ---
 
-## 12. FAQ
+## 12. AMOLED 新板适配说明与已知差异
+
+1. **屏幕驱动**：CO5300 走 QSPI（四线数据），不是 ST7789 的普通 SPI；因此固件使用 Arduino_GFX 的 `Arduino_ESP32QSPI` + `Arduino_CO5300`，而不是 Adafruit_ST7789。
+2. **无背光 GPIO**：AMOLED 亮度通过 CO5300 的 `0x51` 命令控制（`setBrightness(0..255)`），因此原来的 LEDC PWM 背光逻辑替换为面板命令；睡眠/空闲调光逻辑保持不变。
+3. **480×480 方形布局**：吉祥物被限制在屏幕中部 480×280 区域（上方保留动画余量），顶部只放设备名，工作区/统计/工具名/时间线/操作提示全部放在底部约 90 px。16×16 这类较高的精灵会自动缩小到该区域内。
+4. **UI 缩放**：文字与 8×8 工具图标按 480/172 ≈ 2.8 倍放大；吉祥物内部的 `z`、`?`、`!` 字符按当前视口比例动态缩放。
+5. **帧率**：目标 **15 FPS**（80MHz QSPI 下实测 Demo 约 **15.6 FPS**），Sleep/Onboard 10 FPS。480×480 全帧数据量约为 C6 的 4 倍，当前未做局部刷新；若后续实现脏矩形/局部刷屏，可再提高。
+6. **屏幕方向**：初始化时写入 `MADCTL = 0xA0`（与微雪官方示例一致）。若你的板子装壳后画面上下颠倒，把 `hardware_amoled_216/hardware_amoled_216.ino` 里的 `BUDDY_PANEL_MADCTL` 改成 `0x60` 重新烧录；日常翻转仍可用 Mac 端的“朝上/朝下”设置。
+7. **未使用的外设**：触摸、IMU、RTC、麦克风、扬声器、SD 卡、AXP2101 电量计均未接入 UI；后续可以基于它们做触摸审批、姿态翻转、电池显示等功能。
+8. **功耗与烧屏**：AMOLED 长时间显示静态高亮画面可能留下残影。固件的 Sleep 场景本身是深色低亮；若长期插电使用，建议开启 Mac 端亮度调节或定期切换 Demo。
+
+---
+
+## 13. FAQ
 
 Buddy 基于 Arduino 平台开发，上手门槛非常低；遇到问题时建议直接交给 AI 辅助排查。
+
+常见问题：
+
+- **C6 编译报 `BLEDevice.h` 找不到**：装成了 Arduino-ESP32 4.0.0，请降级到 3.3.11。
+- **AMOLED 编译报 `spiFrequencyToClockDiv`**：GFX 库版本过低，请升级到 1.7.0+。
+- **AMOLED 黑屏但串口正常**：检查 PSRAM 是否设为 OPI、Flash 是否 16MB、分区是否 3MB APP。
+- **屏幕方向不对**：改 `BUDDY_PANEL_MADCTL`（上下颠倒用 `0x60`，红蓝颠倒用 `0xA8`），或在 Mac 端切换“朝上/朝下”。
+- **一直扫不到 BLE**：检查 macOS 蓝牙权限，关闭再打开 Buddy 桥接开关。
+- **AntiGravity 提示审批但按键没批准**：AntiGravity 是 display-only 审批，CodeIsland 不接管；短按 KEY3 只会把 AntiGravity 窗口带到前台，请在 AntiGravity 应用内完成批准。Claude/Codex 等可回答审批仍支持短按批准、长按拒绝。
+- **按键短按没反应**：AMOLED 固件每 1ms 采样按键，正常短按不会漏；若串口连 `[BTN] raw` 都没有，检查是否按的是 KEY3（GPIO18）而不是 BOOT/PWR。
 
 ---
 
@@ -180,3 +285,7 @@ Buddy 基于 Arduino 平台开发，上手门槛非常低；遇到问题时建�
 与主仓库一致，见根目录 [LICENSE](../LICENSE)。
 
 Have fun & happy hacking — 让你的桌面也拥有一只 Buddy 🐾
+
+---
+
+最后更新：2026-12-14
