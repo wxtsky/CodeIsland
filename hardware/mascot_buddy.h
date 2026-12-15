@@ -15,6 +15,13 @@ static void drawBuddyBody(float dy, float squashX = 1.0f, float squashY = 1.0f) 
   float cx = 7.5f;
   auto rx = [&](float x) { return cx + (x - cx) * squashX; };
   auto ry = [&](float y) { return y * squashY + (1.0f - squashY) * 10.0f; };
+#if defined(BUDDY_HD_UI)
+  (void)rx;
+  // Smooth rounded body instead of 9 stacked pixel rows.
+  gfx->fillRoundRect(sx(2.5f), sy(ry(6.0f), dy),
+                     sw(10.0f * squashX), sh(9.0f * squashY),
+                     sw(2.9f), BUD_BODY);
+#else
   float rows[][3] = {
     {14,3,9}, {13,2,11}, {12,2,11}, {11,2,11}, {10,3,9},
     {9,3,9}, {8,3,9}, {7,3,9}, {6,4,7}
@@ -22,6 +29,7 @@ static void drawBuddyBody(float dy, float squashX = 1.0f, float squashY = 1.0f) 
   for (int i = 0; i < 9; i++) {
     gfx->fillRect(sx(rx(rows[i][1])), sy(ry(rows[i][0]), dy), sw(rows[i][2] * squashX), sh(1 * squashY), BUD_BODY);
   }
+#endif
   float earY = 4.0f * squashY + (1.0f - squashY) * 10.0f;
   gfx->fillRect(sx(rx(2.5f)), sy(earY, dy), sw(2.5f * squashX), sh(2 * squashY), BUD_BODY);
   gfx->fillRect(sx(rx(10.0f)), sy(earY, dy), sw(2.5f * squashX), sh(2 * squashY), BUD_BODY);

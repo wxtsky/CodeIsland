@@ -13,6 +13,23 @@
 
 static void drawCopilotBody(float dy, uint16_t earCol = COP_EARS,
                             uint16_t shellCol = COP_BODY, bool signal = false) {
+#if defined(BUDDY_HD_UI)
+  // Smooth hollow ear loops, stems, rounded rose shell and dark face screen.
+  gfx->fillRoundRect(sx(3), sy(5, dy), sw(3), sh(3), sw(1.0f), earCol);
+  gfx->fillRoundRect(sx(3.75f), sy(5.75f, dy), sw(1.5f), sh(1.5f), sw(0.55f), 0x0000);
+  gfx->fillRoundRect(sx(9), sy(5, dy), sw(3), sh(3), sw(1.0f), earCol);
+  gfx->fillRoundRect(sx(9.75f), sy(5.75f, dy), sw(1.5f), sh(1.5f), sw(0.55f), 0x0000);
+  if (signal) {
+    gfx->fillCircle(sx(5.25f), sy(6.5f, dy), sw(0.45f), dim565(COP_EYE, 0.6f));
+    gfx->fillCircle(sx(10.75f), sy(6.5f, dy), sw(0.45f), dim565(COP_EYE, 0.6f));
+  }
+  gfx->fillRoundRect(sx(4), sy(8, dy), sw(1), sh(1), sw(0.3f), earCol);
+  gfx->fillRoundRect(sx(10), sy(8, dy), sw(1), sh(1), sw(0.3f), earCol);
+  gfx->fillRoundRect(sx(2), sy(9, dy), sw(11), sh(5), sw(1.8f), shellCol);
+  gfx->fillRoundRect(sx(4), sy(10, dy), sw(7), sh(2.6f), sw(0.8f), COP_FACE);
+  gfx->fillRoundRect(sx(4), sy(14, dy), sw(7), sh(1), sw(0.45f), shellCol);
+  return;
+#endif
   // Ear loops (hollow rectangles)
   // Left ear
   gfx->fillRect(sx(3), sy(5, dy), sw(3), sh(1), earCol);  // top

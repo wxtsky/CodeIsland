@@ -12,8 +12,11 @@
 #define WB_KB_HI   0xFFFF
 
 static void drawWBBody(float dy, float scale = 1.0f) {
-  // Circle body (approximated with stacked rects)
+  // Circle body
   float cx = 7.5f, cy = 10.5f, r = 4.5f * scale;
+#if defined(BUDDY_HD_UI)
+  gfx->fillCircle(sx(cx), sy(cy, dy), sw(r), WB_BODY);
+#else
   for (int row = 0; row < 9; row++) {
     float frac = (float)row / 8.0f;
     float y = cy - r + frac * r * 2;
@@ -21,6 +24,7 @@ static void drawWBBody(float dy, float scale = 1.0f) {
     if (halfW < 0.5f) halfW = 0.5f;
     gfx->fillRect(sx(cx - halfW), sy(y, dy), sw(halfW * 2), sh(r * 2 / 9 + 0.1f), WB_BODY);
   }
+#endif
   // Antenna stem + tip
   gfx->fillRect(sx(7), sy(cy - r - 2.0f, dy), sw(1), sh(2), WB_DARK);
   gfx->fillRect(sx(6.2f), sy(cy - r - 3.2f, dy), sw(2.6f), sh(2), WB_LIGHT);

@@ -62,7 +62,7 @@ cd CodeIsland
 | [`hardware/hardware.ino`](hardware.ino) | C6 板级入口：ST7789 初始化、背光 PWM、按键、显示钩子 |
 | [`hardware/buddy_core.h`](buddy_core.h) | **共享固件核心**：BLE 协议、配对、场景状态机、全部 UI 绘制 |
 | [`hardware/buddy_gfx.h`](buddy_gfx.h) | 画布后端选择（Adafruit / Arduino GFX） |
-| [`hardware/mascot_*.h`](.) | 16 只吉祥物的像素动画绘制函数 |
+| [`hardware/mascot_*.h`](.) | 16 只吉祥物的动画绘制函数（C6 像素风；AMOLED 高清矢量渲染） |
 | [`hardware_amoled_216/hardware_amoled_216.ino`](../hardware_amoled_216/hardware_amoled_216.ino) | AMOLED 板级入口：CO5300 QSPI 初始化、亮度、按键、显示钩子 |
 | [`hardware/HARDWARE_NOTES.md`](HARDWARE_NOTES.md) | C6 引脚 / 上传踩坑笔记 |
 | [`hardware_amoled_216/HARDWARE_NOTES.md`](../hardware_amoled_216/HARDWARE_NOTES.md) | AMOLED 引脚 / 驱动 / 烧录笔记 |
@@ -122,7 +122,7 @@ cd CodeIsland
 
 > **版本坑**：Waveshare 文档写的是 `GFX Library for Arduino` v1.6.4，但库管理器里的 1.6.4 与 Arduino-ESP32 3.3.11 的 SPI API 不兼容（`spiFrequencyToClockDiv` 参数变化），会编译失败。请安装 **1.7.0 或更新版本**；1.7.0 已包含本板所需的 `Arduino_CO5300` 和 `Arduino_Canvas`。
 >
-> AMOLED 工程**不需要** Adafruit 系列库，也不需要 LVGL。IMU（QMI8658）使用固件内置的最小驱动实现四方向重力自动旋转；ES8311 音频驱动（`es8311.c/h`、`es8311_reg.h`）随 sketch 一起提供，语音片段已编译进 `voice_clips.h`；只有触摸需要额外安装 `SensorLib`。RTC、ES7210 麦克风当前固件未使用。
+> AMOLED 工程**不需要** Adafruit 系列库，也不需要 LVGL。IMU（QMI8658）使用固件内置的最小驱动实现四方向重力自动旋转；ES8311 音频驱动（`es8311.c/h`、`es8311_reg.h`）随 sketch 一起提供，语音片段已编译进 `voice_clips.h`；高清字体数据（`buddy_hd_fonts.h`，由 `assets/fonts/Nunito-Variable.ttf` 生成，SIL OFL 1.1）和工具图标（`buddy_hd_icons.h`）均已随工程提交，**无需安装额外 Arduino 库**；只有触摸需要额外安装 `SensorLib`。RTC、ES7210 麦克风当前固件未使用。
 
 > **BLE 库无需单独安装**：`BLEDevice` / `BLEServer` / `BLE2902` 已由 Arduino-ESP32 开发板包内置提供。
 
@@ -256,15 +256,16 @@ arduino-cli compile \
 
 1. **屏幕驱动**：CO5300 走 QSPI（四线数据），不是 ST7789 的普通 SPI；因此固件使用 Arduino_GFX 的 `Arduino_ESP32QSPI` + `Arduino_CO5300`，而不是 Adafruit_ST7789。
 2. **无背光 GPIO**：AMOLED 亮度通过 CO5300 的 `0x51` 命令控制（`setBrightness(0..255)`），因此原来的 LEDC PWM 背光逻辑替换为面板命令；睡眠/空闲调光逻辑保持不变。
-3. **480×480 方形布局**：吉祥物被限制在屏幕中部 480×280 区域（上方保留动画余量），顶部只放设备名，工作区/统计/工具名/时间线/操作提示全部放在底部约 90 px。16×16 这类较高的精灵会自动缩小到该区域内。
-4. **UI 缩放**：文字与 8×8 工具图标按 480/172 ≈ 2.8 倍放大；吉祥物内部的 `z`、`?`、`!` 字符按当前视口比例动态缩放。
-5. **帧率**：目标 **15 FPS**（80MHz QSPI 下实测 Demo 约 **15.6 FPS**），Sleep/Onboard 10 FPS。480×480 全帧数据量约为 C6 的 4 倍，当前未做局部刷新；若后续实现脏矩形/局部刷屏，可再提高。
+3. **480×480 方形布局**：吉祥物在屏幕中部 **480×256** 区域（`y = 92..348`，上方保留动画余量），底部约 132 px 放大排布工作区/统计/工具名/时间线/操作提示，适配高清字体尺寸。16×16 这类较高的精灵会自动缩小到该区域内。
+4. **高清字体与矢量渲染**：AMOLED 板不再使用 5×7 点阵字体和纯直角块。新增 `BuddyHDCanvas`（继承 `Arduino_Canvas`，`buddy_hd_canvas.h`）：内置 Nunito 开源字体的 **4bpp 抗锯齿 8 档字号**（`buddy_hd_fonts.h`，`z`/`?`/`!` 也走高清字体）、抗锯齿圆角矩形（带柔和竖向渐变）、圆形、三角形、凸多边形、线条和 24×24 抗锯齿工具图标（`buddy_hd_icons.h`）。Clawd/Droid/Gemini/Qwen 等 16 只吉祥物全部使用平滑圆角/渐变/抗锯齿图形，其中 Buddy/OpenCode/Dex/Qoder/AntiGravity/WorkBuddy/Copilot 的切片或方块造型改为光滑矢量形状。C6 仍保持原有 6×8 点阵渲染，布局零变化。
+5. **帧率**：目标 **15 FPS**（80MHz QSPI 下实测 **14.8–15.1 FPS**；面板 flush 约 50ms，高清渲染约 13–14ms），Sleep/Onboard 10 FPS。高清画布会记录上一帧实际绘制脏区，黑屏 `fillScreen()` 只清除脏区（相比全屏 13ms 清屏节省约 5–8ms），从而保持 15 FPS；设置覆盖层打开时跳过底层场景渲染。局部脏矩形回写面板尚未实现。
 6. **屏幕方向**：初始化时写入 `MADCTL = 0xA0`（与微雪官方示例一致）。若你的板子装壳后画面上下颠倒，把 `hardware_amoled_216/hardware_amoled_216.ino` 里的 `BUDDY_PANEL_MADCTL` 改成 `0x60` 重新烧录。
 7. **重力感应四方向自动旋转**：AMOLED 板通过 QMI8658 加速度计自动识别 0°/90°/180°/270° 四个方向并旋转画布，判定带 0.61g 阈值、1.5× 主轴优势比和 400ms 稳定防抖；平放/斜放不会乱转。Mac 端“朝上/朝下”会在重力方向基础上再叠加 180°。不需要时把 sketch 里的 `BUDDY_AUTO_ROTATE` 改为 `0` 即可关闭。
 8. **待审批语音提醒**：进入 `waitApproval` 状态时，AMOLED 板通过 ES8311 + NS4150B 播报“您有 <Agent 名> 待审批请求”，覆盖全部 24 个 sourceId（16 只吉祥物 + 8 个 stand-in）。I2S 使用官方 16 kHz（实测 8 kHz 配置在本板无声），8 kHz 语音片段在播放时 2× 上采样；播放在独立 FreeRTOS 任务中执行，不阻塞 15 FPS 显示。触发条件：进入待审批的边沿、待审批期间工具名变化（3 秒保护）、持续待审批每 30 秒重复提醒；`BUDDY_VOICE_ENABLED 0` 可关闭，`AUDIO_VOLUME` 调音量。语音片段可用 `hardware_amoled_216/scripts/generate_voice_clips.sh` 重新生成。
 9. **上滑设置界面**：在任意画面从下往上滑（位移 ≥70px）打开 Settings 覆盖层；支持 **Voice** 语音提醒开关、**Volume** 音量 −/+（步进 10）、**Brightness** 屏幕亮度 −/+（10%–100%，步进 10%）；点 **Close** 或向下滑关闭。设置写入 NVS（`voice` / `vol` / `bright`），重启保留；设置界面打开时强制使用活动亮度与 15 FPS。触摸坐标会按当前重力旋转方向映射，四方向下都可操作。
-10. **未使用的外设**：RTC、ES7210 麦克风、SD 卡、AXP2101 电量计均未接入 UI；后续可以基于它们做录音唤醒、电池显示等功能。
-11. **功耗与烧屏**：AMOLED 长时间显示静态高亮画面可能留下残影。固件的 Sleep 场景本身是深色低亮；若长期插电使用，建议开启 Mac 端亮度调节或定期切换 Demo。
+10. **字体与图标资源**：高清字体为 Nunito（SIL OFL 1.1，许可证位于 `hardware_amoled_216/assets/fonts/OFL.txt`），仅嵌入 ASCII 0x20–0x7E；非 ASCII 字符会显示为 `?`。修改字号/字重可编辑 `scripts/generate_hd_fonts.py` 后重新生成 `buddy_hd_fonts.h`；修改图标用 `scripts/generate_hd_icons.py`。两个脚本仅在重新生成时需要 Python + Pillow，正常编译烧录不需要。
+11. **未使用的外设**：RTC、ES7210 麦克风、SD 卡、AXP2101 电量计均未接入 UI；后续可以基于它们做录音唤醒、电池显示等功能。
+12. **功耗与烧屏**：AMOLED 长时间显示静态高亮画面可能留下残影。固件的 Sleep 场景本身是深色低亮；若长期插电使用，建议开启 Mac 端亮度调节或定期切换 Demo。
 
 ---
 

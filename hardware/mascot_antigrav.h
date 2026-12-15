@@ -13,9 +13,16 @@
 #define AG_KB_HI   0xFFFF
 
 static void drawAGBody(float dy, float scale = 1.0f) {
-  // "A" triangle: gradient approximated with horizontal slices
+  // "A" triangle: smooth vertical gradient from blue to pink to orange.
   float cx = 7.5f, topY = 10.0f - 6.0f * scale, botY = 10.0f + 6.0f * 0.3f * scale;
   float halfW = 5.0f * scale;
+#if defined(BUDDY_HD_UI)
+  gfx->fillTriangleGradient3(
+    sx(cx), sy(topY, dy),
+    sx(cx - halfW), sy(botY, dy),
+    sx(cx + halfW), sy(botY, dy),
+    AG_BLUE, AG_PINK, AG_ORANGE);
+#else
   uint16_t colors[] = { AG_BLUE, AG_BLUE, AG_PURPLE, AG_PURPLE, AG_PINK, AG_PINK, AG_ORANGE, AG_ORANGE };
   int slices = 8;
   for (int i = 0; i < slices; i++) {
@@ -25,6 +32,7 @@ static void drawAGBody(float dy, float scale = 1.0f) {
     if (w < 1.0f) w = 1.0f;
     gfx->fillRect(sx(cx - w / 2), sy(y, dy), sw(w), sh((botY - topY) / slices + 0.1f), colors[i]);
   }
+#endif
 }
 
 void antigravSleep(float t) {

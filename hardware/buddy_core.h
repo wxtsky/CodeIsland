@@ -153,6 +153,9 @@
 #ifndef BUDDY_TIMELINE_X
 #define BUDDY_TIMELINE_X 14
 #endif
+#ifndef BUDDY_TIMELINE_TEXT_OFFSET
+#define BUDDY_TIMELINE_TEXT_OFFSET (8 * BUDDY_ICON_SCALE)
+#endif
 
 #ifndef BUDDY_HEATMAP_Y
 #define BUDDY_HEATMAP_Y (LCD_H - 24)
@@ -735,25 +738,41 @@ uint8_t idleBrightness() {
 
 void drawShadowedText(const char* text, int x, int y, uint8_t textSize, uint16_t color) {
   gfx->setTextSize(textSize);
-  // 1px black drop shadow keeps the header readable when an animated
-  // mascot jumps behind it on the larger AMOLED panel.
+  // Black drop shadow keeps the header readable when an animated mascot
+  // jumps behind it on the larger AMOLED panel.  The HD font is thicker,
+  // so it gets a 2px offset; the C6 keeps its original 1px shadow.
+  // On AMOLED only the header area (y < 120) can overlap a jumping mascot,
+  // so the lower info labels skip the second text pass.
+#if defined(BUDDY_HD_UI)
+  if (y < 120) {
+    gfx->setTextColor(0x0000);
+    gfx->setCursor(x + 2, y + 2);
+    gfx->print(text);
+  }
+#else
   gfx->setTextColor(0x0000);
   gfx->setCursor(x + 1, y + 1);
   gfx->print(text);
+#endif
   gfx->setTextColor(color);
   gfx->setCursor(x, y);
   gfx->print(text);
 }
 
 void drawCenteredText(const char* text, int y, uint8_t textSize, uint16_t color) {
-  int16_t tw = strlen(text) * 6 * textSize;
+  int16_t tw = buddyTextWidth(text, textSize);
   drawShadowedText(text, (LCD_W - tw) / 2, y, textSize, color);
 }
 
 void drawCodeIslandQR(int x, int y, uint8_t scale) {
   int qrPixels = CODEISLAND_QR_SIZE * scale;
   int border = (scale > 4) ? scale : 4;
+#if defined(BUDDY_HD_UI)
+  // Keep the quiet zone crisp and square so the QR code scans reliably.
+  gfx->fillRectHard(x - border, y - border, qrPixels + 2 * border, qrPixels + 2 * border, RGB565(245, 245, 245));
+#else
   gfx->fillRect(x - border, y - border, qrPixels + 2 * border, qrPixels + 2 * border, RGB565(245, 245, 245));
+#endif
   for (int row = 0; row < CODEISLAND_QR_SIZE; row++) {
     for (int col = 0; col < CODEISLAND_QR_SIZE; col++) {
       char bit = (char)pgm_read_byte(&CODEISLAND_QR[row][col]);
@@ -1237,16 +1256,23 @@ void drawToolLabel(int baseY = BUDDY_TOOL_Y) {
   if (localStatus < 1 || localStatus > 4) return;
 
   ToolIcon icon = classifyTool(localTool);
-  const int16_t charW = 6 * BUDDY_TOOL_TEXT_SIZE;
-  const int16_t charH = 8 * BUDDY_TOOL_TEXT_SIZE;
+  const int16_t charH = buddyTextHeight(BUDDY_TOOL_TEXT_SIZE);
   const int16_t iconW = 8 * BUDDY_ICON_SCALE;
   const int16_t iconGap = (icon != ICON_NONE) ? 4 * BUDDY_ICON_SCALE : 0;
-  int16_t tw = strlen(localTool) * charW;
+  int16_t tw = buddyTextWidth(localTool, BUDDY_TOOL_TEXT_SIZE);
   int16_t totalW = tw + (icon != ICON_NONE ? iconW + iconGap : 0);
   int16_t startX = (LCD_W - totalW) / 2;
 
   if (icon != ICON_NONE) {
+#if defined(BUDDY_HD_UI)
+    // Align the icon with the visual centre of the cap height.
+    int16_t textCenterY = baseY + buddyTextAscent(BUDDY_TOOL_TEXT_SIZE) -
+                          buddyTextCapHeight(BUDDY_TOOL_TEXT_SIZE) / 2;
+    (void)charH;
+    drawToolIcon(icon, startX, textCenterY - iconW / 2, RGB565(80, 180, 220));
+#else
     drawToolIcon(icon, startX, baseY + (charH - iconW) / 2, RGB565(80, 180, 220));
+#endif
     startX += iconW + iconGap;
   }
 
@@ -1268,11 +1294,11 @@ void drawMascotName(const char* name) {
   if (localModel[0] != '\0') {
     char headerBuf[40];
     snprintf(headerBuf, sizeof(headerBuf), "%s | %s", name, localModel);
-    int16_t tw = strlen(headerBuf) * 6 * BUDDY_NAME_SIZE;
+    int16_t tw = buddyTextWidth(headerBuf, BUDDY_NAME_SIZE);
     drawShadowedText(headerBuf, (LCD_W - tw) / 2, BUDDY_NAME_Y, BUDDY_NAME_SIZE,
                      RGB565(160, 160, 170));
   } else {
-    int16_t tw = strlen(name) * 6 * BUDDY_NAME_PLAIN_SIZE;
+    int16_t tw = buddyTextWidth(name, BUDDY_NAME_PLAIN_SIZE);
     drawShadowedText(name, (LCD_W - tw) / 2, BUDDY_NAME_PLAIN_Y, BUDDY_NAME_PLAIN_SIZE,
                      RGB565(160, 160, 170));
   }
@@ -1285,7 +1311,7 @@ void drawWorkspaceLabel(int baseY = BUDDY_WORKSPACE_Y) {
   memcpy(localWs, bleWorkspaceName, sizeof(localWs));
   portEXIT_CRITICAL(&bleMux);
   if (localWs[0] == '\0') return;
-  int16_t tw = strlen(localWs) * 6 * BUDDY_WORKSPACE_SIZE;
+  int16_t tw = buddyTextWidth(localWs, BUDDY_WORKSPACE_SIZE);
   drawShadowedText(localWs, (LCD_W - tw) / 2, baseY, BUDDY_WORKSPACE_SIZE, BUDDY_WORKSPACE_COLOR);
 }
 
@@ -1331,7 +1357,7 @@ void drawStatsPanel() {
 
   char buf[32];
   snprintf(buf, sizeof(buf), "S:%d/%d  T:%d  %dm", actS, totS, toolC, durM);
-  int16_t tw = strlen(buf) * 6 * BUDDY_STATS_TEXT_SIZE;
+  int16_t tw = buddyTextWidth(buf, BUDDY_STATS_TEXT_SIZE);
   drawShadowedText(buf, (LCD_W - tw) / 2, BUDDY_STATS_Y, BUDDY_STATS_TEXT_SIZE, BUDDY_STATS_COLOR);
 }
 
@@ -1351,9 +1377,15 @@ void drawToolTimeline() {
     int y = BUDDY_TIMELINE_Y + i * BUDDY_TIMELINE_STEP;
     uint16_t markCol = localHist[i].success ? RGB565(50, 200, 50) : RGB565(200, 60, 60);
     int markSize = 3 * BUDDY_ICON_SCALE;
-    gfx->fillRect(BUDDY_TIMELINE_X, y + 2, markSize, markSize, markCol);
+#if defined(BUDDY_HD_UI)
+    int markY = y + buddyTextAscent(BUDDY_TIMELINE_TEXT_SIZE) -
+                buddyTextCapHeight(BUDDY_TIMELINE_TEXT_SIZE) / 2 - markSize / 2;
+#else
+    int markY = y + 2;
+#endif
+    gfx->fillRect(BUDDY_TIMELINE_X, markY, markSize, markSize, markCol);
     gfx->setTextColor(RGB565(120, 120, 140));
-    gfx->setCursor(BUDDY_TIMELINE_X + 8 * BUDDY_ICON_SCALE, y);
+    gfx->setCursor(BUDDY_TIMELINE_X + BUDDY_TIMELINE_TEXT_OFFSET, y);
     gfx->print(localHist[i].name);
   }
 }
@@ -1845,6 +1877,9 @@ void buddyLoop() {
   }
 
   // ---- Render ----
+  // The AMOLED board draws its own settings overlay in buddyDisplayPresent();
+  // skip the underlying scene while it is open to keep the frame budget.
+  if (!buddySettingsOpen) {
   gfx->fillScreen(0x0000);
 
   if (appMode == MODE_PAIR_CONFIRM) {
@@ -1967,6 +2002,7 @@ void buddyLoop() {
       }
     }
   }
+  }  // !buddySettingsOpen
 
   buddyDisplayPresent();
 

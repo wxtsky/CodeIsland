@@ -17,6 +17,7 @@
 #include "qmi8658_gravity.h"
 
 #define BUDDY_USE_ARDUINO_GFX 1
+#define BUDDY_HD_UI 1
 
 // Approval voice reminder over the onboard ES8311 + speaker. Set to 0 to
 // disable the audio task and drop the embedded voice clips (~300 KB).
@@ -95,79 +96,80 @@
 // particles and jump animations.  All info labels live in the bottom
 // 90 px, matching the C6 layout philosophy and keeping the top header
 // to just the device/agent name.
-#define BUDDY_MASCOT_AREA_Y 110
-#define BUDDY_MASCOT_AREA_H 280
+#define BUDDY_MASCOT_AREA_Y 92
+#define BUDDY_MASCOT_AREA_H 256
 
 #define BUDDY_DOT_W 12
 #define BUDDY_DOT_H 6
 
-#define BUDDY_NAME_Y        14
+#define BUDDY_NAME_Y        10
 #define BUDDY_NAME_SIZE     2
-#define BUDDY_NAME_PLAIN_Y   8
+#define BUDDY_NAME_PLAIN_Y   4
 #define BUDDY_NAME_PLAIN_SIZE 4
 
-#define BUDDY_WORKSPACE_Y     402
+#define BUDDY_WORKSPACE_Y     352
 #define BUDDY_WORKSPACE_SIZE   2
-#define BUDDY_WORK_WORKSPACE_Y 402
-#define BUDDY_ALERT_WORKSPACE_Y 402
+#define BUDDY_WORK_WORKSPACE_Y 352
+#define BUDDY_ALERT_WORKSPACE_Y 352
 
-#define BUDDY_STATS_Y          422
+#define BUDDY_STATS_Y          382
 #define BUDDY_STATS_TEXT_SIZE   2
 
-#define BUDDY_TOOL_Y           422
+#define BUDDY_TOOL_Y           388
 #define BUDDY_TOOL_TEXT_SIZE     3
-#define BUDDY_WORK_TOOL_Y      422
-#define BUDDY_ALERT_TOOL_Y     422
+#define BUDDY_WORK_TOOL_Y      388
+#define BUDDY_ALERT_TOOL_Y     382
 
-#define BUDDY_TIMELINE_Y         442
-#define BUDDY_TIMELINE_STEP       14
+#define BUDDY_TIMELINE_Y         412
+#define BUDDY_TIMELINE_STEP       26
 #define BUDDY_TIMELINE_MAX         2
 #define BUDDY_TIMELINE_TEXT_SIZE   1
 #define BUDDY_TIMELINE_X          20
+#define BUDDY_TIMELINE_TEXT_OFFSET 18
 
-#define BUDDY_HEATMAP_Y 474
+#define BUDDY_HEATMAP_Y 472
 #define BUDDY_HEATMAP_H   6
 
-#define BUDDY_ALERT_HINT_Y1 448
-#define BUDDY_ALERT_HINT_Y2 464
+#define BUDDY_ALERT_HINT_Y1 416
+#define BUDDY_ALERT_HINT_Y2 446
 #define BUDDY_ALERT_HINT_SIZE 2
 
-#define BUDDY_DONE_Y    448
-#define BUDDY_DONE_SIZE   3
+#define BUDDY_DONE_Y    414
+#define BUDDY_DONE_SIZE   4
 
 #define BUDDY_DEMO_Y    2
-#define BUDDY_DEMO_SIZE 2
+#define BUDDY_DEMO_SIZE 1
 
-#define BUDDY_PAIR_TITLE_Y      56
+#define BUDDY_PAIR_TITLE_Y      40
 #define BUDDY_PAIR_TITLE_SIZE    6
-#define BUDDY_PAIR_HOST_Y      124
+#define BUDDY_PAIR_HOST_Y      126
 #define BUDDY_PAIR_HOST_SIZE     2
-#define BUDDY_PAIR_ACCEPT_Y1   208
-#define BUDDY_PAIR_ACCEPT_Y2   244
+#define BUDDY_PAIR_ACCEPT_Y1   196
+#define BUDDY_PAIR_ACCEPT_Y2   236
 #define BUDDY_PAIR_ACCEPT_SIZE   3
-#define BUDDY_PAIR_REJECT_Y1   316
-#define BUDDY_PAIR_REJECT_Y2   348
+#define BUDDY_PAIR_REJECT_Y1   304
+#define BUDDY_PAIR_REJECT_Y2   334
 #define BUDDY_PAIR_REJECT_SIZE   2
-#define BUDDY_PAIR_TIMEOUT_Y   424
+#define BUDDY_PAIR_TIMEOUT_Y   410
 #define BUDDY_PAIR_TIMEOUT_SIZE  3
 
-#define BUDDY_ONBOARD_TITLE_Y     24
+#define BUDDY_ONBOARD_TITLE_Y      6
 #define BUDDY_ONBOARD_TITLE_SIZE   6
-#define BUDDY_ONBOARD_NAME_Y      84
+#define BUDDY_ONBOARD_NAME_Y      76
 #define BUDDY_ONBOARD_NAME_SIZE    2
-#define BUDDY_ONBOARD_SCAN_Y     108
+#define BUDDY_ONBOARD_SCAN_Y     100
 #define BUDDY_ONBOARD_SCAN_SIZE    2
-#define BUDDY_ONBOARD_QR_Y       132
-#define BUDDY_ONBOARD_QR_SCALE     7
-#define BUDDY_ONBOARD_HELP_Y     380
-#define BUDDY_ONBOARD_HELP_STEP   20
+#define BUDDY_ONBOARD_QR_Y       140
+#define BUDDY_ONBOARD_QR_SCALE     6
+#define BUDDY_ONBOARD_HELP_Y     346
+#define BUDDY_ONBOARD_HELP_STEP   25
 #define BUDDY_ONBOARD_HELP_SIZE    2
-#define BUDDY_ONBOARD_WAITING_Y  442
+#define BUDDY_ONBOARD_WAITING_Y  424
 #define BUDDY_ONBOARD_WAITING_SIZE 2
-#define BUDDY_ONBOARD_PAIRED_Y   442
+#define BUDDY_ONBOARD_PAIRED_Y   424
 #define BUDDY_ONBOARD_PAIRED_SIZE  2
-#define BUDDY_ONBOARD_FOOTER_Y   460
-#define BUDDY_ONBOARD_FOOTER_SIZE  2
+#define BUDDY_ONBOARD_FOOTER_Y   452
+#define BUDDY_ONBOARD_FOOTER_SIZE  1
 
 // Mascot jump/breathe offsets are damped on the larger panel: at 0.6 the
 // motion is still lively but tall sprites stay clear of the header.
@@ -182,7 +184,7 @@ Arduino_DataBus* bus = new Arduino_ESP32QSPI(
 Arduino_CO5300* panel = new Arduino_CO5300(
   bus, LCD_RESET, 0 /* rotation */, LCD_W, LCD_H, 0, 0, 0, 0);
 
-Arduino_Canvas* canvas = nullptr;
+BuddyHDCanvas* canvas = nullptr;
 bool imuReady = false;
 BuddyImu::GravityFilter imuFilter;
 unsigned long lastImuPoll = 0;
@@ -384,60 +386,61 @@ void buddyTouchToLogical(int16_t rawX, int16_t rawY, int16_t& lx, int16_t& ly) {
 
 void buddyDrawButton(int16_t x, int16_t y, int16_t w, int16_t h,
                      const char* label, uint16_t fill, uint16_t textColor) {
-  gfx->fillRoundRect(x, y, w, h, 12, fill);
-  gfx->setTextSize(3);  // 18x24
+  gfx->fillRoundRect(x, y, w, h, 16, fill);
+  gfx->setTextSize(3);
   gfx->setTextColor(textColor);
-  int16_t tw = (int16_t)(strlen(label) * 18);
-  gfx->setCursor(x + (w - tw) / 2, y + (h - 24) / 2);
+  int16_t tw = buddyTextWidth(label, 3);
+  int16_t lh = buddyTextHeight(3);
+  gfx->setCursor(x + (w - tw) / 2, y + (h - lh) / 2 + 1);
   gfx->print(label);
 }
 
 void buddyDrawTextAt(const char* text, int16_t cx, int16_t y, uint8_t size, uint16_t color) {
   gfx->setTextSize(size);
   gfx->setTextColor(color);
-  int16_t tw = (int16_t)(strlen(text) * 6 * size);
+  int16_t tw = buddyTextWidth(text, size);
   gfx->setCursor(cx - tw / 2, y);
   gfx->print(text);
 }
 
 void buddyDrawSettingsScreen() {
   gfx->fillScreen(0x0000);
-  drawCenteredText("Settings", 28, 4, RGB565(235, 235, 245));
-  drawCenteredText("Swipe down to close", 76, 1, RGB565(90, 90, 105));
+  drawCenteredText("Settings", 24, 5, RGB565(235, 235, 245));
+  drawCenteredText("Swipe down to close", 84, 1, RGB565(100, 100, 118));
 
   // Voice reminder toggle
   gfx->setTextSize(3);
-  gfx->setTextColor(RGB565(200, 200, 210));
-  gfx->setCursor(24, 140);
+  gfx->setTextColor(RGB565(205, 205, 215));
+  gfx->setCursor(28, 132);
   gfx->print("Voice");
-  buddyDrawButton(300, 124, 146, 64, voiceRuntimeEnabled ? "ON" : "OFF",
-                  voiceRuntimeEnabled ? RGB565(40, 170, 80) : RGB565(90, 90, 100),
+  buddyDrawButton(300, 120, 152, 64, voiceRuntimeEnabled ? "ON" : "OFF",
+                  voiceRuntimeEnabled ? RGB565(40, 180, 95) : RGB565(78, 78, 92),
                   0xFFFF);
 
   // Volume row
   gfx->setTextSize(3);
-  gfx->setTextColor(RGB565(200, 200, 210));
-  gfx->setCursor(24, 244);
+  gfx->setTextColor(RGB565(205, 205, 215));
+  gfx->setCursor(28, 236);
   gfx->print("Volume");
-  buddyDrawButton(190, 226, 80, 58, "-", RGB565(70, 70, 85), 0xFFFF);
+  buddyDrawButton(190, 222, 80, 64, "-", RGB565(60, 60, 78), 0xFFFF);
   char valueBuf[8];
   snprintf(valueBuf, sizeof(valueBuf), "%u", (unsigned)voiceRuntimeVolume);
-  buddyDrawTextAt(valueBuf, 315, 243, 3,
+  buddyDrawTextAt(valueBuf, 315, 236, 3,
                   voiceRuntimeEnabled ? 0xFFFF : RGB565(110, 110, 120));
-  buddyDrawButton(360, 226, 80, 58, "+", RGB565(70, 70, 85), 0xFFFF);
+  buddyDrawButton(360, 222, 80, 64, "+", RGB565(60, 60, 78), 0xFFFF);
 
   // Brightness row
   gfx->setTextSize(3);
-  gfx->setTextColor(RGB565(200, 200, 210));
-  gfx->setCursor(20, 348);
+  gfx->setTextColor(RGB565(205, 205, 215));
+  gfx->setCursor(28, 340);
   gfx->print("Brightness");
-  buddyDrawButton(190, 330, 80, 58, "-", RGB565(70, 70, 85), 0xFFFF);
+  buddyDrawButton(190, 326, 80, 64, "-", RGB565(60, 60, 78), 0xFFFF);
   snprintf(valueBuf, sizeof(valueBuf), "%u%%", (unsigned)buddyBrightnessPercent);
-  buddyDrawTextAt(valueBuf, 315, 347, 3, 0xFFFF);
-  buddyDrawButton(360, 330, 80, 58, "+", RGB565(70, 70, 85), 0xFFFF);
+  buddyDrawTextAt(valueBuf, 315, 340, 3, 0xFFFF);
+  buddyDrawButton(360, 326, 80, 64, "+", RGB565(60, 60, 78), 0xFFFF);
 
   // Close button
-  buddyDrawButton(160, 414, 160, 56, "Close", RGB565(60, 60, 78), 0xFFFF);
+  buddyDrawButton(160, 414, 160, 56, "Close", RGB565(52, 52, 68), 0xFFFF);
 }
 
 void buddyAdjustVolume(int delta) {
@@ -469,14 +472,14 @@ void buddyToggleVoice() {
 
 void buddySettingsTap(int16_t x, int16_t y) {
   Serial.printf("[SETTINGS] tap logical=(%d,%d)\n", x, y);
-  if (y >= 110 && y <= 202 && x >= 286) { buddyToggleVoice(); return; }
-  if (y >= 214 && y <= 302) {
-    if (x >= 180 && x <= 282) { buddyAdjustVolume(-10); return; }
-    if (x >= 348 && x <= 452) { buddyAdjustVolume(+10); return; }
+  if (y >= 108 && y <= 198 && x >= 286) { buddyToggleVoice(); return; }
+  if (y >= 210 && y <= 302) {
+    if (x >= 178 && x <= 282) { buddyAdjustVolume(-10); return; }
+    if (x >= 350 && x <= 456) { buddyAdjustVolume(+10); return; }
   }
-  if (y >= 316 && y <= 404) {
-    if (x >= 180 && x <= 282) { buddyAdjustBrightness(-10); return; }
-    if (x >= 348 && x <= 452) { buddyAdjustBrightness(+10); return; }
+  if (y >= 312 && y <= 404) {
+    if (x >= 178 && x <= 282) { buddyAdjustBrightness(-10); return; }
+    if (x >= 350 && x <= 456) { buddyAdjustBrightness(+10); return; }
   }
   if (y >= 404 && y <= 480 && x >= 140 && x <= 340) {
     settingsOpen = false;
@@ -571,7 +574,7 @@ void buddyDisplaySetup() {
   if (!psramFound()) {
     Serial.println("[LCD]  ERROR: PSRAM not detected; enable PSRAM (OPI) in Tools menu");
   }
-  canvas = new Arduino_Canvas(LCD_W, LCD_H, panel);
+  canvas = new BuddyHDCanvas(LCD_W, LCD_H, panel);
   if (!canvas || !canvas->begin(GFX_SKIP_OUTPUT_BEGIN)) {
     Serial.println("[LCD]  FATAL: 480x480 canvas allocation failed");
     while (true) delay(1000);

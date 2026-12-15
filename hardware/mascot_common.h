@@ -1,6 +1,9 @@
 #pragma once
 #include "buddy_gfx.h"
 #include <math.h>
+#if defined(BUDDY_HD_UI)
+#include "../hardware_amoled_216/buddy_hd_icons.h"
+#endif
 
 // Shared drawing context and helpers used by all mascot headers
 extern BuddyCanvas* gfx;
@@ -107,8 +110,12 @@ inline void fillRotatedRect(float rx, float ry, float rw, float rh,
     px[i] = sx(rotX);
     py[i] = sy(rotY, dy);
   }
+#if defined(BUDDY_HD_UI)
+  gfx->fillConvexPolygon(px, py, 4, color);
+#else
   gfx->fillTriangle(px[0],py[0], px[1],py[1], px[2],py[2], color);
   gfx->fillTriangle(px[0],py[0], px[2],py[2], px[3],py[3], color);
+#endif
 }
 
 // Common alert jump keyframes (shared by most mascots)
@@ -213,6 +220,15 @@ inline void drawBang(float bangOp, float bangSc, float jumpY, float dy,
     drawQuestionMark(bangOp, bangSc, jumpY, QUESTION_COLOR, baseY);
     return;
   }
+#if defined(BUDDY_HD_UI)
+  // HD font exclamation mark (crisp, proportional) instead of block bars.
+  (void)bangSc;
+  gfx->setTextSize(buddyTextScale(3));
+  gfx->setTextColor(dim565(alertCol, bangOp));
+  gfx->setCursor(sx(13.0f), sy(baseY + jumpY * 0.15f));
+  gfx->print("!");
+  return;
+#else
   float bx = 13.0f;
   float by = baseY + jumpY * 0.15f;
   float bw = 2.0f * bangSc;
@@ -220,6 +236,7 @@ inline void drawBang(float bangOp, float bangSc, float jumpY, float dy,
   float bh2 = 1.5f * bangSc;
   gfx->fillRect(sx(bx), sy(by), sw(bw), sh(bh1), alertCol);
   gfx->fillRect(sx(bx), sy(by + 4.0f * bangSc), sw(bw), sh(bh2), alertCol);
+#endif
 }
 
 // Tool icon classification
@@ -254,6 +271,19 @@ static const uint8_t ICON_SEARCH_BMP[] PROGMEM = {
 
 inline void drawToolIcon(ToolIcon icon, int px, int py, uint16_t color) {
   if (icon == ICON_NONE) return;
+#if defined(BUDDY_HD_UI)
+  const uint8_t* hd = nullptr;
+  switch (icon) {
+    case ICON_TERMINAL: hd = kBuddyHdIconTerminal; break;
+    case ICON_FILE:     hd = kBuddyHdIconFile;     break;
+    case ICON_WEB:      hd = kBuddyHdIconWeb;      break;
+    case ICON_AGENT:    hd = kBuddyHdIconAgent;    break;
+    case ICON_SEARCH:   hd = kBuddyHdIconSearch;   break;
+    default: return;
+  }
+  if (hd) gfx->drawAlphaBitmap(hd, px, py, 24, 24, color);
+  return;
+#endif
   const uint8_t* bmp = nullptr;
   switch (icon) {
     case ICON_TERMINAL: bmp = ICON_TERMINAL_BMP; break;

@@ -110,22 +110,24 @@ bus->writeC8D8(0x36, 0xA0);   // 面板方向，官方示例固定值
 ### 4.2 双缓冲画布
 
 ```cpp
-canvas = new Arduino_Canvas(480, 480, panel);
-canvas->begin(GFX_SKIP_OUTPUT_BEGIN);  // 面板已 begin，跳过重复初始化
-gfx = canvas;                          // 吉祥物代码统一通过 gfx 绘制
+canvas = new BuddyHDCanvas(480, 480, panel);  // 继承 Arduino_Canvas，高清渲染层
+canvas->begin(GFX_SKIP_OUTPUT_BEGIN);        // 面板已 begin，跳过重复初始化
+gfx = canvas;                                // 吉祥物代码统一通过 gfx 绘制
 
 // 每帧
-canvas->flush();                       // 460800 字节经 QSPI 推给面板
+canvas->flush();                             // 460800 字节经 QSPI 推给面板
 ```
 
 - 画布必须放在 **PSRAM**：`480 × 480 × 2 = 460800` 字节，内部 SRAM 放不下。Arduino-ESP32 在 PSRAM 开启时，大块 `aligned_alloc` 会落到 PSRAM。
 - 启动日志会打印 `Canvas buffer: 460800 bytes (PSRAM: yes)`；若不是，先检查 PSRAM 设置。
 - `Arduino_Canvas` 的 `setRotation(0/2)` 只改绘制坐标，不重写面板 `MADCTL`；Mac 端“朝上/朝下”通过它实现。
+- `BuddyHDCanvas` 记录上一帧实际绘制区域（脏矩形），黑色 `fillScreen()` 只清除该区域而不是 memset 全部 460800 字节；旋转变化或首次清屏时仍全屏清除。
 
 ### 4.3 帧率
 
-- 全屏 480×480 RGB565 每帧 460800 字节，QSPI 初始化为 **80 MHz**（实测稳定），但 CPU 还要做 FIFO 转换。
-- 目标 **15 FPS**（`BUDDY_FPS_ACTIVE`），实测 Demo 约 **15.6 FPS**；Sleep/Onboard 10 FPS。
+- 全屏 480×480 RGB565 每帧 460800 字节，QSPI 初始化为 **80 MHz**（实测稳定），但 CPU 还要做 FIFO 转换；面板 flush 实测约 49–50 ms/帧。
+- 目标 **15 FPS**（`BUDDY_FPS_ACTIVE`），高清渲染上板实测 **14.8–15.1 FPS**（渲染约 13–14 ms，其中脏区清屏约 8 ms、吉祥物约 3 ms、文字/信息约 1.5–2.5 ms）；Sleep/Onboard 10 FPS。
+- 全屏 `memset` 清屏在 PSRAM 上约 12.8 ms，会把帧时间推到 68 ms 以上掉到 ~14 FPS；因此 `BuddyHDCanvas` 用脏矩形清屏，把渲染压回 ~13–14 ms。
 - Demo 自动轮播为 **5 秒/场景**（`AUTO_CYCLE_MS`，约 20 秒/只吉祥物）；短按 KEY3 可立即切下一只。若觉得慢/快，直接改这个宏。
 - AMOLED 在极低亮度（约 `< 20/255`）可能出现 PWM 调光闪烁；若遇到，调高 `BUDDY_IDLE_BRIGHT` / `BUDDY_SLEEP_BRIGHT`。
 - 调试/测帧率：在 sketch 顶部临时 `#define BUDDY_START_IN_DEMO 1`，可跳过二维码直接进 Demo；测完删除即可。
@@ -162,32 +164,53 @@ canvas->flush();                       // 460800 字节经 QSPI 推给面板
 - Settings 控件（逻辑坐标 480×480）：Voice 开关（右侧 ON/OFF）、Volume `−`/`+`（步进 10，范围 0–100）、Brightness `−`/`+`（步进 10，范围 10%–100%）、Close 按钮；点击 Close 或向下滑（>70px）关闭。
 - 持久化：`voice`（bool）、`vol`（uint8）、`bright`（uint8，由 `buddy_core.h` 的 NVS 防抖保存）；重启后自动恢复。调整亮度时设置 `nvsDirty=true`，核心会平滑过渡到新亮度。
 
+### 4.7 高清字体与矢量渲染（`BUDDY_HD_UI`）
+
+- sketch 顶部定义 `BUDDY_HD_UI 1`；`hardware/buddy_gfx.h` 据此把 `BuddyCanvas` 切换为 `BuddyHDCanvas`，C6 不定义该宏，仍用 Adafruit `GFXcanvas16` 与原 6×8 点阵字体，行为/布局完全不变。
+- `buddy_hd_canvas.h`：继承 `Arduino_Canvas`，隐藏基类的 `fillRect/fillRoundRect/fillCircle/fillTriangle/drawLine/fillScreen` 及文字接口：
+  - `fillRect`：`w<10 || h<10` 时保持像素精确（QR 模块、图标、热力图、状态点等）；其余自动画成带竖向柔和渐变（顶部 +10%、底部 -16%）的抗锯齿圆角矩形（圆角半径 `min(w,h)×0.22`，上限 18px）。
+  - `fillRoundRect`：按指定半径绘制抗锯齿圆角渐变矩形。
+  - `fillCircle`：按行解析求内/外弦长，内部整行填充、仅边缘 1–2 像素做距离抗锯齿，带竖向渐变。
+  - `fillTriangle` / `fillTriangleGradient` / `fillTriangleGradient3`：边上距离场抗锯齿，行内增量求边界；三档渐变用于 AntiGravity 的蓝→粉→橙三角形。
+  - `fillConvexPolygon`：凸多边形半平面距离场抗锯齿，用于旋转手臂（替代两个三角形拼接的接缝）。
+  - `drawLine`：距离场抗锯齿，默认 2px 宽；Dex 的 `>` 终端提示用宽线条绘制。
+  - `drawAlphaBitmap`：4bpp alpha 位图着色叠加，用于 24×24 HD 工具图标。
+- 字体（`buddy_hd_fonts.h`，约 313 KB 二进制，由 `scripts/generate_hd_fonts.py` 从 `assets/fonts/Nunito-Variable.ttf` 生成）：
+  - 仅 ASCII 0x20–0x7E，Nunito 可变字体按字号选字重；4bpp alpha（16 级抗锯齿），每行按字节对齐（高半字节在前）。
+  - `textSize 1..8` 对应 em 18/21/26/32/40/54/64/76 px，行高 26/30/37/45/56/75/88/104 px；字重 Semibold/Semibold/Bold/Bold/ExtraBold/ExtraBold/Black/Black。
+  - `buddy_core.h` 的居中/标签/工具名宽度全部改用 `buddyTextWidth()`，C6 返回原始的 `strlen×6×size`，AMOLED 返回真实字形步进。
+  - 只有 `y < 120` 的顶部标题绘制 2px 黑色投影（会被跳跃吉祥物遮挡）；底部信息/引导页/配对页/设置页在纯黑背景上，跳过投影节省渲染时间。
+- 图标（`buddy_hd_icons.h`，由 `scripts/generate_hd_icons.py` 用 Pillow 4× 超采样后 LANCZOS 缩小生成）：Terminal/File/Web/Agent/Search 五个 24×24 4bpp alpha 图标，以当前强调色着色，拼在工具名左侧。
+- 吉祥物平滑化：公共宏 `BUDDY_HD_UI` 下，`mascot_common.h` 的 `fillRotatedRect` 改用 `fillConvexPolygon`、`drawBang` 改用高清字体 `!`；Buddy/OpenCode/Dex/Qoder/AntiGravity/WorkBuddy/Copilot 的像素切片或方块拼接造型在 HD 分支改为圆角矩形/圆形/云朵圆角组合/三档渐变三角形/圆角耳机壳+屏幕，C6 保留原实现。
+- 预览/迭代：字体与图标脚本仅重新生成资源时需要 Python 3 + Pillow；正常 `arduino-cli compile` 不需要 Python。字体来源 Nunito（SIL OFL 1.1，许可证见 `assets/fonts/OFL.txt`）。
+
 ---
 
 ## 5. UI 布局
 
-吉祥物画布固定为屏幕中部的 **480×280** 区域（`y = 110..390`）：
+吉祥物画布固定为屏幕中部的 **480×256** 区域（`y = 92..348`），底部约 132 px 留给放大后的高清文字：
 
 ```
 ┌──────────────────────────────┐  y=0
-│  状态点 / 设备名 · 模型         │  顶部 0..40
-│        （动画余量）            │  40..110
-├──────────────────────────────┤  y=110
+│  状态点 / 设备名 · 模型         │  顶部约 0..60
+│        （动画余量）            │  60..92
+├──────────────────────────────┤  y=92
 │                              │
-│        吉祥物 480×280         │
+│        吉祥物 480×256         │
 │                              │
-├──────────────────────────────┤  y=390
-│  工作区 / 统计 / 工具名         │  底部 90 px
+├──────────────────────────────┤  y=348
+│  工作区 / 统计 / 工具名         │  底部约 132 px
 │  时间线 / 操作提示 / 热力图      │
 └──────────────────────────────┘  y=480
 ```
 
-- 15×10、16×16、16×14 等不同视口会按 `480×280` 区域自动缩放；16×16 的精灵约 280×280，15×10 的精灵约 420×280。
-- 长天线、睡眠 `z` 粒子和 Alert/Question 跳跃动画会进入顶部与吉祥物区域之间的约 70 px 余量，因此顶部只保留设备名；工作区/统计等文字全部放在底部，避免被动画遮挡。
-- 吉祥物内部的 `z`、`?`、`!` 字符按当前视口比例动态缩放（`buddyTextScale()`），保持与 C6 172 宽屏幕一致的视觉比例。
-- 8×8 工具图标按 `BUDDY_ICON_SCALE = 3` 放大到 24×24。
+- 15×10、16×16、16×14 等不同视口会按 `480×256` 区域自动缩放；16×16 的精灵约 256×256，15×10 的精灵约 384×256。
+- 布局宏（`hardware_amoled_216.ino`）按 HD 字体行高排布：头部名称 size2（em21）y=10，无模型名称 size4（em32）y=4；底部工作区 size2 y=352、工具名 size3（em26）y=388（Alert 态 y=382）、统计 size2 y=382、时间线 size1（em18）y=412 步进 26 最多 2 行、操作提示 size2 y=416/446、热力图 y=472；配对/引导页已按新字号重新排布并留出底部边距。
+- 引导页二维码 scale=6（198×198，白色静区用 `fillRectHard` 保持直角与精确边界），标题 size6（em54）y=6。
+- 吉祥物内部的 `z`、`?`、`!` 字符按当前视口比例动态缩放（`buddyTextScale()`），映射到高清字号；`!` 直接由高清字体绘制。
+- 工具图标为 24×24 4bpp alpha 矢量风格图标（`BUDDY_ICON_SCALE = 3` 对应 24px；图标数组固定 24×24）。
 - 跳跃/呼吸位移在 AMOLED 上按 `BUDDY_ANIM_DY_SCALE = 0.6` 收敛，既保留动画弹性，又避免长天线/高精灵频繁顶出屏幕。
-- Alert/Question 的极端跳跃帧仍可能越过余量到达屏幕顶部（这是原作动画的一部分），顶部文字在吉祥物之后绘制并带 1px 黑色投影，保证可读。若希望完全避免，可减小 `BUDDY_MASCOT_AREA_H` 或调整对应吉祥物的跳跃关键帧。
+- Alert/Question 的极端跳跃帧仍可能越过余量到达屏幕顶部（这是原作动画的一部分），顶部名称在吉祥物之后绘制并带 2px 黑色投影，保证可读。若希望完全避免，可减小 `BUDDY_MASCOT_AREA_H` 或调整对应吉祥物的跳跃关键帧。
 
 布局宏都在 `hardware_amoled_216/hardware_amoled_216.ino` 顶部，想微调文字位置直接改宏即可，不需要动共享核心。
 
@@ -241,7 +264,8 @@ canvas->flush();                       // 460800 字节经 QSPI 推给面板
 - 按键：1ms 采样；短按批准、长按拒绝。AntiGravity 的审批经 Mac 日志确认为 display-only（`permission queue is empty`），固件改为短按 focus 请求；实测短按可打开 AntiGravity 窗口。
 - 重力旋转：QMI8658 四方向自动旋转实机验证通过（四个方向界面均保持正向）；平放/斜放不误触发。
 - 语音提醒：ES8311 + NS4150B 在 16 kHz I2S 下实测可播报“您有 Claude 待审批请求”；8 kHz 配置在本板无声（官方 16 kHz 示例正常），因此最终采用 16 kHz + 8 kHz 片段 2× 上采样；播放前 30ms PA 等待 + 96ms 预卷，避免开头“您”被吞。
-- 触摸/设置界面：CST9220 初始化成功；实测上滑打开 Settings，Volume 80→50、Brightness 80%→70%、Close 均生效并写入 NVS；重启后恢复 brightness=70%、volume=50。
+- 触摸/设置界面：CST9220 初始化成功；实测上滑打开 Settings，Volume 80→50、Brightness 80%→70%、Close 均生效并写入 NVS；重启后恢复 brightness=70%、volume=50。高清版 Settings 控件重新排版后（Voice 300,120,152×64；Volume/Brightness ± 190/360,222/326,80×64；Close 160,414,160×56）需再实机确认一次点击命中。
+- 高清渲染：主机端预览工具核对设置页/引导页/配对页/三个 Agent 场景及 16 只吉祥物三状态；上板后 `arduino-cli compile` AMOLED 1,410,143 字节（44%）、C6 880,694 字节（27%，未受影响）；启动日志 `TOUCH ready / IMU ready / ES8311 ready / Canvas buffer 460800 (PSRAM: yes)`；运行日志 OpenCode/AntiGravity 实时帧 `fps=14.8–15.1`，堆内存约 201,956 字节，无花屏/崩溃。
 
 ### NimBLE 启动日志说明
 
