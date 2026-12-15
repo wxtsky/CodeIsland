@@ -481,6 +481,9 @@ void buddyDisplaySetup();
 void buddyDisplayPresent();
 void buddyDisplaySetBrightness(uint8_t value);
 void buddyDisplaySetRotation(uint8_t rotation);
+#ifdef BUDDY_HAS_VOICE
+void buddyVoiceAnnounce(uint8_t sourceId);
+#endif
 
 // --- Mascot function pointer table ---
 typedef void (*DrawFunc)(float t);
@@ -550,6 +553,82 @@ const char* nameForSource(uint8_t sourceId) {
   if (sourceId < NUM_SOURCE_IDS) return standInMascots[sourceId - NUM_MASCOTS].name;
   return mascots[0].name;
 }
+
+#ifdef BUDDY_HAS_VOICE
+// Announce when an agent enters "waiting for approval" (status 3).  The Mac
+// repeats frames on every heartbeat and may alternate between active agents,
+// so track state per source:
+//   - non-3 -> 3 edge announces immediately
+//   - while staying in status 3, a changed non-empty tool name re-announces
+//     (usually a new approval request), with a 3 s guard
+//   - a 30 s reminder repeats while the same approval stays pending
+// Leaving AGENT mode / disconnecting resets the tracking so a reconnect
+// re-announces a still-pending approval.
+#ifndef BUDDY_VOICE_REMINDER_MS
+#define BUDDY_VOICE_REMINDER_MS 30000UL
+#endif
+static uint8_t voiceLastStatus[NUM_SOURCE_IDS];
+static uint32_t voiceLastToolHash[NUM_SOURCE_IDS];
+static unsigned long voiceLastAnnounceMs[NUM_SOURCE_IDS];
+static bool voiceTrackingActive = false;
+
+static uint32_t hashToolName(const char* s) {
+  uint32_t h = 2166136261u;
+  while (*s) {
+    h ^= (uint8_t)*s++;
+    h *= 16777619u;
+  }
+  return h;
+}
+
+void buddyCheckApprovalVoice() {
+  if (appMode != MODE_AGENT || !bleConnected) {
+    if (voiceTrackingActive) {
+      voiceTrackingActive = false;
+    }
+    return;
+  }
+  if (!voiceTrackingActive) {
+    memset(voiceLastStatus, 0xFF, sizeof(voiceLastStatus));
+    memset(voiceLastToolHash, 0, sizeof(voiceLastToolHash));
+    memset(voiceLastAnnounceMs, 0, sizeof(voiceLastAnnounceMs));
+    voiceTrackingActive = true;
+  }
+
+  uint8_t src, sts;
+  char tool[18];
+  portENTER_CRITICAL(&bleMux);
+  src = bleSourceId;
+  sts = bleStatusId;
+  memcpy(tool, bleToolName, sizeof(tool));
+  portEXIT_CRITICAL(&bleMux);
+  tool[sizeof(tool) - 1] = '\0';
+  if (src >= NUM_SOURCE_IDS) src = 0;
+
+  unsigned long now = millis();
+  uint8_t prev = voiceLastStatus[src];
+  uint32_t toolHash = hashToolName(tool);
+  uint32_t prevToolHash = voiceLastToolHash[src];
+  voiceLastStatus[src] = sts;
+  voiceLastToolHash[src] = toolHash;
+
+  bool announce = false;
+  if (sts == 3) {
+    if (prev != 3) {
+      announce = true;
+    } else if (tool[0] != '\0' && toolHash != prevToolHash &&
+               (now - voiceLastAnnounceMs[src]) > 3000UL) {
+      announce = true;
+    } else if ((now - voiceLastAnnounceMs[src]) >= BUDDY_VOICE_REMINDER_MS) {
+      announce = true;
+    }
+  }
+  if (announce) {
+    voiceLastAnnounceMs[src] = now;
+    buddyVoiceAnnounce(src);
+  }
+}
+#endif
 
 // --- Mode ---
 uint8_t currentMascotIdx = 0;
@@ -1551,6 +1630,10 @@ void buddyLoop() {
   if (shouldApplyOrientation) {
     applyBuddyScreenOrientation(localOrientation);
   }
+
+#ifdef BUDDY_HAS_VOICE
+  buddyCheckApprovalVoice();
+#endif
 
   // Button handling
   int btn = pollButton(now);

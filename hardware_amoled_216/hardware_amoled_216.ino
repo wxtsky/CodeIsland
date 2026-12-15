@@ -17,6 +17,16 @@
 
 #define BUDDY_USE_ARDUINO_GFX 1
 
+// Approval voice reminder over the onboard ES8311 + speaker. Set to 0 to
+// disable the audio task and drop the embedded voice clips (~300 KB).
+#define BUDDY_VOICE_ENABLED 1
+#if BUDDY_VOICE_ENABLED
+#define BUDDY_HAS_VOICE 1
+#include "ESP_I2S.h"
+#include "es8311.h"
+#include "voice_clips.h"
+#endif
+
 // --- Display (board-fixed) ---
 #define LCD_SDIO0 4
 #define LCD_SDIO1 5
@@ -33,6 +43,16 @@
 // --- Shared I2C (AXP2101 / touch / IMU / RTC / codec) ---
 #define IIC_SDA 15
 #define IIC_SCL 14
+
+// --- Audio: ES8311 codec + speaker amp (official Waveshare pinout) ---
+#define AUDIO_I2S_BCK  9
+#define AUDIO_I2S_WS   45
+#define AUDIO_I2S_DOUT 8
+#define AUDIO_I2S_DIN  10
+#define AUDIO_I2S_MCLK 42
+#define AUDIO_PA_PIN   46
+#define AUDIO_SAMPLE_RATE 16000
+#define AUDIO_VOLUME      80
 
 // --- User key ---
 #define BTN_PIN 18
@@ -185,6 +205,131 @@ void buddyImuPoll() {
   }
 }
 
+#if BUDDY_VOICE_ENABLED
+// ============================================================
+//  Voice reminder: ES8311 codec + speaker amp on a dedicated task
+// ============================================================
+I2SClass audioI2s;
+es8311_handle_t audioCodec = nullptr;
+QueueHandle_t voiceQueue = nullptr;
+bool audioReady = false;
+
+bool buddyAudioHardwareInit() {
+  pinMode(AUDIO_PA_PIN, OUTPUT);
+  digitalWrite(AUDIO_PA_PIN, LOW);
+
+  audioI2s.setPins(AUDIO_I2S_BCK, AUDIO_I2S_WS, AUDIO_I2S_DOUT,
+                   AUDIO_I2S_DIN, AUDIO_I2S_MCLK);
+  if (!audioI2s.begin(I2S_MODE_STD, AUDIO_SAMPLE_RATE, I2S_DATA_BIT_WIDTH_16BIT,
+                      I2S_SLOT_MODE_STEREO, I2S_STD_SLOT_BOTH)) {
+    Serial.println("[VOICE] I2S init failed");
+    return false;
+  }
+
+  audioCodec = es8311_create(0, ES8311_ADDRRES_0);
+  if (!audioCodec) {
+    Serial.println("[VOICE] ES8311 create failed");
+    return false;
+  }
+  const es8311_clock_config_t clk = {
+    .mclk_inverted = false,
+    .sclk_inverted = false,
+    .mclk_from_mclk_pin = true,
+    .mclk_frequency = AUDIO_SAMPLE_RATE * 256,
+    .sample_frequency = AUDIO_SAMPLE_RATE,
+  };
+  if (es8311_init(audioCodec, &clk, ES8311_RESOLUTION_16, ES8311_RESOLUTION_16) != ESP_OK ||
+      es8311_sample_frequency_config(audioCodec, clk.mclk_frequency, clk.sample_frequency) != ESP_OK) {
+    Serial.println("[VOICE] ES8311 init failed");
+    return false;
+  }
+  es8311_microphone_config(audioCodec, false);
+  es8311_voice_volume_set(audioCodec, AUDIO_VOLUME, NULL);
+  return true;
+}
+
+// Voice clips are 8 kHz / 16-bit signed mono.  The ES8311/I2S runs at the
+// official 16 kHz rate, so upsample 2x (linear midpoint + current sample)
+// and duplicate mono to both stereo slots.
+void buddyPlayVoicePcm(const uint8_t* data, uint16_t bytes) {
+  int16_t frame[512];  // 256 stereo frames = 128 input samples upsampled 2x
+  size_t remaining = bytes;
+  int32_t prev = 0;
+  bool havePrev = false;
+  while (remaining >= 2) {
+    size_t inSamples = remaining / 2;
+    if (inSamples > 128) inSamples = 128;
+    size_t outFrames = 0;
+    for (size_t i = 0; i < inSamples; i++) {
+      int16_t cur = (int16_t)((uint16_t)data[0] | ((uint16_t)data[1] << 8));
+      data += 2;
+      if (!havePrev) {
+        prev = cur;
+        havePrev = true;
+      }
+      int16_t mid = (int16_t)((prev + (int32_t)cur) / 2);
+      frame[2 * outFrames] = mid;
+      frame[2 * outFrames + 1] = mid;
+      outFrames++;
+      frame[2 * outFrames] = cur;
+      frame[2 * outFrames + 1] = cur;
+      outFrames++;
+      prev = cur;
+    }
+    size_t written = audioI2s.write((const uint8_t*)frame, outFrames * 4);
+    if (written == 0) break;
+    remaining -= inSamples * 2;
+  }
+}
+
+void buddyPlaySilence() {
+  static const int16_t silence[1024] = {0};  // 32 ms at 16 kHz stereo
+  audioI2s.write((const uint8_t*)silence, sizeof(silence));
+}
+
+void buddyVoiceTask(void*) {
+  for (;;) {
+    uint8_t sourceId = 0;
+    if (xQueueReceive(voiceQueue, &sourceId, portMAX_DELAY) != pdTRUE) continue;
+    const BuddyVoiceClip& nameClip = buddyVoiceNameForSource(sourceId);
+    digitalWrite(AUDIO_PA_PIN, HIGH);
+    delay(5);
+    buddyPlayVoicePcm(BUDDY_VOICE_PREFIX, (uint16_t)sizeof(BUDDY_VOICE_PREFIX));
+    buddyPlaySilence();
+    buddyPlayVoicePcm(nameClip.data, nameClip.bytes);
+    buddyPlaySilence();
+    buddyPlayVoicePcm(BUDDY_VOICE_SUFFIX, (uint16_t)sizeof(BUDDY_VOICE_SUFFIX));
+    buddyPlaySilence();
+    delay(20);
+    digitalWrite(AUDIO_PA_PIN, LOW);
+  }
+}
+
+void buddyAudioSetup() {
+  if (!buddyAudioHardwareInit()) return;
+  voiceQueue = xQueueCreate(4, sizeof(uint8_t));
+  if (!voiceQueue) {
+    Serial.println("[VOICE] queue alloc failed");
+    return;
+  }
+  if (xTaskCreatePinnedToCore(buddyVoiceTask, "buddy_voice", 6144, nullptr, 1, nullptr, 0) != pdPASS) {
+    Serial.println("[VOICE] task create failed");
+    return;
+  }
+  audioReady = true;
+  Serial.printf("[VOICE] ES8311 ready (%d Hz, volume %d)\n",
+                AUDIO_SAMPLE_RATE, AUDIO_VOLUME);
+}
+
+void buddyVoiceAnnounce(uint8_t sourceId) {
+  if (!audioReady || !voiceQueue) return;
+  if (xQueueSend(voiceQueue, &sourceId, 0) == pdTRUE) {
+    Serial.printf("[VOICE] announce source=%u (%s)\n",
+                  (unsigned)sourceId, nameForSource(sourceId));
+  }
+}
+#endif  // BUDDY_VOICE_ENABLED
+
 // ============================================================
 //  Board hardware hooks used by buddy_core.h
 // ============================================================
@@ -203,6 +348,10 @@ void buddyDisplaySetup() {
     BUDDY_AUTO_ROTATE ? "on" : "off");
   // The first sample right after enabling the accelerometer can be stale;
   // let buddyImuPoll() establish the initial orientation with debounce.
+
+#if BUDDY_VOICE_ENABLED
+  buddyAudioSetup();
+#endif
 
   if (!panel->begin(80000000)) {
     Serial.println("[LCD]  FATAL: CO5300 begin() failed");

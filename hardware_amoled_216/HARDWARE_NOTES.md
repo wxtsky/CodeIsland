@@ -17,7 +17,7 @@
 | 电源管理 | `AXP2101`（I2C，共享总线） |
 | IMU | `QMI8658A/C`（I2C + INT，本固件用于四方向重力自动旋转） |
 | RTC | `PCF85063ATL`（I2C + INT，本固件未使用） |
-| 音频 | `ES8311` Codec + `ES7210` 麦克风 ADC（本固件未使用） |
+| 音频 | `ES8311` Codec + NS4150B 功放（本固件用于待审批语音提醒）；`ES7210` 麦克风 ADC 未使用 |
 | 按键 | `KEY3` = GPIO18（10K 上拉，按下接地）；`BOOT` = GPIO0；`PWR` 电源键 |
 | USB | 原生 USB（GPIO19/20），支持 USB CDC 串口与下载 |
 
@@ -139,6 +139,21 @@ canvas->flush();                       // 460800 字节经 QSPI 推给面板
 - Mac 端“朝上/朝下”设置会在重力方向基础上再叠加 180°。
 - 关闭自动旋转：在 sketch 顶部把 `BUDDY_AUTO_ROTATE` 改为 `0`，即退回仅使用 Mac 端朝上/朝下。
 
+### 4.5 待审批语音提醒
+
+- 硬件：ES8311（I2C `0x18`）+ NS4150B 功放；I2S `MCLK=42 / BCLK=9 / LRCK=45 / DOUT=8 / DIN=10`，功放使能 `PA_CTRL=46`（高电平开）。
+- 音频格式：I2S 必须用官方示例的 **16 kHz**（MCLK 4.096 MHz，16-bit，双声道槽）。实测 **8 kHz 配置在本板不出声**，不要改回 8 kHz。
+- 语音片段（`voice_clips.h`）：8 kHz / 16-bit 单声道 PCM，播放时 2 倍线性上采样到 16 kHz 并复制到左右声道；内容为“您有 + Agent 名 + 待审批请求”，覆盖 24 个 sourceId（16 只吉祥物 + 8 个 stand-in），名字用 Samantha 英文发音、前后缀用 Tingting 中文发音。
+- 重新生成片段：`scripts/generate_voice_clips.sh`（macOS `say` + `afconvert` + python3），生成约 287 KB PCM，编译进固件约 300 KB。
+- 播放：独立 FreeRTOS 任务 `buddy_voice`（core 0，队列长度 4），只有播放期间拉高 PA；不阻塞 15 FPS 显示循环。
+- 触发逻辑（`buddy_core.h` 的 `buddyCheckApprovalVoice`）：
+  - `statusId == 3` 的 `非 3 → 3` 边沿立即播报；
+  - 状态持续为 3 时，若工具名变化（非空）且距上次播报 > 3 秒，视为新审批再次播报；
+  - 状态持续为 3 时，每 30 秒重复提醒（`BUDDY_VOICE_REMINDER_MS`）；
+  - 断开/退出 AGENT 后重置；Mac 端心跳重复帧不会重复播报；
+  - AntiGravity 的 display-only 审批同样会播报。
+- 开关与音量：sketch 顶部 `BUDDY_VOICE_ENABLED 0` 可整体关闭语音（省约 300 KB Flash）；`AUDIO_VOLUME`（0–100，默认 80）调音量。
+
 ---
 
 ## 5. UI 布局
@@ -202,11 +217,11 @@ canvas->flush();                       // 460800 字节经 QSPI 推给面板
 - IMU 目前只用于屏幕四方向自动旋转：还可以做摇一摇切换吉祥物、敲击唤醒等。
 - AXP2101 未接入：可以显示电池电量、充电状态，做低电量降亮度。
 - RTC 未接入：可以显示本地时间，替代 Mac 下发的 0xF6 小时提示。
-- 音频未接入：可以做提示音/庆祝音效。
+- 音频目前用于待审批语音提醒；ES7210 麦克风未接入，可做唤醒/录音，ES8311 还可扩展提示音/庆祝音效。
 
 ---
 
-## 9. 实机验证记录（2026-12-14）
+## 9. 实机验证记录（2026-12-15）
 
 - 板子：ESP32-S3 QFN56 rev v0.2，8 MB PSRAM，16 MB Flash
 - 启动：`PSRAM: yes`、`Canvas buffer: 460800 bytes`、`MADCTL=0xA0`、free heap 约 224 KB
@@ -217,6 +232,7 @@ canvas->flush();                       // 460800 字节经 QSPI 推给面板
 - 显示：二维码、吉祥物、颜色/方向正常，无花屏/闪点（用户确认）
 - 按键：1ms 采样；短按批准、长按拒绝。AntiGravity 的审批经 Mac 日志确认为 display-only（`permission queue is empty`），固件改为短按 focus 请求；实测短按可打开 AntiGravity 窗口。
 - 重力旋转：QMI8658 四方向自动旋转实机验证通过（四个方向界面均保持正向）；平放/斜放不误触发。
+- 语音提醒：ES8311 + NS4150B 在 16 kHz I2S 下实测可播报“您有 Claude 待审批请求”；8 kHz 配置在本板无声（官方 16 kHz 示例正常），因此最终采用 16 kHz + 8 kHz 片段 2× 上采样。
 
 ### NimBLE 启动日志说明
 
@@ -241,4 +257,4 @@ E (1897) NimBLE: ble_store_util_status_rr rc=17
 
 ---
 
-最后更新：2026-12-14
+最后更新：2026-12-15
