@@ -658,6 +658,7 @@ struct AgentSlotState {
 AgentSlotState agentSlots[NUM_SOURCE_IDS] = {};
 uint8_t hdCarouselSource = 0;
 uint8_t hdCarouselPinned = 0xFF;
+bool hdBuddyForceFullRedraw = false;
 unsigned long hdCarouselLastAdvance = 0;
 AppMode hdCarouselLastMode = MODE_ONBOARD;
 
@@ -784,6 +785,93 @@ uint8_t hdCarouselSubagentCount(unsigned long now) {
   }
   portEXIT_CRITICAL(&bleMux);
   return count;
+}
+
+uint8_t previousEnabledSource(uint8_t from) {
+  for (uint8_t i = 1; i <= NUM_SOURCE_IDS; ++i) {
+    uint8_t idx = (uint8_t)((from + NUM_SOURCE_IDS - i) % NUM_SOURCE_IDS);
+    if (isAgentEnabledById(idx)) return idx;
+  }
+  return (uint8_t)(from % NUM_SOURCE_IDS);
+}
+
+// Manual Agent switch from a horizontal touch swipe.
+void buddyCarouselSwipe(int8_t direction, unsigned long now) {
+  if (appMode != MODE_AGENT) return;
+  hdCarouselPinned = 0xFF;
+  hdCarouselSource = direction > 0 ? nextEnabledSource(hdCarouselSource)
+                                   : previousEnabledSource(hdCarouselSource);
+  hdCarouselLastAdvance = now;
+  Serial.printf("[CAROUSEL] swipe -> %s (#%u)\n",
+                nameForSource(hdCarouselSource), hdCarouselSource);
+}
+
+// Approval/question touch controls shown in the lower-left mascot column.
+bool hdBuddyApprovalActionsVisible() {
+  if (appMode != MODE_AGENT) return false;
+  bool visible = false;
+  portENTER_CRITICAL(&bleMux);
+  visible = bleConnected && !bleSessionInfoSuppressed && bleAllowedAgentSeen &&
+            (bleStatusId == 3 || bleStatusId == 4) &&
+            hdCarouselSource == bleSourceId;
+  portEXIT_CRITICAL(&bleMux);
+  return visible;
+}
+
+uint8_t hdApprovalButtonCount(uint8_t statusId, uint8_t sourceId) {
+  if (statusId == 3 && sourceId == 12) return 1;  // AntiGravity is display-only
+  return 2;
+}
+
+void hdApprovalButtonRect(uint8_t index, uint8_t count,
+                          int16_t& x, int16_t& y, int16_t& w, int16_t& h) {
+  const int16_t sheetX = 12, sheetY = 404;
+  const int16_t sheetW = 250, sheetH = 58, gap = 12;
+  if (count <= 1) {
+    x = sheetX;
+    w = sheetW;
+  } else {
+    w = (int16_t)((sheetW - gap) / 2);
+    x = (int16_t)(sheetX + index * (w + gap));
+  }
+  y = sheetY;
+  h = sheetH;
+}
+
+bool buddyHandleApprovalTouch(int16_t x, int16_t y) {
+  if (!hdBuddyApprovalActionsVisible()) return false;
+  uint8_t statusId, sourceId;
+  portENTER_CRITICAL(&bleMux);
+  statusId = bleStatusId;
+  sourceId = bleSourceId;
+  portEXIT_CRITICAL(&bleMux);
+  uint8_t count = hdApprovalButtonCount(statusId, sourceId);
+  int hit = -1;
+  for (uint8_t i = 0; i < count; ++i) {
+    int16_t bx, by, bw, bh;
+    hdApprovalButtonRect(i, count, bx, by, bw, bh);
+    if (x >= bx && x < bx + bw && y >= by && y < by + bh) {
+      hit = (int)i;
+      break;
+    }
+  }
+  if (hit < 0) return false;
+
+  uint8_t payload;
+  if (statusId == 3 && sourceId != 12) {
+    payload = (hit == 0) ? 0xF0 : 0xF1;  // approve / deny
+  } else if (statusId == 3) {
+    payload = sourceId;                  // AntiGravity: focus its window
+  } else {
+    payload = (hit == 0) ? sourceId : 0xF2;  // question: open / skip
+  }
+  if (pNotifyChar) {
+    pNotifyChar->setValue(&payload, 1);
+    pNotifyChar->notify();
+  }
+  Serial.printf("[TOUCH] action source=%u status=%u payload=0x%02X\n",
+                (unsigned)sourceId, (unsigned)statusId, (unsigned)payload);
+  return true;
 }
 #endif  // BUDDY_HD_UI
 
@@ -937,6 +1025,11 @@ const char* buddyOrientationStr(uint8_t orientation) {
 void applyBuddyScreenOrientation(uint8_t orientation) {
   uint8_t clamped = clampBuddyOrientation(orientation);
   uint8_t rotation = tftRotationForBuddyOrientation(clamped);
+#if defined(BUDDY_HD_UI)
+  // Rotation invalidates the cached header/panel bitmaps and logical
+  // coordinates; force a full clear + complete dashboard repaint next frame.
+  hdBuddyForceFullRedraw = true;
+#endif
   buddyDisplaySetRotation(rotation);
   if (gfx) gfx->fillScreen(0x0000);
   Serial.printf("[LCD]  Screen orientation applied: %s (rotation=%d)\n",
@@ -2370,9 +2463,10 @@ void buddyLoop() {
   bool hdDashboardActive = (appMode == MODE_AGENT || appMode == MODE_DEMO);
   bool hdForceDashboardRedraw = false;
   if (hdDashboardActive) {
-    if (!hdDashboardWasActive || hdSettingsWereOpen) {
+    if (!hdDashboardWasActive || hdSettingsWereOpen || hdBuddyForceFullRedraw) {
       gfx->fillScreen(0x0000);
       hdSettingsWereOpen = false;
+      hdBuddyForceFullRedraw = false;
       hdForceDashboardRedraw = true;
     } else {
       // Header and panels are cached by the dashboard; only the animated
@@ -2383,6 +2477,7 @@ void buddyLoop() {
   } else {
     gfx->fillScreen(0x0000);
     hdSettingsWereOpen = false;
+    hdBuddyForceFullRedraw = false;
   }
   hdDashboardWasActive = hdDashboardActive;
 #else

@@ -645,6 +645,14 @@ void buddyTouchPoll() {
       } else if (abs(dx) < 30 && abs(dy) < 30 && dur < 800) {
         buddySettingsTap(touchStartX, touchStartY);
       }
+    } else if (appMode == MODE_AGENT && abs(dx) > 70 && abs(dy) < 60 && dur < 1200) {
+      // Horizontal swipe: manually step through enabled Agents.
+      buddyCarouselSwipe(dx < 0 ? 1 : -1, now);
+    } else if (abs(dx) < 30 && abs(dy) < 30 && dur < 800) {
+      // Tap: approval/question touch action sheet (drawn at bottom-left).
+      if (appMode == MODE_AGENT) {
+        buddyHandleApprovalTouch(touchStartX, touchStartY);
+      }
     } else if (dy < -70 && abs(dx) < 140 && dur < 1200) {
       settingsOpen = true;
       buddySettingsOpen = true;

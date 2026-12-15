@@ -195,6 +195,43 @@ static int hdProviderValidCount(const QuotaProviderState& q) {
   return count;
 }
 
+// Touch action sheet at the bottom of the mascot column, drawn after the
+// mascot each frame when a live approval/question belongs to the selected
+// Agent. Buttons use the exact rects hdApprovalButtonRect() exposes to touch.
+static void hdDrawApprovalButtons() {
+  if (!hdBuddyApprovalActionsVisible()) return;
+  uint8_t statusId, sourceId;
+  portENTER_CRITICAL(&bleMux);
+  statusId = bleStatusId;
+  sourceId = bleSourceId;
+  portEXIT_CRITICAL(&bleMux);
+  uint8_t count = hdApprovalButtonCount(statusId, sourceId);
+  gfx->fillRoundRect(6, 396, 262, 76, 18, RGB565(14, 16, 24));
+  for (uint8_t i = 0; i < count; ++i) {
+    int16_t bx, by, bw, bh;
+    hdApprovalButtonRect(i, count, bx, by, bw, bh);
+    const char* label;
+    uint16_t fill;
+    if (statusId == 3 && sourceId == 12) {
+      label = "Open AntiGravity";
+      fill = RGB565(180, 120, 30);
+    } else if (statusId == 3) {
+      label = (i == 0) ? "Allow" : "Deny";
+      fill = (i == 0) ? RGB565(40, 180, 95) : RGB565(200, 70, 70);
+    } else {
+      label = (i == 0) ? "Open" : "Skip";
+      fill = (i == 0) ? RGB565(40, 130, 200) : RGB565(85, 85, 100);
+    }
+    gfx->fillRoundRect(bx, by, bw, bh, 16, fill);
+    int16_t tw = buddyTextWidth(label, 3);
+    int16_t lh = buddyTextHeight(3);
+    gfx->setTextSize(3);
+    gfx->setTextColor(0xFFFF);
+    gfx->setCursor(bx + (bw - tw) / 2, by + (bh - lh) / 2 + 1);
+    gfx->print(label);
+  }
+}
+
 // Main HD dashboard drawing entry point, called from the render loop in
 // buddy_core.h for AGENT and DEMO modes. In AGENT mode the carousel rotates
 // every enabled Agent; the mascot (drawn by the core), header, activity
@@ -348,11 +385,15 @@ static void drawHdDashboard(const char* agentName, Scene scene, unsigned long no
   }
 
   // ---------------- Right info panel (cached until data changes) ----------------
+  bool approvalActions = hdBuddyApprovalActionsVisible();
+  hdDrawApprovalButtons();
+
   beginHash();
   hashBytes(&selectedSource, sizeof(selectedSource));
   hashBytes(&demo, sizeof(demo));
   hashBytes(&statusId, sizeof(statusId));
   hashBytes(&slotActive, sizeof(slotActive));
+  hashBytes(&approvalActions, sizeof(approvalActions));
   hashBytes(tool, strlen(tool) + 1);
   hashBytes(workspace, strlen(workspace) + 1);
   hashBytes(model, strlen(model) + 1);
@@ -435,17 +476,17 @@ static void drawHdDashboard(const char* agentName, Scene scene, unsigned long no
     uint16_t h1Col = RGB565(255, 200, 80);
     uint16_t h2Col = RGB565(255, 200, 80);
     if (waitingApproval && selectedSource == 12) {
-      hint1 = "Press KEY3";
-      hint2 = "Open AntiGravity";
+      hint1 = approvalActions ? "Open AntiGravity" : "Press KEY3";
+      hint2 = approvalActions ? "Tap below" : "Open AntiGravity";
       h1Col = h2Col = RGB565(255, 190, 60);
     } else if (waitingApproval) {
-      hint1 = "Press: Allow";
-      hint2 = "Hold: Deny";
+      hint1 = approvalActions ? "Allow / Deny" : "Press: Allow";
+      hint2 = approvalActions ? "Touch below" : "Hold: Deny";
       h1Col = RGB565(70, 220, 110);
-      h2Col = RGB565(235, 90, 90);
+      h2Col = approvalActions ? RGB565(120, 190, 255) : RGB565(235, 90, 90);
     } else {
-      hint1 = "Press: Open";
-      hint2 = "Hold: Skip";
+      hint1 = approvalActions ? "Open / Skip" : "Press: Open";
+      hint2 = approvalActions ? "Touch below" : "Hold: Skip";
       h1Col = RGB565(90, 190, 255);
       h2Col = RGB565(160, 165, 180);
     }

@@ -121,7 +121,8 @@ canvas->flush();                             // 460800 字节经 QSPI 推给面�
 - 画布必须放在 **PSRAM**：`480 × 480 × 2 = 460800` 字节，内部 SRAM 放不下。Arduino-ESP32 在 PSRAM 开启时，大块 `aligned_alloc` 会落到 PSRAM。
 - 启动日志会打印 `Canvas buffer: 460800 bytes (PSRAM: yes)`；若不是，先检查 PSRAM 设置。
 - `Arduino_Canvas` 的 `setRotation(0/2)` 只改绘制坐标，不重写面板 `MADCTL`；Mac 端“朝上/朝下”通过它实现。
-- `BuddyHDCanvas` 记录上一帧实际绘制区域（脏矩形），黑色 `fillScreen()` 只清除该区域而不是 memset 全部 460800 字节；旋转变化或首次清屏时仍全屏清除。
+- `BuddyHDCanvas` 记录上一帧实际绘制区域（脏矩形），黑色 `fillScreen()` 只清除该区域而不是 memset 全部 460800 字节；旋转变化或首次清屏时仍全屏清除。`setRotation()` 现在无条件要求全屏清除。
+- 旋转/重力方向变化时，`applyBuddyScreenOrientation()` 置位 `hdBuddyForceFullRedraw`：下一帧核心重新全清并强制仪表盘重绘标题/面板/按钮（清除静态缓存），避免旧方向内容残影或面板缺失。- `BuddyHDCanvas::fillSpan()` 在 rotation 1/3 时改为逐像素写色并移动指针（`*p = color; p += _height` / `p -= _height`），修复此前 `*p += _height` 误改像素值导致横屏图像/文字完全错乱的问题；rotation 0/2 原逻辑不变。
 
 ### 4.3 帧率
 
@@ -166,6 +167,12 @@ canvas->flush();                             // 460800 字节经 QSPI 推给面�
 
 - 触摸芯片 CST9220：I2C `0x5A`，`TP_INT=11`、`TP_RST=40`，使用 `SensorLib` 的 `TouchDrvCST92xx`（官方示例同样使用）。初始化：`setMaxCoordinates(480,480)`、`setSwapXY(true)`、`setMirrorXY(true,false)`，与画布旋转 0 的 UI 坐标一致。
 - 触摸坐标按当前画布旋转（`tftRotationForBuddyOrientation`，含重力旋转 + Mac 180°）映射回逻辑坐标：rot0 `(x,y)`、rot1 `(y,479-x)`、rot2 `(479-x,479-y)`、rot3 `(479-y,x)`；因此四方向旋转后仍可上滑/点击。
+- **左右滑切换 Agent**：AGENT 模式下水平位移 >70px、纵向 <60px、时长 <1.2s 时，左滑调用 `buddyCarouselSwipe(+1)`、右滑 `buddyCarouselSwipe(-1)`，遍历启用的 sourceId 并重置自动轮播计时（`hdCarouselLastAdvance`）。
+- **审批触摸操作**：`hdBuddyApprovalActionsVisible()` 仅在当前轮播 Agent 与实时 BLE source 一致且 status 3/4 时返回 true；吉祥物列底部弹出 action sheet（x=6..268, y=396..472，按钮 y=404..462）：
+  - 普通审批：两个按钮左 `Allow`（绿，发 `0xF0`）、右 `Deny`（红，发 `0xF1`），按钮宽度 `(250-12)/2=119`。
+  - AntiGravity（source 12）display-only 审批：单个 `Open AntiGravity`（琥珀色，发 sourceId=12 的聚焦通知）。
+  - 提问：左 `Open`（蓝，发 sourceId 聚焦通知）、右 `Skip`（灰，发 `0xF2`）。
+  - `buddyHandleApprovalTouch(x,y)` 使用与绘制相同的 `hdApprovalButtonRect()` 命中区域；物理 KEY3 的短按/长按逻辑保持不变。
 - 每 20ms 轮询一次触摸；上滑判定：水平位移 <140px、向上 >70px、时长 <1.2s，打开 Settings 覆盖层。覆盖层由 `buddyDisplayPresent()` 在 flush 前绘制在画布上；`buddySettingsOpen` 会让核心保持 15 FPS 与活动亮度。
 - Settings 主页控件（逻辑坐标 480×480）：Voice（按钮 `300,100,152×56`）、Volume `−`/`+`（`190/360,172,80×56`）、Brightness `−`/`+`（`190/360,244,80×56`）、Agents 入口（`190,316,250×56`，显示 `24 / 24` 等启用计数）、Close（`160,400,160×56`）；点击 Close 或向下滑关闭。
 - **Agents 配置页**（点 Agents 入口进入）：顶部 `Agents` 标题 + `Tap to toggle - N of 24 enabled`；中部 2 列 × 12 行共 24 个 Agent 复选框（源 id 0..23，名称来自 `nameForSource`，行坐标左列 `x=16`、右列 `x=248`，`y=76 + row*25`，点击整行约 222×24 区域切换）；启用为绿色圆角方块+白色对勾，禁用为深灰空框且文字变暗。底部 `All On`（`24,404,200×52`）一键全选，`Back`（`256,404,200×52`）返回主页；再次向下滑直接关闭整层设置。
@@ -293,9 +300,10 @@ AMOLED 主画面采用三区仪表盘：
 - 重力旋转：QMI8658 四方向自动旋转实机验证通过（四个方向界面均保持正向）；平放/斜放不误触发。
 - 语音提醒：ES8311 + NS4150B 在 16 kHz I2S 下实测可播报“您有 Claude 待审批请求”；8 kHz 配置在本板无声（官方 16 kHz 示例正常），因此最终采用 16 kHz + 8 kHz 片段 2× 上采样；播放前 30ms PA 等待 + 96ms 预卷，避免开头“您”被吞。
 - 触摸/设置界面：CST9220 初始化成功；实测上滑打开 Settings，Volume 80→50、Brightness 80%→70%、Close 均生效并写入 NVS；重启后恢复 brightness=70%、volume=50。高清版 Settings 控件重新排版后（Voice 300,120,152×64；Volume/Brightness ± 190/360,222/326,80×64；Close 160,414,160×56）需再实机确认一次点击命中。
-- 高清渲染：主机端预览工具核对设置主页/Agents 页/引导页/配对页、圆角内缩顶栏、Agent 同步轮播页（Antigravity 无额度/Claude+Claude 额度/Codex+Codex 额度/Claude 无订阅无额度区/OpenCode 审批/空槽位/Demo）及 16 只吉祥物三状态；上板后 `arduino-cli compile` AMOLED 1,416,503 字节（45%）、C6 882,636 字节（28%，未受影响）；启动日志 `TOUCH ready / IMU ready / ES8311 ready / Canvas buffer 460800 (PSRAM: yes)`；活动场景实测 `fps≈14.3–15.0`，堆内存约 195,8xx 字节。
+- 高清渲染：主机端预览工具核对设置主页/Agents 页/引导页/配对页、圆角内缩顶栏、Agent 同步轮播页（Antigravity 无额度/Claude+Claude 额度/Codex+Codex 额度/Claude 无订阅无额度区/OpenCode 审批/空槽位/Demo）及 16 只吉祥物三状态；上板后 `arduino-cli compile` AMOLED 1,417,867 字节（45%）、C6 882,696 字节（28%，未受影响）；启动日志 `TOUCH ready / IMU ready / ES8311 ready / Canvas buffer 460800 (PSRAM: yes)`；活动场景实测 `fps≈14.3–15.0`，堆内存约 195,8xx 字节。
 - Mac 端模型错位修复：`BuddyDisplayContext` 新增 `session`（待审批/待回答取请求会话；idle 回退仅当 source 与默认吉祥物一致才保留会话），模型/统计/子代理/工具历史/富文本统一取自该会话；`AppStatePrimarySourceTests` 12 项（含 `testESP32ModelDoesNotBorrowDifferentIdleSession`）通过，`ESP32ProtocolTests` 48 项通过。
 - Agent 同步轮播实机：NVS 掩码 `agents=0x001402`（仅启用 Codex/OpenCode/AntiGravity）时串口日志依次出现 `[CAROUSEL] -> Codex (#1)`、`OpenCode (#10)`、`AntiGravity (#12)`，每 5 秒切换；等待审批时自动 pin 到 AntiGravity 显示提示；活动场景 `fps≈14.4–14.9`。
+- 新增手势/审批触摸：主机端预览核对 `Allow/Deny`、`Open AntiGravity`、`Open/Skip` 三种 action sheet；固件编译通过、已烧录；实际左右滑与点击命中待实机确认（串口会打印 `[CAROUSEL] swipe -> ...` 与 `[TOUCH] action source=... payload=0x...`）。
 - 端侧 Agent 过滤：Settings 新增 Agents 页（24 个复选框、All On/Back、NVS `agents` 默认全选），Demo 轮播跳过禁用 Agent，BLE 帧按 sourceId 过滤并抑制同会话元数据；设置/Agents 触控命中待实机点按确认。
 - 扩展信息联调：新版 Mac 端（`./build.sh` 产出的 `.build/release/CodeIsland.app`）连接后串口出现 `[BLE] Quota: provider=0 windows=3`、`provider=1 windows=2 label="plus"`；分段时间帧正确重组出完整模型 `deepseek-v4.1-flash`、工作区与活动详情（旧版 app 只发短名 `flash`/`gemini` 时保持兼容回退）；Swift `ESP32ProtocolTests` 48 项通过；仪表盘预览核对 Antigravity/OpenCode/Approval/Idle/Demo 场景。
 

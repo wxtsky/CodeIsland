@@ -175,8 +175,9 @@ class BuddyHDCanvas : public Arduino_Canvas {
   // only needs to clear that rectangle instead of all 480x480 PSRAM pixels
   // (the full clear costs ~13 ms and would push the frame past 15 FPS).
   void setRotation(uint8_t r) {
-    uint8_t nr = r & 7;
-    if (nr != _rotation) needFullClear_ = true;
+    // Orientation changes remap every logical coordinate; always require a
+    // full framebuffer clear so no rotated remnants can survive.
+    needFullClear_ = true;
     Arduino_GFX::setRotation(r);
     clearClipRect();
     resetDirty();
@@ -581,9 +582,12 @@ class BuddyHDCanvas : public Arduino_Canvas {
     if (_rotation == 2) {
       for (int16_t x = x0; x < x1; ++x) *p-- = color;
     } else if (_rotation == 1) {
-      for (int16_t x = x0; x < x1; ++x) *p += _height;
+      // 90-degree rotation: each logical x step walks one physical column
+      // down; advance the pointer, never mutate the pixel value.
+      for (int16_t x = x0; x < x1; ++x) { *p = color; p += _height; }
     } else {
-      for (int16_t x = x0; x < x1; ++x) *p -= _height;
+      // 270-degree rotation: each logical x step walks one physical column up.
+      for (int16_t x = x0; x < x1; ++x) { *p = color; p -= _height; }
     }
   }
 
@@ -594,6 +598,30 @@ class BuddyHDCanvas : public Arduino_Canvas {
     int16_t y1 = min((int16_t)(_max_y + 1), (int16_t)(y + h));
     if (x0 >= x1 || y0 >= y1) return;
     for (int16_t py = y0; py < y1; ++py) fillSpan(x0, x1, py, color);
+  }
+
+  // Fill one horizontal span with anti-aliased fractional endpoints.
+  void fillAASpan(float leftF, float rightF, int16_t y, uint16_t color) {
+    if (rightF <= leftF) return;
+    int16_t leftEdge = (int16_t)floorf(leftF);
+    int16_t rightEdge = (int16_t)floorf(rightF);
+    int16_t fullStart = (int16_t)ceilf(leftF);
+    int16_t fullEnd = (int16_t)floorf(rightF);
+    if (leftEdge == rightEdge) {
+      float cov = rightF - leftF;
+      if (cov > 1.0f) cov = 1.0f;
+      if (cov > 0.0f) putPixelA(leftEdge, y, color, (uint8_t)(cov * 255.0f));
+      return;
+    }
+    float leftCov = (float)(leftEdge + 1) - leftF;
+    if (leftCov > 0.001f && leftEdge < fullStart) {
+      putPixelA(leftEdge, y, color, (uint8_t)(leftCov * 255.0f));
+    }
+    if (fullEnd > fullStart) fillSpan(fullStart, fullEnd, y, color);
+    float rightCov = rightF - (float)rightEdge;
+    if (rightCov > 0.001f && rightEdge >= fullEnd) {
+      putPixelA(rightEdge, y, color, (uint8_t)(rightCov * 255.0f));
+    }
   }
 
   void fillRoundRectGradient(float fx, float fy, float fw, float fh,
@@ -639,28 +667,15 @@ class BuddyHDCanvas : public Arduino_Canvas {
         dy = (py + 0.5f) - cy;
       }
       if (dy > r + 0.5f) continue;
-      // Flat middle span between the corner zones.
-      if (midX1 > midX0) fillSpan(midX0, midX1, py, rowCol);
-      // Left corner pixels [x, x+ir).
-      for (int16_t px = x; px < midX0; ++px) {
-        if (px < 0 || px > _max_x) continue;
-        float cx = (float)x + r;
-        float dx = cx - (px + 0.5f);
-        float dist = sqrtf(dx * dx + dy * dy);
-        float cov = r + 0.5f - dist;
-        if (cov <= 0.0f) continue;
-        putPixelA(px, py, rowCol, cov >= 1.0f ? 255 : (uint8_t)(cov * 255.0f));
-      }
-      // Right corner pixels [x+w-ir, x+w).
-      for (int16_t px = midX1; px < x + w; ++px) {
-        if (px < 0 || px > _max_x) continue;
-        float cx = (float)(x + w) - r;
-        float dx = (px + 0.5f) - cx;
-        float dist = sqrtf(dx * dx + dy * dy);
-        float cov = r + 0.5f - dist;
-        if (cov <= 0.0f) continue;
-        putPixelA(px, py, rowCol, cov >= 1.0f ? 255 : (uint8_t)(cov * 255.0f));
-      }
+      // In a rounded-corner band the whole row is one horizontal span:
+      // middle flat width plus the circular corner chord. One sqrt per row
+      // instead of one per corner pixel keeps large cloud/body shapes fast.
+      float chord2 = r * r - dy * dy;
+      if (chord2 < 0.0f) chord2 = 0.0f;
+      float chord = sqrtf(chord2);
+      float leftF = (float)x + r - chord;
+      float rightF = (float)(x + w) - r + chord;
+      fillAASpan(leftF, rightF, py, rowCol);
     }
   }
 

@@ -268,6 +268,8 @@ arduino-cli compile \
 9. **上滑设置界面**：在任意画面从下往上滑（位移 ≥70px）打开 Settings 覆盖层；主页支持 **Voice** 语音提醒开关、**Volume** 音量 −/+（步进 10）、**Brightness** 屏幕亮度 −/+（10%–100%，步进 10%）以及 **Agents** 入口；点 **Close** 或向下滑关闭。设置写入 NVS（`voice` / `vol` / `bright` / `orient`），重启保留；设置界面打开时强制使用活动亮度与 15 FPS。触摸坐标会按当前重力旋转方向映射，四方向下都可操作。
    - **Agents 配置页**：点主页 `Agents 24 / 24` 进入，24 个 Agent（16 个吉祥物 + 8 个 stand-in）以两列复选框展示，点整行切换启用/禁用并立即写入 NVS `agents`（uint32 位掩码，默认 `0xFFFFFF` 全选）；底部 `All On` 一键全选、`Back` 返回主页；至少保留一个吉祥物槽（0–15）启用，禁用最后一个会被忽略。
    - 端侧屏蔽与轮播：被禁用的 Agent 在 **AGENT 模式仪表盘的 Agent 轮播**（每 5 秒遍历全部启用的 sourceId 0..23）和 Demo 吉祥物轮播（自动 5 秒切换与短按切下一只）中都会被跳过；BLE 收到禁用 Agent 的 agent 帧时会丢弃并屏蔽随后同一会话的 workspace/model/stats/subagent/message/tool-history/rich-text/event 帧（仍保持连接与全局 brightness/orientation/time/quota 帧），不会显示其状态/模型/活动，也不会触发语音提醒。若禁用当前正在显示的 Agent，会立即切到第一个启用的 Agent。
+   - **左右滑动切换 Agent**：AGENT 模式下在屏幕任意位置向左滑 = 下一个启用 Agent，向右滑 = 上一个启用 Agent（位移 ≥70px、纵向 <60px、<1.2s）；手动切换会重置自动轮播的 5 秒计时。上滑仍打开 Settings。
+   - **审批触摸操作**：当当前显示 Agent 有实时审批/提问时，吉祥物列底部弹出触摸按钮——普通审批为 `Allow` / `Deny`，AntiGravity display-only 审批为单个 `Open AntiGravity`，提问为 `Open` / `Skip`；点击分别发送现有 BLE 控制帧（`0xF0` / `0xF1` / 聚焦 sourceId / `0xF2`），物理 KEY3 短按/长按仍同时可用。为避免误操作，只有轮播焦点与实时 BLE source 一致且状态仍为 3/4 时才显示按钮。
 10. **完整模型名、活动详情与订阅额度（新版 Mac 端 + 新固件）**：
     - 旧版 Mac 端只发送 `shortModelName`（Gemini 一律缩成 `gemini`，部分模型只留末段 `flash`），固件无法还原完整名称；新 Mac 端在固件上报 `capabilityRichInfo` 能力后，额外发送分段 `0xEE` 文本帧（完整模型 + effort、活动详情、完整工作区）与 `0xED` 额度帧（Claude 5H/7D/7D scoped、Codex 5H/7D + 套餐名）。
     - 固件用 `0xE3` 能力通知在配对确认前上报能力；旧版 Mac app 会忽略未知通知，继续按旧协议工作；新 Mac 端遇到未上报能力的旧固件时只发旧帧，不会破坏旧固件。C6 的 172px UI 保持旧布局与旧短模型名，不受影响。
