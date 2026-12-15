@@ -145,7 +145,7 @@ canvas->flush();                       // 460800 字节经 QSPI 推给面板
 - 音频格式：I2S 必须用官方示例的 **16 kHz**（MCLK 4.096 MHz，16-bit，双声道槽）。实测 **8 kHz 配置在本板不出声**，不要改回 8 kHz。
 - 语音片段（`voice_clips.h`）：8 kHz / 16-bit 单声道 PCM，播放时 2 倍线性上采样到 16 kHz 并复制到左右声道；内容为“您有 + Agent 名 + 待审批请求”，覆盖 24 个 sourceId（16 只吉祥物 + 8 个 stand-in），名字用 Samantha 英文发音、前后缀用 Tingting 中文发音。
 - 重新生成片段：`scripts/generate_voice_clips.sh`（macOS `say` + `afconvert` + python3），生成约 287 KB PCM，编译进固件约 300 KB。
-- 播放：独立 FreeRTOS 任务 `buddy_voice`（core 0，队列长度 4），只有播放期间拉高 PA；不阻塞 15 FPS 显示循环。
+- 播放：独立 FreeRTOS 任务 `buddy_voice`（core 0，队列长度 4），只有播放期间拉高 PA；不阻塞 15 FPS 显示循环。PA 拉高后先等 30ms 并写约 96ms 静音预卷（pre-roll），避免功放/I2S 启动延迟吞掉开头“您”字。
 - 触发逻辑（`buddy_core.h` 的 `buddyCheckApprovalVoice`）：
   - `statusId == 3` 的 `非 3 → 3` 边沿立即播报；
   - 状态持续为 3 时，若工具名变化（非空）且距上次播报 > 3 秒，视为新审批再次播报；

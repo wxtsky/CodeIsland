@@ -295,7 +295,12 @@ void buddyVoiceTask(void*) {
     Serial.printf("[VOICE] play source=%u (%s)\n",
                   (unsigned)sourceId, nameForSource(sourceId));
     digitalWrite(AUDIO_PA_PIN, HIGH);
-    delay(5);
+    delay(30);
+    // Pre-roll: let the NS4150B amp and I2S DMA settle so the first
+    // syllable ("您") is not clipped.
+    buddyPlaySilence();
+    buddyPlaySilence();
+    buddyPlaySilence();
     buddyPlayVoicePcm(BUDDY_VOICE_PREFIX, (uint16_t)sizeof(BUDDY_VOICE_PREFIX));
     buddyPlaySilence();
     buddyPlayVoicePcm(nameClip.data, nameClip.bytes);
