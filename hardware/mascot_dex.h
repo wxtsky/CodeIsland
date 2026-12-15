@@ -16,6 +16,17 @@ static void drawDexBody(float dy, float squashX = 1.0f, float squashY = 1.0f) {
   auto rx = [&](float x) { return cx + (x - cx) * squashX; };
   auto rw = [&](float w) { return w * squashX; };
   auto ry = [&](float y) { return y * squashY + (1.0f - squashY) * 10.0f; };
+#if defined(BUDDY_HD_UI)
+  // Fluffy cloud body built from smooth rounded blobs.
+  gfx->fillRoundRect(sx(rx(1)), sy(ry(8), dy),
+                     sw(rw(13)), sh(7 * squashY), sw(3.1f), DEX_BODY);
+  gfx->fillRoundRect(sx(rx(2.2f)), sy(ry(5.5f), dy),
+                     sw(rw(4.5f)), sh(4.5f * squashY), sw(2.2f), DEX_BODY);
+  gfx->fillRoundRect(sx(rx(5.3f)), sy(ry(4.6f), dy),
+                     sw(rw(4.8f)), sh(5.4f * squashY), sw(2.4f), DEX_BODY);
+  gfx->fillRoundRect(sx(rx(8.5f)), sy(ry(5.5f), dy),
+                     sw(rw(4.4f)), sh(4.5f * squashY), sw(2.2f), DEX_BODY);
+#else
   // Cloud shape: detailed pixel rows matching Swift
   gfx->fillRect(sx(rx(4)), sy(ry(14), dy), sw(rw(7)), sh(1 * squashY), DEX_BODY);
   gfx->fillRect(sx(rx(3)), sy(ry(13), dy), sw(rw(9)), sh(1 * squashY), DEX_BODY);
@@ -33,13 +44,25 @@ static void drawDexBody(float dy, float squashX = 1.0f, float squashY = 1.0f) {
   gfx->fillRect(sx(rx(4)), sy(ry(5), dy), sw(rw(2)), sh(1 * squashY), DEX_BODY);
   gfx->fillRect(sx(rx(6.5f)), sy(ry(5), dy), sw(rw(2)), sh(1 * squashY), DEX_BODY);
   gfx->fillRect(sx(rx(9)), sy(ry(5), dy), sw(rw(2)), sh(1 * squashY), DEX_BODY);
+#endif
 }
 
 static void drawDexPrompt(float dy, uint16_t color, bool cursorOn) {
+#if defined(BUDDY_HD_UI)
+  // Anti-aliased terminal prompt ">_" instead of block pixels.
+  float thick = fmaxf(2.0f, sw(0.55f));
+  gfx->drawLine(sx(3.2f), sy(10.0f, dy), sx(4.9f), sy(11.0f, dy), color, thick);
+  gfx->drawLine(sx(4.9f), sy(11.0f, dy), sx(3.2f), sy(12.0f, dy), color, thick);
+  if (cursorOn) {
+    gfx->fillRoundRect(sx(6.0f), sy(11.15f, dy), sw(3.0f), sh(1.0f),
+                       sw(0.45f), color);
+  }
+#else
   gfx->fillRect(sx(3), sy(10, dy), sw(1), sh(1), color);
   gfx->fillRect(sx(4), sy(11, dy), sw(1), sh(1), color);
   gfx->fillRect(sx(3), sy(12, dy), sw(1), sh(1), color);
   if (cursorOn) gfx->fillRect(sx(6), sy(12, dy), sw(3), sh(1), color);
+#endif
 }
 
 void dexSleep(float t) {

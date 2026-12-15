@@ -140,6 +140,28 @@ final class AppStatePrimarySourceTests: XCTestCase {
         XCTAssertEqual(frame.status, .idle)
     }
 
+    /// Idle fallback to the default mascot must not borrow the idle session's
+    /// model/activity when that session belongs to a different Agent.
+    func testESP32ModelDoesNotBorrowDifferentIdleSession() {
+        UserDefaults.standard.set("codex", forKey: SettingsKey.defaultSource)
+
+        let appState = AppState()
+        var session = SessionSnapshot()
+        session.source = "cursor"
+        session.status = .idle
+        session.model = "gemini-4-neon-high"
+        session.lastActivity = Date()
+        appState.sessions["s1"] = session
+        appState.refreshDerivedState()
+
+        let frame = appState.esp32DisplayFrame(session: session)
+        XCTAssertEqual(frame.mascot, .codex)
+        XCTAssertNil(appState.esp32ModelPayload(session: session).modelName)
+        XCTAssertNil(appState.esp32FullModelLabel(session: session))
+        let rich = appState.esp32RichTextPayloads(session: session)
+        XCTAssertEqual(rich.first(where: { $0.field == .model })?.text, "")
+    }
+
     /// When a session is actively running, esp32DisplayFrame must use the
     /// session's own source — not the user default.
     func testESP32DisplayFrameUsesSessionSourceWhenActive() {

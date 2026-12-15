@@ -43,6 +43,9 @@ final class ESP32StatePublisher {
             self?.syncConfig()
             self?.flush(reason: "connected")
         }
+        bridge.onCapabilitiesChanged = { [weak self] in
+            self?.flush(reason: "capabilities")
+        }
     }
 
     /// Invoke when a knob that changes what the island displays may have
@@ -110,6 +113,10 @@ final class ESP32StatePublisher {
             bridge.sendToolHistoryClear()
         } else {
             toolHistory.forEach { bridge.sendToolHistory($0) }
+        }
+        if bridge.supportsRichCompanionInfo {
+            appState.esp32RichTextPayloads(session: session).forEach { bridge.sendRichText($0) }
+            appState.esp32QuotaPayloads().forEach { bridge.sendQuota($0) }
         }
 
         // Detect status transitions for event animations
@@ -188,7 +195,13 @@ extension AppState {
         let status: AgentStatus
         let tool: String?
         let workspace: String?
+        let detail: String?
         let messages: [ChatMessage]
+        /// Session backing every per-agent payload (model, stats, subagents,
+        /// tool history, workspace). Pending approval/question cards override
+        /// the rotating/active session; an idle default-mascot fallback only
+        /// keeps a session when its source matches the displayed source.
+        let session: SessionSnapshot?
     }
 
     func esp32DisplaySessionId() -> String? {
@@ -228,7 +241,9 @@ extension AppState {
                 status: .waitingApproval,
                 tool: pending.event.toolName ?? pendingSession?.currentTool,
                 workspace: pendingSession?.projectDisplayName,
+                detail: detailText ?? pendingSession?.sessionTitle ?? pendingSession?.toolDescription,
                 messages: Array(messages.suffix(3)),
+                session: pendingSession,
             )
         }
 
@@ -244,12 +259,17 @@ extension AppState {
             if !questionText.isEmpty && messages.last?.text != questionText {
                 messages.append(ChatMessage(isUser: true, text: questionText))
             }
+            let questionDetail = pending.question.isSecret
+                ? Self.secretQuestionPlaceholder
+                : (pending.question.header ?? pendingSession?.sessionTitle ?? pendingSession?.toolDescription)
             return BuddyDisplayContext(
                 source: pendingSession?.source ?? primarySource,
                 status: .waitingQuestion,
                 tool: pending.event.toolName ?? "AskUserQuestion",
                 workspace: pendingSession?.projectDisplayName,
+                detail: questionDetail,
                 messages: Array(messages.suffix(3)),
+                session: pendingSession,
             )
         }
 
@@ -260,6 +280,14 @@ extension AppState {
         } else {
             effectiveSource = session?.source ?? primarySource
         }
+        let matchingSession: SessionSnapshot?
+        if sessionStatus == .idle {
+            let defaultCanonical = SessionSnapshot.normalizedSupportedSource(effectiveSource)
+            matchingSession = (session.map { SessionSnapshot.normalizedSupportedSource($0.source) } == defaultCanonical)
+                ? session : nil
+        } else {
+            matchingSession = session
+        }
 
         return BuddyDisplayContext(
             source: effectiveSource,
@@ -267,8 +295,10 @@ extension AppState {
             tool: (sessionStatus == .running || sessionStatus == .processing || sessionStatus == .waitingApproval || sessionStatus == .waitingQuestion)
                 ? session?.currentTool
                 : nil,
-            workspace: session?.projectDisplayName,
-            messages: Self.companionMessages(Array((session?.recentMessages ?? []).suffix(3))),
+            workspace: matchingSession?.projectDisplayName,
+            detail: matchingSession?.toolDescription ?? matchingSession?.sessionTitle,
+            messages: Self.companionMessages(Array((matchingSession?.recentMessages ?? []).suffix(3))),
+            session: matchingSession,
         )
     }
 
@@ -314,13 +344,80 @@ extension AppState {
     }
 
     func esp32ModelPayload(session: SessionSnapshot? = nil) -> BuddyModelPayload {
-        BuddyModelPayload(modelName: session?.shortModelName)
+        BuddyModelPayload(modelName: esp32DisplayContext(session: session).session?.shortModelName)
+    }
+
+    private func esp32FullModelLabel(for session: SessionSnapshot?) -> String? {
+        guard let session else { return nil }
+        guard let name = ModelLabel.displayName(for: session.model) else {
+            return session.shortModelName
+        }
+        if let effort = ModelLabel.normalizedEffort(session.reasoningEffort) {
+            return "\(name) (\(effort))"
+        }
+        return name
+    }
+
+    /// Full, human-readable model label for the AMOLED header, e.g.
+    /// "gemini-3-pro (high)" or "Opus 5.5 1M (xhigh)" (ASCII spelling; the
+    /// Buddy bitmap font has no middle dot).
+    func esp32FullModelLabel(session: SessionSnapshot? = nil) -> String? {
+        esp32FullModelLabel(for: esp32DisplayContext(session: session).session)
+    }
+
+    /// Segmented rich-text fields for firmwares with `capabilityRichInfo`.
+    func esp32RichTextPayloads(session: SessionSnapshot? = nil) -> [BuddyRichTextPayload] {
+        let context = esp32DisplayContext(session: session)
+        return [
+            BuddyRichTextPayload(field: .model, text: esp32FullModelLabel(for: context.session)),
+            BuddyRichTextPayload(field: .activity, text: context.detail),
+            BuddyRichTextPayload(field: .workspace, text: context.workspace),
+        ]
+    }
+
+    /// Subscription quota frames: Claude (5h / weekly / scoped weekly) and
+    /// Codex (5h / weekly). Unavailable windows are sent as sentinels so the
+    /// device clears stale numbers when a provider has no reading.
+    func esp32QuotaPayloads(now: Date = Date()) -> [BuddyQuotaPayload] {
+        let claudeSnapshot = claudeQuota.snapshot
+        func claudeWindow(_ kind: ClaudeQuotaLimit.Kind) -> BuddyQuotaWindow {
+            guard let limit = claudeSnapshot?.limit(kind) else { return .unavailable }
+            if limit.hasReset(now: now) {
+                return BuddyQuotaWindow(percent: 0, resetsAt: nil, now: now)
+            }
+            return BuddyQuotaWindow(percent: limit.percent, resetsAt: limit.resetsAt, now: now)
+        }
+        let claudeWindows = [
+            claudeWindow(.session),
+            claudeWindow(.weeklyAll),
+            claudeWindow(.weeklyScoped),
+        ]
+        let claudeLabel = claudeSnapshot?.limit(.weeklyScoped)?.scopeLabel
+        let claudePayload = BuddyQuotaPayload(
+            provider: .claude,
+            windows: claudeWindows,
+            label: claudeLabel
+        )
+
+        let codexReading = codexLimits
+        let codexLimits = codexReading?.snapshot(now: now).limits ?? []
+        func codexWindow(_ kind: ClaudeQuotaLimit.Kind) -> BuddyQuotaWindow {
+            guard let limit = codexLimits.first(where: { $0.kind == kind }) else { return .unavailable }
+            return BuddyQuotaWindow(percent: limit.percent, resetsAt: limit.resetsAt, now: now)
+        }
+        let codexPayload = BuddyQuotaPayload(
+            provider: .codex,
+            windows: [codexWindow(.session), codexWindow(.weeklyAll)],
+            label: codexReading?.planType
+        )
+        return [claudePayload, codexPayload]
     }
 
     func esp32StatsPayload(session: SessionSnapshot? = nil) -> BuddyStatsPayload {
         let toolCount = esp32TotalToolCallCount()
+        let backingSession = esp32DisplayContext(session: session).session
         let durationMin: Int
-        if let start = session?.startTime {
+        if let start = backingSession?.startTime {
             durationMin = Int(Date().timeIntervalSince(start) / 60.0)
         } else {
             durationMin = 0
@@ -338,11 +435,11 @@ extension AppState {
     }
 
     func esp32SubagentPayload(session: SessionSnapshot? = nil) -> BuddySubagentPayload {
-        BuddySubagentPayload(count: session?.activeSubagentCount ?? 0)
+        BuddySubagentPayload(count: esp32DisplayContext(session: session).session?.activeSubagentCount ?? 0)
     }
 
     func esp32ToolHistoryPayloads(session: SessionSnapshot? = nil) -> [BuddyToolHistoryPayload] {
-        guard let history = session?.toolHistory, !history.isEmpty else { return [] }
+        guard let history = esp32DisplayContext(session: session).session?.toolHistory, !history.isEmpty else { return [] }
         return history.suffix(10).enumerated().map { index, entry in
             BuddyToolHistoryPayload(index: index, success: entry.success, toolName: entry.tool)
         }

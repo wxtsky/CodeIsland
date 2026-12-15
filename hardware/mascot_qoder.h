@@ -15,6 +15,12 @@ static void drawQoderBubble(float dy, float squashX = 1.0f, float squashY = 1.0f
   float cx = 7.5f;
   auto rx = [&](float x) { return cx + (x - cx) * squashX; };
   auto ry = [&](float y) { return y * squashY + (1.0f - squashY) * 10.0f; };
+#if defined(BUDDY_HD_UI)
+  // Smooth rounded chat bubble
+  gfx->fillRoundRect(sx(rx(1)), sy(ry(5), dy),
+                     sw(13 * squashX), sh(10 * squashY),
+                     sw(3.4f), QOD_BODY);
+#else
   // Chat bubble shape (pixel rows)
   gfx->fillRect(sx(rx(4)), sy(ry(14), dy), sw(7 * squashX), sh(1 * squashY), QOD_BODY);
   gfx->fillRect(sx(rx(2)), sy(ry(13), dy), sw(11 * squashX), sh(1 * squashY), QOD_BODY);
@@ -26,6 +32,7 @@ static void drawQoderBubble(float dy, float squashX = 1.0f, float squashY = 1.0f
   gfx->fillRect(sx(rx(2)), sy(ry(7), dy), sw(11 * squashX), sh(1 * squashY), QOD_BODY);
   gfx->fillRect(sx(rx(3)), sy(ry(6), dy), sw(9 * squashX), sh(1 * squashY), QOD_BODY);
   gfx->fillRect(sx(rx(4)), sy(ry(5), dy), sw(7 * squashX), sh(1 * squashY), QOD_BODY);
+#endif
 }
 
 static void drawQoderFace(float dy, uint16_t col, float eyeScale = 1.0f, bool smile = true) {

@@ -15,6 +15,24 @@ static void drawOpenCodeBody(float dy, float squashX = 1.0f, float squashY = 1.0
   float cx = 7.5f;
   auto rx = [&](float x) { return cx + (x - cx) * squashX; };
   auto ry = [&](float y) { return y * squashY + (1.0f - squashY) * 10.0f; };
+#if defined(BUDDY_HD_UI)
+  // Smooth rounded-cube body with a clean inset frame.
+  gfx->fillRoundRect(sx(rx(2)), sy(ry(5), dy),
+                     sw(11 * squashX), sh(9 * squashY),
+                     sw(2.1f), OPC_BODY);
+  gfx->fillRoundRect(sx(rx(3)), sy(ry(6), dy),
+                     sw(9 * squashX), sh(0.7f * squashY),
+                     sw(0.35f), dim565(OPC_FRAME, 0.6f));
+  gfx->fillRoundRect(sx(rx(3)), sy(ry(12), dy),
+                     sw(9 * squashX), sh(0.7f * squashY),
+                     sw(0.35f), dim565(OPC_FRAME, 0.6f));
+  gfx->fillRoundRect(sx(rx(3)), sy(ry(7), dy),
+                     sw(0.7f * squashX), sh(5 * squashY),
+                     sw(0.35f), dim565(OPC_FRAME, 0.4f));
+  gfx->fillRoundRect(sx(rx(11.3f)), sy(ry(7), dy),
+                     sw(0.7f * squashX), sh(5 * squashY),
+                     sw(0.35f), dim565(OPC_FRAME, 0.4f));
+#else
   float rows[][3] = {
     {5,3,9},{6,2,11},{7,2,11},{8,2,11},{9,2,11},
     {10,2,11},{11,2,11},{12,2,11},{13,3,9}
@@ -28,6 +46,7 @@ static void drawOpenCodeBody(float dy, float squashX = 1.0f, float squashY = 1.0
     gfx->fillRect(sx(rx(3)), sy(ry((float)yi), dy), sw(0.7f * squashX), sh(1 * squashY), dim565(OPC_FRAME, 0.4f));
     gfx->fillRect(sx(rx(11.3f)), sy(ry((float)yi), dy), sw(0.7f * squashX), sh(1 * squashY), dim565(OPC_FRAME, 0.4f));
   }
+#endif
 }
 
 static void drawBrackets(float dy, float scale, uint16_t col) {

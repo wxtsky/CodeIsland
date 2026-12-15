@@ -1,34 +1,81 @@
 #pragma once
-#include <Adafruit_GFX.h>
+#include "buddy_gfx.h"
+#include <math.h>
+#if defined(BUDDY_HD_UI)
+#include "../hardware_amoled_216/buddy_hd_icons.h"
+#endif
 
 // Shared drawing context and helpers used by all mascot headers
-extern GFXcanvas16* gfx;
+extern BuddyCanvas* gfx;
 
+#ifndef RGB565
 #define RGB565(r, g, b) (uint16_t)(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3))
+#endif
 
+// 兼容不同分辨率的开发板：板级 sketch 可以在包含本文件前覆盖这些值。
+// 默认值与 ESP32-C6-LCD-1.47（172x320）保持一致。
+#ifndef LCD_W_
 #define LCD_W_  172
+#endif
+#ifndef LCD_H_
 #define LCD_H_  320
+#endif
 
-static float vpS = LCD_W_ / 15.0f;
-static float vpOX = 0.0f;
-static float vpOY = (LCD_H_ - 10.0f * (LCD_W_ / 15.0f)) / 2.0f;
+// 吉祥物绘制区域。默认占满整块屏幕；宽屏/方屏开发板可以把
+// 该区域限制在屏幕中间或左侧，给顶部状态栏和右侧信息面板留出空间。
+#ifndef BUDDY_MASCOT_AREA_X
+#define BUDDY_MASCOT_AREA_X 0
+#endif
+#ifndef BUDDY_MASCOT_AREA_W
+#define BUDDY_MASCOT_AREA_W LCD_W_
+#endif
+#ifndef BUDDY_MASCOT_AREA_Y
+#define BUDDY_MASCOT_AREA_Y 0
+#endif
+#ifndef BUDDY_MASCOT_AREA_H
+#define BUDDY_MASCOT_AREA_H LCD_H_
+#endif
+
+// 8x8 工具图标按 UI 比例放大（默认 1 倍）。
+#ifndef BUDDY_ICON_SCALE
+#define BUDDY_ICON_SCALE 1
+#endif
+
+// ASCII 字符（z、?、!）以 C6 的 172 宽屏幕为基准跟随视口缩放。
+#ifndef BUDDY_TEXT_REFERENCE_W
+#define BUDDY_TEXT_REFERENCE_W 172.0f
+#endif
+static float vpS = fminf(BUDDY_MASCOT_AREA_W / 15.0f, BUDDY_MASCOT_AREA_H / 10.0f);
+static float vpOX = BUDDY_MASCOT_AREA_X;
+static float vpOY = BUDDY_MASCOT_AREA_Y + (BUDDY_MASCOT_AREA_H - 10.0f * vpS) / 2.0f;
 static float vpY0 = 6.0f;
 static float vpShiftX = 0.0f;
 
+inline uint8_t buddyTextScale(uint8_t baseSize) {
+  float k = vpS / (BUDDY_TEXT_REFERENCE_W / 15.0f);
+  int s = (int)roundf(baseSize * k);
+  return s < 1 ? 1 : (uint8_t)s;
+}
+
 inline void useViewport(float svgW, float svgH, float svgY0) {
-  float sxScale = LCD_W_ / svgW;
-  float syScale = LCD_H_ / svgH;
+  float sxScale = BUDDY_MASCOT_AREA_W / svgW;
+  float syScale = BUDDY_MASCOT_AREA_H / svgH;
   vpS = fminf(sxScale, syScale);
-  vpOX = (LCD_W_ - svgW * vpS) / 2.0f;
-  vpOY = (LCD_H_ - svgH * vpS) / 2.0f;
+  vpOX = BUDDY_MASCOT_AREA_X + (BUDDY_MASCOT_AREA_W - svgW * vpS) / 2.0f;
+  vpOY = BUDDY_MASCOT_AREA_Y + (BUDDY_MASCOT_AREA_H - svgH * vpS) / 2.0f;
   vpY0 = svgY0;
   vpShiftX = 0.0f;
 }
 
 inline void setViewportShiftX(float dx) { vpShiftX = dx; }
 
+// 大屏上吉祥物的跳跃/呼吸位移按比例收敛，避免顶出屏幕。
+#ifndef BUDDY_ANIM_DY_SCALE
+#define BUDDY_ANIM_DY_SCALE 1.0f
+#endif
+
 inline int sx(float x)              { return (int)roundf(vpOX + (x + vpShiftX) * vpS); }
-inline int sy(float y, float dy=0)  { return (int)roundf(vpOY + (y - vpY0 + dy) * vpS); }
+inline int sy(float y, float dy=0)  { return (int)roundf(vpOY + (y - vpY0 + dy * BUDDY_ANIM_DY_SCALE) * vpS); }
 inline int sw(float w)              { return (int)roundf(w * vpS); }
 inline int sh(float h)              { return (int)roundf(h * vpS); }
 
@@ -69,8 +116,12 @@ inline void fillRotatedRect(float rx, float ry, float rw, float rh,
     px[i] = sx(rotX);
     py[i] = sy(rotY, dy);
   }
+#if defined(BUDDY_HD_UI)
+  gfx->fillConvexPolygon(px, py, 4, color);
+#else
   gfx->fillTriangle(px[0],py[0], px[1],py[1], px[2],py[2], color);
   gfx->fillTriangle(px[0],py[0], px[2],py[2], px[3],py[3], color);
+#endif
 }
 
 // Common alert jump keyframes (shared by most mascots)
@@ -125,7 +176,7 @@ inline void drawZParticles(float t, float baseX = 11.8f, float baseY = 7.7f,
     float zy = baseY - p * 4.6f;
     int size = (p > 0.55f) ? 2 : 1;
     gfx->setTextColor(dim565(baseColor, opacity));
-    gfx->setTextSize(size);
+    gfx->setTextSize(buddyTextScale(size));
     gfx->setCursor(sx(zx), sy(zy));
     gfx->print("z");
   }
@@ -160,7 +211,7 @@ inline void drawQuestionMark(float bangOp, float bangSc, float jumpY,
   if (bangOp <= 0.05f) return;
   float bx = 12.5f;
   float by = baseY + jumpY * 0.15f;
-  gfx->setTextSize(3);
+  gfx->setTextSize(buddyTextScale(3));
   gfx->setTextColor(dim565(questionCol, bangOp));
   gfx->setCursor(sx(bx), sy(by));
   gfx->print("?");
@@ -175,6 +226,15 @@ inline void drawBang(float bangOp, float bangSc, float jumpY, float dy,
     drawQuestionMark(bangOp, bangSc, jumpY, QUESTION_COLOR, baseY);
     return;
   }
+#if defined(BUDDY_HD_UI)
+  // HD font exclamation mark (crisp, proportional) instead of block bars.
+  (void)bangSc;
+  gfx->setTextSize(buddyTextScale(3));
+  gfx->setTextColor(dim565(alertCol, bangOp));
+  gfx->setCursor(sx(13.0f), sy(baseY + jumpY * 0.15f));
+  gfx->print("!");
+  return;
+#else
   float bx = 13.0f;
   float by = baseY + jumpY * 0.15f;
   float bw = 2.0f * bangSc;
@@ -182,6 +242,7 @@ inline void drawBang(float bangOp, float bangSc, float jumpY, float dy,
   float bh2 = 1.5f * bangSc;
   gfx->fillRect(sx(bx), sy(by), sw(bw), sh(bh1), alertCol);
   gfx->fillRect(sx(bx), sy(by + 4.0f * bangSc), sw(bw), sh(bh2), alertCol);
+#endif
 }
 
 // Tool icon classification
@@ -216,6 +277,19 @@ static const uint8_t ICON_SEARCH_BMP[] PROGMEM = {
 
 inline void drawToolIcon(ToolIcon icon, int px, int py, uint16_t color) {
   if (icon == ICON_NONE) return;
+#if defined(BUDDY_HD_UI)
+  const uint8_t* hd = nullptr;
+  switch (icon) {
+    case ICON_TERMINAL: hd = kBuddyHdIconTerminal; break;
+    case ICON_FILE:     hd = kBuddyHdIconFile;     break;
+    case ICON_WEB:      hd = kBuddyHdIconWeb;      break;
+    case ICON_AGENT:    hd = kBuddyHdIconAgent;    break;
+    case ICON_SEARCH:   hd = kBuddyHdIconSearch;   break;
+    default: return;
+  }
+  if (hd) gfx->drawAlphaBitmap(hd, px, py, 24, 24, color);
+  return;
+#endif
   const uint8_t* bmp = nullptr;
   switch (icon) {
     case ICON_TERMINAL: bmp = ICON_TERMINAL_BMP; break;
@@ -229,7 +303,9 @@ inline void drawToolIcon(ToolIcon icon, int px, int py, uint16_t color) {
     uint8_t bits = pgm_read_byte(&bmp[row]);
     for (int col = 0; col < 8; col++) {
       if (bits & (0x80 >> col)) {
-        gfx->drawPixel(px + col, py + row, color);
+        gfx->fillRect(px + col * BUDDY_ICON_SCALE,
+                      py + row * BUDDY_ICON_SCALE,
+                      BUDDY_ICON_SCALE, BUDDY_ICON_SCALE, color);
       }
     }
   }
@@ -240,9 +316,10 @@ inline void drawSubagentDots(uint8_t count, float dy) {
   if (count == 0) return;
   uint8_t n = min(count, (uint8_t)5);
   float startX = 7.5f - n * 0.8f;
+  int dotY = sy(5.0f, dy);
+  int dotR = max(2, sw(0.4f));
   for (uint8_t i = 0; i < n; i++) {
-    gfx->fillCircle(sx(startX + i * 1.6f), sy(5.0f, dy), sw(0.4f),
-                     RGB565(100, 220, 255));
+    gfx->fillCircle(sx(startX + i * 1.6f), dotY, dotR, RGB565(100, 220, 255));
   }
 }
 

@@ -25,6 +25,24 @@ import Foundation
 ///   byte[3] = flagsAndLen (bit7 = isUser, low7 = textLen)
 ///   byte[4..] = preview UTF-8 (truncated to 16 bytes)
 ///
+/// Downlink rich text frame (≤ 20 bytes, sent only when the firmware
+/// advertises `capabilityRichInfo`):
+///   byte[0] = 0xEE
+///   byte[1] = fieldId (0=model, 1=activity detail, 2=workspace)
+///   byte[2] = segmentIndex (0-based)
+///   byte[3] = segmentLen (0..16)
+///   byte[4..] = printable-ASCII segment
+///
+/// Downlink quota frame (≤ 20 bytes, sent only with `capabilityRichInfo`):
+///   byte[0] = 0xED
+///   byte[1] = provider (0=Claude, 1=Codex)
+///   byte[2] = windowCount (Claude 3: 5h/weekly/weekly-scoped;
+///              Codex 2: 5h/weekly)
+///   byte[3..] = windowCount × {percent (0xFF=unavailable),
+///              resetMinutesHi, resetMinutesLo}
+///   byte[3+3*windowCount] = labelLen (0..7)
+///   byte[4+3*windowCount..] = ASCII label (scoped model name or Codex plan)
+///
 /// Brightness config frame:
 ///   byte[0] = 0xFE
 ///   byte[1] = brightness percentage (10..100)
@@ -44,7 +62,8 @@ import Foundation
 /// Uplink (button notify / notification action):
 ///   1 byte = currently displayed mascot sourceId (focus request), or
 ///   1 byte = control opcode (approve / deny / skip), or
-///   1 byte = pairing response (0xE0 accepted, 0xE1 rejected, 0xE2 pending).
+///   1 byte = pairing response (0xE0 accepted, 0xE1 rejected, 0xE2 pending), or
+///   2 bytes = firmware capabilities (0xE3, flags; bit0 = rich text + quota).
 ///
 /// **Pairing security model:**
 /// The application-layer pairing is NOT a cryptographic authentication mechanism.
@@ -85,14 +104,26 @@ public enum ESP32Protocol {
     public static let timeHintFrameMarker: UInt8 = 0xF6
     public static let toolHistoryFrameMarker: UInt8 = 0xF5
     public static let maxToolHistoryNameBytes = 11
+    public static let richTextFrameMarker: UInt8 = 0xEE
+    public static let quotaFrameMarker: UInt8 = 0xED
+    /// Uplink capability notification: `[0xE3, flags]`.
+    public static let capabilityNotifyMarker: UInt8 = 0xE3
+    /// Firmware flag: accepts rich text (full model/activity/workspace) and quota frames.
+    public static let capabilityRichInfo: UInt8 = 0x01
+    public static let maxRichTextSegmentBytes = 16
+    public static let maxRichModelBytes = 48
+    public static let maxRichActivityBytes = 64
+    public static let maxRichWorkspaceBytes = 40
+    public static let maxQuotaLabelBytes = 7
+    public static let quotaUnavailablePercent: UInt8 = 0xFF
     public static let approveCurrentPermissionMarker: UInt8 = 0xF0
     public static let denyCurrentPermissionMarker: UInt8 = 0xF1
     public static let skipCurrentQuestionMarker: UInt8 = 0xF2
 
     // Pairing protocol (application-layer handshake over BLE write/notify).
-    // Reserved range: 0xE0–0xEF is reserved for pairing opcodes on both
-    // downlink and uplink. MascotID raw values MUST stay below 0xE0 to
-    // avoid collision with pair response parsing in BuddyUplinkEvent.
+    // Pairing/control opcodes use 0xE0–0xE3 on the uplink; 0xED/0xEE are
+    // downlink-only extended info frames. MascotID raw values MUST stay below
+    // 0xE0 to avoid collision with pair response parsing in BuddyUplinkEvent.
     public static let pairRequestMarker: UInt8 = 0xE0
     public static let unpairMarker: UInt8 = 0xE1
     public static let hostIdLength = 6
@@ -137,6 +168,7 @@ public enum BuddyUplinkEvent: Equatable, Sendable {
     case focus(MascotID)
     case command(BuddyControlCommand)
     case pairResponse(BuddyPairResponse)
+    case capabilities(UInt8)
 
     public init?(payload: Data) {
         guard let first = payload.first else { return nil }
@@ -145,6 +177,10 @@ public enum BuddyUplinkEvent: Equatable, Sendable {
         // If MascotID ever grows past 0xDF this ordering MUST be revisited.
         if let pairResp = BuddyPairResponse(rawValue: first) {
             self = .pairResponse(pairResp)
+            return
+        }
+        if first == ESP32Protocol.capabilityNotifyMarker {
+            self = .capabilities(payload.dropFirst().first ?? 0)
             return
         }
         if let mascot = MascotID(rawValue: first) {
@@ -565,6 +601,164 @@ public struct BuddyToolHistoryClearPayload: Equatable, Sendable {
 
     public func encode() -> Data {
         Data([ESP32Protocol.toolHistoryFrameMarker, 0, 0])
+    }
+}
+
+/// Rich text fields carried by segmented `0xEE` frames on firmwares that
+/// advertise `ESP32Protocol.capabilityRichInfo`.
+public enum BuddyTextField: UInt8, CaseIterable, Equatable, Sendable {
+    case model = 0
+    case activity = 1
+    case workspace = 2
+
+    public var maxBytes: Int {
+        switch self {
+        case .model: return ESP32Protocol.maxRichModelBytes
+        case .activity: return ESP32Protocol.maxRichActivityBytes
+        case .workspace: return ESP32Protocol.maxRichWorkspaceBytes
+        }
+    }
+}
+
+/// Shapes text for the Buddy's ASCII bitmap font: keeps printable ASCII,
+/// folds newlines/tabs/non-ASCII runs into single spaces, trims, and caps
+/// the UTF-8 byte count.
+public enum BuddyDeviceText {
+    public static func asciiSafe(_ text: String?, maxBytes: Int) -> String {
+        guard let text, maxBytes > 0 else { return "" }
+        var out = ""
+        var count = 0
+        var pendingSpace = false
+        for scalar in text.unicodeScalars {
+            let printable = scalar.value >= 0x20 && scalar.value <= 0x7E
+            if !printable || scalar == " " {
+                if !out.isEmpty { pendingSpace = true }
+                continue
+            }
+            if pendingSpace {
+                if count + 1 > maxBytes { break }
+                out.append(" ")
+                count += 1
+                pendingSpace = false
+            }
+            if count + 1 > maxBytes { break }
+            out.unicodeScalars.append(scalar)
+            count += 1
+        }
+        return out
+    }
+}
+
+/// Segmented printable-ASCII text for the extended Buddy frames.
+public struct BuddyRichTextPayload: Equatable, Sendable {
+    public let field: BuddyTextField
+    public let text: String
+
+    public init(field: BuddyTextField, text: String?) {
+        self.field = field
+        self.text = BuddyDeviceText.asciiSafe(text, maxBytes: field.maxBytes)
+    }
+
+    public func encodeSegments() -> [Data] {
+        let bytes = Array(text.utf8)
+        if bytes.isEmpty {
+            return [Data([ESP32Protocol.richTextFrameMarker, field.rawValue, 0, 0])]
+        }
+        var segments: [Data] = []
+        var index: UInt8 = 0
+        var offset = 0
+        while offset < bytes.count {
+            let end = min(offset + ESP32Protocol.maxRichTextSegmentBytes, bytes.count)
+            let chunk = bytes[offset..<end]
+            var frame = Data([
+                ESP32Protocol.richTextFrameMarker,
+                field.rawValue,
+                index,
+                UInt8(chunk.count),
+            ])
+            frame.append(contentsOf: chunk)
+            segments.append(frame)
+            offset = end
+            index &+= 1
+        }
+        return segments
+    }
+}
+
+public enum BuddyQuotaProvider: UInt8, Equatable, Sendable {
+    case claude = 0
+    case codex = 1
+
+    public var maxWindows: Int {
+        switch self {
+        case .claude: return 3
+        case .codex: return 2
+        }
+    }
+}
+
+/// One subscription limit window: used percentage (0xFF = unavailable) and
+/// minutes until reset (0 = unknown/already reset).
+public struct BuddyQuotaWindow: Equatable, Sendable {
+    public let percent: UInt8
+    public let resetMinutes: UInt16
+
+    public static let unavailable = BuddyQuotaWindow(
+        percent: ESP32Protocol.quotaUnavailablePercent,
+        resetMinutes: 0
+    )
+
+    public var isAvailable: Bool { percent != ESP32Protocol.quotaUnavailablePercent }
+
+    public init(percent: UInt8, resetMinutes: UInt16) {
+        self.percent = percent
+        self.resetMinutes = resetMinutes
+    }
+
+    public init(percent: Double?, resetsAt: Date?, now: Date = Date()) {
+        guard let percent, percent.isFinite else {
+            self = .unavailable
+            return
+        }
+        let maxPercent = Int(ESP32Protocol.quotaUnavailablePercent) - 1
+        let clamped = min(maxPercent, max(0, Int(percent.rounded())))
+        var minutes = 0
+        if let resetsAt {
+            let interval = resetsAt.timeIntervalSince(now)
+            if interval > 0 {
+                let roundedMinutes = Int((interval / 60.0).rounded(.up))
+                minutes = min(Int(UInt16.max), max(1, roundedMinutes))
+            }
+        }
+        self.percent = UInt8(clamped)
+        self.resetMinutes = UInt16(minutes)
+    }
+}
+
+/// Subscription quota frame for one provider (see protocol header).
+public struct BuddyQuotaPayload: Equatable, Sendable {
+    public let provider: BuddyQuotaProvider
+    public let windows: [BuddyQuotaWindow]
+    public let label: String?
+
+    public init(provider: BuddyQuotaProvider, windows: [BuddyQuotaWindow], label: String? = nil) {
+        self.provider = provider
+        self.windows = Array(windows.prefix(provider.maxWindows))
+        let sanitized = BuddyDeviceText.asciiSafe(label, maxBytes: ESP32Protocol.maxQuotaLabelBytes)
+        self.label = sanitized.isEmpty ? nil : sanitized
+    }
+
+    public func encode() -> Data {
+        var data = Data([ESP32Protocol.quotaFrameMarker, provider.rawValue, UInt8(windows.count)])
+        for window in windows {
+            data.append(window.percent)
+            data.append(UInt8(window.resetMinutes >> 8))
+            data.append(UInt8(window.resetMinutes & 0xFF))
+        }
+        let labelBytes = Array((label ?? "").utf8.prefix(ESP32Protocol.maxQuotaLabelBytes))
+        data.append(UInt8(labelBytes.count))
+        data.append(contentsOf: labelBytes)
+        return data
     }
 }
 
