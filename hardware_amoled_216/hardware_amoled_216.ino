@@ -292,6 +292,8 @@ void buddyVoiceTask(void*) {
     uint8_t sourceId = 0;
     if (xQueueReceive(voiceQueue, &sourceId, portMAX_DELAY) != pdTRUE) continue;
     const BuddyVoiceClip& nameClip = buddyVoiceNameForSource(sourceId);
+    Serial.printf("[VOICE] play source=%u (%s)\n",
+                  (unsigned)sourceId, nameForSource(sourceId));
     digitalWrite(AUDIO_PA_PIN, HIGH);
     delay(5);
     buddyPlayVoicePcm(BUDDY_VOICE_PREFIX, (uint16_t)sizeof(BUDDY_VOICE_PREFIX));
@@ -302,6 +304,7 @@ void buddyVoiceTask(void*) {
     buddyPlaySilence();
     delay(20);
     digitalWrite(AUDIO_PA_PIN, LOW);
+    Serial.println("[VOICE] done");
   }
 }
 

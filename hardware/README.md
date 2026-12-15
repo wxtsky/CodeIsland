@@ -278,7 +278,7 @@ Buddy 基于 Arduino 平台开发，上手门槛非常低；遇到问题时建�
 - **屏幕方向不对**：改 `BUDDY_PANEL_MADCTL`（上下颠倒用 `0x60`，红蓝颠倒用 `0xA8`），或在 Mac 端切换“朝上/朝下”。
 - **一直扫不到 BLE**：检查 macOS 蓝牙权限，关闭再打开 Buddy 桥接开关。
 - **AntiGravity 提示审批但按键没批准**：AntiGravity 是 display-only 审批，CodeIsland 不接管；短按 KEY3 只会把 AntiGravity 窗口带到前台，请在 AntiGravity 应用内完成批准。Claude/Codex 等可回答审批仍支持短按批准、长按拒绝。
-- **AMOLED 语音没声音**：确认 sketch 里 `BUDDY_VOICE_ENABLED` 为 `1`、`AUDIO_SAMPLE_RATE` 保持 **16000**（8 kHz 配置在本板无声），并检查 `AUDIO_VOLUME`、PA_CTRL(46) 和板载喇叭。串口应出现 `[VOICE] ES8311 ready` 与 `[VOICE] announce source=...`。
+- **AMOLED 语音没声音**：确认 sketch 里 `BUDDY_VOICE_ENABLED` 为 `1`、`AUDIO_SAMPLE_RATE` 保持 **16000**（8 kHz 配置在本板无声），并检查 `AUDIO_VOLUME`、PA_CTRL(46) 和板载喇叭。串口应依次出现 `[VOICE] ES8311 ready`、`[VOICE] announce source=...`、`[VOICE] play source=...`、`[VOICE] done`。
 - **按键短按没反应**：AMOLED 固件每 1ms 采样按键，正常短按不会漏；若串口连 `[BTN] raw` 都没有，检查是否按的是 KEY3（GPIO18）而不是 BOOT/PWR。
 
 ---
