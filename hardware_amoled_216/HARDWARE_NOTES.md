@@ -15,7 +15,7 @@
 | 屏幕 | 2.16 寸 AMOLED，`480×480`，驱动 `CO5300`，`QSPI` |
 | 触摸 | `CST9220`（I2C + INT + RST，本固件未使用） |
 | 电源管理 | `AXP2101`（I2C，共享总线） |
-| IMU | `QMI8658A/C`（I2C + INT，本固件未使用） |
+| IMU | `QMI8658A/C`（I2C + INT，本固件用于四方向重力自动旋转） |
 | RTC | `PCF85063ATL`（I2C + INT，本固件未使用） |
 | 音频 | `ES8311` Codec + `ES7210` 麦克风 ADC（本固件未使用） |
 | 按键 | `KEY3` = GPIO18（10K 上拉，按下接地）；`BOOT` = GPIO0；`PWR` 电源键 |
@@ -130,6 +130,15 @@ canvas->flush();                       // 460800 字节经 QSPI 推给面板
 - AMOLED 在极低亮度（约 `< 20/255`）可能出现 PWM 调光闪烁；若遇到，调高 `BUDDY_IDLE_BRIGHT` / `BUDDY_SLEEP_BRIGHT`。
 - 调试/测帧率：在 sketch 顶部临时 `#define BUDDY_START_IN_DEMO 1`，可跳过二维码直接进 Demo；测完删除即可。
 
+### 4.4 重力感应四方向自动旋转
+
+- QMI8658 位于共享 I2C（地址 `0x6B`），只启用加速度计：±4g、125Hz、LPF 模式 0。
+- 驱动是自包含的最小实现 `qmi8658_gravity.h`，不依赖 SensorLib；每 50ms 采样一次。
+- 判据：主轴分量 ≥ `5000`（约 0.61g）且主轴 > 1.5× 次轴；候选方向稳定 `400ms` 后才切换，避免平放/斜放时乱转。
+- 已实机标定的映射：`+Y → 0`、`+X → 1`、`-Y → 2`、`-X → 3`；旋转通过 `canvas->setRotation()` 实现，480×480 方形布局旋转后不变形。
+- Mac 端“朝上/朝下”设置会在重力方向基础上再叠加 180°。
+- 关闭自动旋转：在 sketch 顶部把 `BUDDY_AUTO_ROTATE` 改为 `0`，即退回仅使用 Mac 端朝上/朝下。
+
 ---
 
 ## 5. UI 布局
@@ -190,7 +199,7 @@ canvas->flush();                       // 460800 字节经 QSPI 推给面板
 
 - **AntiGravity 审批是 display-only**：CodeIsland 只镜像 `waitingApproval`，不把它的审批放进 `permissionQueue`，因此 Buddy 发 `0xF0` 会被 Mac 以 `Ignored ... permission queue is empty` 丢弃。当前固件在 AntiGravity 待审批时把提示改为 `Press KEY3 / Open AntiGravity`，短按发送 focus 请求把 AntiGravity 窗口带到前台，批准动作需在 AntiGravity 应用内完成。
 - 触摸（CST9220）未接入：可以把 Alert/Question 的 Approve/Deny 从按键扩展到触摸按钮。
-- IMU（QMI8658）未接入：可以做摇一摇切换吉祥物、自动旋转。
+- IMU 目前只用于屏幕四方向自动旋转：还可以做摇一摇切换吉祥物、敲击唤醒等。
 - AXP2101 未接入：可以显示电池电量、充电状态，做低电量降亮度。
 - RTC 未接入：可以显示本地时间，替代 Mac 下发的 0xF6 小时提示。
 - 音频未接入：可以做提示音/庆祝音效。
@@ -207,6 +216,7 @@ canvas->flush();                       // 460800 字节经 QSPI 推给面板
 - Demo：5 秒/场景，16 只吉祥物轮播正常
 - 显示：二维码、吉祥物、颜色/方向正常，无花屏/闪点（用户确认）
 - 按键：1ms 采样；短按批准、长按拒绝。AntiGravity 的审批经 Mac 日志确认为 display-only（`permission queue is empty`），固件改为短按 focus 请求；实测短按可打开 AntiGravity 窗口。
+- 重力旋转：QMI8658 四方向自动旋转实机验证通过（四个方向界面均保持正向）；平放/斜放不误触发。
 
 ### NimBLE 启动日志说明
 

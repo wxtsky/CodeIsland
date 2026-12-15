@@ -361,6 +361,10 @@ volatile unsigned long lastBleData = 0;
 volatile uint8_t  buddyBrightnessPercent = BUDDY_BRIGHTNESS_DEFAULT_PERCENT;
 volatile uint8_t  buddyScreenOrientation = BUDDY_SCREEN_UP;
 volatile bool     buddyOrientationDirty = false;
+// Optional board IMU: canvas rotation (0..3) that keeps the UI upright for
+// the current physical orientation.  Boards without an IMU leave it at 0.
+volatile uint8_t  buddyGravityRotation = 0;
+volatile bool     buddyGravityDirty = false;
 char              bleToolName[18] = {0};
 char              bleWorkspaceName[20] = {0};
 char              bleModelName[20] = {0};
@@ -609,7 +613,9 @@ uint8_t clampBuddyOrientation(uint8_t orientation) {
 }
 
 uint8_t tftRotationForBuddyOrientation(uint8_t orientation) {
-  return orientation == BUDDY_SCREEN_DOWN ? (uint8_t)((LCD_ROT + 2) % 4) : LCD_ROT;
+  uint8_t base = (uint8_t)((LCD_ROT + (buddyGravityRotation & 0x03)) & 0x03);
+  uint8_t flip = (orientation == BUDDY_SCREEN_DOWN) ? 2 : 0;
+  return (uint8_t)((base + flip) & 0x03);
 }
 
 const char* buddyOrientationStr(uint8_t orientation) {
@@ -1535,8 +1541,9 @@ void buddyLoop() {
   bool shouldApplyOrientation = false;
   uint8_t localOrientation = BUDDY_SCREEN_UP;
   portENTER_CRITICAL(&bleMux);
-  if (buddyOrientationDirty) {
+  if (buddyOrientationDirty || buddyGravityDirty) {
     buddyOrientationDirty = false;
+    buddyGravityDirty = false;
     localOrientation = buddyScreenOrientation;
     shouldApplyOrientation = true;
   }

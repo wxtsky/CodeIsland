@@ -13,6 +13,7 @@
 
 #include <Arduino_GFX_Library.h>
 #include <Wire.h>
+#include "qmi8658_gravity.h"
 
 #define BUDDY_USE_ARDUINO_GFX 1
 
@@ -157,6 +158,32 @@ Arduino_CO5300* panel = new Arduino_CO5300(
   bus, LCD_RESET, 0 /* rotation */, LCD_W, LCD_H, 0, 0, 0, 0);
 
 Arduino_Canvas* canvas = nullptr;
+bool imuReady = false;
+BuddyImu::GravityFilter imuFilter;
+unsigned long lastImuPoll = 0;
+
+// Four-direction gravity auto-rotation (0/90/180/270).  Set to 0 to disable
+// the IMU and fall back to the Mac's up/down setting only.
+#define BUDDY_AUTO_ROTATE 1
+
+void buddyImuPoll() {
+  if (!BUDDY_AUTO_ROTATE || !imuReady) return;
+  unsigned long now = millis();
+  if (now - lastImuPoll < 50) return;
+  lastImuPoll = now;
+
+  int16_t ax, ay, az;
+  if (!BuddyImu::readAccel(ax, ay, az)) return;
+
+  int next = BuddyImu::filterGravityRotation(
+    imuFilter, buddyGravityRotation, ax, ay, now);
+  if (next >= 0) {
+    buddyGravityRotation = (uint8_t)next;
+    buddyGravityDirty = true;
+    Serial.printf("[IMU]  gravity rotation -> %d (ax=%d ay=%d az=%d)\n",
+                  next, ax, ay, az);
+  }
+}
 
 // ============================================================
 //  Board hardware hooks used by buddy_core.h
@@ -169,6 +196,13 @@ void buddyDisplaySetup() {
   // The display itself does not need it, but initialising it mirrors the
   // official Waveshare examples and keeps the PMU/touch rails available.
   Wire.begin(IIC_SDA, IIC_SCL);
+
+  imuReady = (BUDDY_AUTO_ROTATE != 0) && BuddyImu::begin();
+  Serial.printf("[IMU]  QMI8658 %s (auto-rotate %s)\n",
+    imuReady ? "ready" : (BUDDY_AUTO_ROTATE ? "not found" : "disabled"),
+    BUDDY_AUTO_ROTATE ? "on" : "off");
+  // The first sample right after enabling the accelerometer can be stale;
+  // let buddyImuPoll() establish the initial orientation with debounce.
 
   if (!panel->begin(80000000)) {
     Serial.println("[LCD]  FATAL: CO5300 begin() failed");
@@ -217,5 +251,6 @@ void setup() {
 }
 
 void loop() {
+  buddyImuPoll();
   buddyAppLoop();
 }
