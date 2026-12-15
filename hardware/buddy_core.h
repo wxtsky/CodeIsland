@@ -365,6 +365,9 @@ volatile bool     buddyOrientationDirty = false;
 // the current physical orientation.  Boards without an IMU leave it at 0.
 volatile uint8_t  buddyGravityRotation = 0;
 volatile bool     buddyGravityDirty = false;
+// Set by a board while a local settings overlay is open: keep active frame
+// rate/brightness so the overlay is responsive and readable.
+volatile bool     buddySettingsOpen = false;
 char              bleToolName[18] = {0};
 char              bleWorkspaceName[20] = {0};
 char              bleModelName[20] = {0};
@@ -1766,6 +1769,7 @@ void buddyLoop() {
                || (appMode == MODE_AGENT && statusToScene(bleStatusId) == SCENE_SLEEP)
                || (appMode == MODE_ONBOARD)
                || (appMode == MODE_PAIR_CONFIRM);
+  if (buddySettingsOpen) isSleepy = false;
   unsigned long frameInterval = isSleepy ? BUDDY_FRAME_MS_SLEEP : BUDDY_FRAME_MS_ACTIVE;
   if ((now - lastFrameTime) < frameInterval) {
     delay(1);
@@ -1829,6 +1833,7 @@ void buddyLoop() {
       targetBright = min(targetBright, sleepBrightness());
     }
   }
+  if (buddySettingsOpen) targetBright = activeBrightness();
   if (currentBrightness != targetBright) {
     uint8_t prevBright = currentBrightness;
     if (currentBrightness < targetBright) currentBrightness += min((uint8_t)3, (uint8_t)(targetBright - currentBrightness));

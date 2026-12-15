@@ -13,7 +13,7 @@
 | 内存 | 512 KB SRAM + **8 MB PSRAM（OPI）** |
 | 存储 | **16 MB NOR Flash** |
 | 屏幕 | 2.16 寸 AMOLED，`480×480`，驱动 `CO5300`，`QSPI` |
-| 触摸 | `CST9220`（I2C + INT + RST，本固件未使用） |
+| 触摸 | `CST9220`（I2C `0x5A` + INT/RST，本固件用于上滑设置界面） |
 | 电源管理 | `AXP2101`（I2C，共享总线） |
 | IMU | `QMI8658A/C`（I2C + INT，本固件用于四方向重力自动旋转） |
 | RTC | `PCF85063ATL`（I2C + INT，本固件未使用） |
@@ -152,7 +152,15 @@ canvas->flush();                       // 460800 字节经 QSPI 推给面板
   - 状态持续为 3 时，每 30 秒重复提醒（`BUDDY_VOICE_REMINDER_MS`）；
   - 断开/退出 AGENT 后重置；Mac 端心跳重复帧不会重复播报；
   - AntiGravity 的 display-only 审批同样会播报。
-- 开关与音量：sketch 顶部 `BUDDY_VOICE_ENABLED 0` 可整体关闭语音（省约 300 KB Flash）；`AUDIO_VOLUME`（0–100，默认 80）调音量。
+- 开关与音量：sketch 顶部 `BUDDY_VOICE_ENABLED 0` 可整体关闭语音（省约 300 KB Flash）；`AUDIO_VOLUME`（0–100，默认 80）是初始音量。运行时可在上滑设置界面里切换语音开关和调音量，保存在 NVS 的 `voice` / `vol`。
+
+### 4.6 触摸与上滑设置界面
+
+- 触摸芯片 CST9220：I2C `0x5A`，`TP_INT=11`、`TP_RST=40`，使用 `SensorLib` 的 `TouchDrvCST92xx`（官方示例同样使用）。初始化：`setMaxCoordinates(480,480)`、`setSwapXY(true)`、`setMirrorXY(true,false)`，与画布旋转 0 的 UI 坐标一致。
+- 触摸坐标按当前画布旋转（`tftRotationForBuddyOrientation`，含重力旋转 + Mac 180°）映射回逻辑坐标：rot0 `(x,y)`、rot1 `(y,479-x)`、rot2 `(479-x,479-y)`、rot3 `(479-y,x)`；因此四方向旋转后仍可上滑/点击。
+- 每 20ms 轮询一次触摸；上滑判定：水平位移 <140px、向上 >70px、时长 <1.2s，打开 Settings 覆盖层。覆盖层由 `buddyDisplayPresent()` 在 flush 前绘制在画布上；`buddySettingsOpen` 会让核心保持 15 FPS 与活动亮度。
+- Settings 控件（逻辑坐标 480×480）：Voice 开关（右侧 ON/OFF）、Volume `−`/`+`（步进 10，范围 0–100）、Brightness `−`/`+`（步进 10，范围 10%–100%）、Close 按钮；点击 Close 或向下滑（>70px）关闭。
+- 持久化：`voice`（bool）、`vol`（uint8）、`bright`（uint8，由 `buddy_core.h` 的 NVS 防抖保存）；重启后自动恢复。调整亮度时设置 `nvsDirty=true`，核心会平滑过渡到新亮度。
 
 ---
 
@@ -213,7 +221,7 @@ canvas->flush();                       // 460800 字节经 QSPI 推给面板
 ## 8. 已知差异 / 后续可做
 
 - **AntiGravity 审批是 display-only**：CodeIsland 只镜像 `waitingApproval`，不把它的审批放进 `permissionQueue`，因此 Buddy 发 `0xF0` 会被 Mac 以 `Ignored ... permission queue is empty` 丢弃。当前固件在 AntiGravity 待审批时把提示改为 `Press KEY3 / Open AntiGravity`，短按发送 focus 请求把 AntiGravity 窗口带到前台，批准动作需在 AntiGravity 应用内完成。
-- 触摸（CST9220）未接入：可以把 Alert/Question 的 Approve/Deny 从按键扩展到触摸按钮。
+- 触摸已用于上滑设置界面（语音开关/音量/亮度）；后续可扩展触摸审批、滑动场景切换等。
 - IMU 目前只用于屏幕四方向自动旋转：还可以做摇一摇切换吉祥物、敲击唤醒等。
 - AXP2101 未接入：可以显示电池电量、充电状态，做低电量降亮度。
 - RTC 未接入：可以显示本地时间，替代 Mac 下发的 0xF6 小时提示。
@@ -232,7 +240,8 @@ canvas->flush();                       // 460800 字节经 QSPI 推给面板
 - 显示：二维码、吉祥物、颜色/方向正常，无花屏/闪点（用户确认）
 - 按键：1ms 采样；短按批准、长按拒绝。AntiGravity 的审批经 Mac 日志确认为 display-only（`permission queue is empty`），固件改为短按 focus 请求；实测短按可打开 AntiGravity 窗口。
 - 重力旋转：QMI8658 四方向自动旋转实机验证通过（四个方向界面均保持正向）；平放/斜放不误触发。
-- 语音提醒：ES8311 + NS4150B 在 16 kHz I2S 下实测可播报“您有 Claude 待审批请求”；8 kHz 配置在本板无声（官方 16 kHz 示例正常），因此最终采用 16 kHz + 8 kHz 片段 2× 上采样。
+- 语音提醒：ES8311 + NS4150B 在 16 kHz I2S 下实测可播报“您有 Claude 待审批请求”；8 kHz 配置在本板无声（官方 16 kHz 示例正常），因此最终采用 16 kHz + 8 kHz 片段 2× 上采样；播放前 30ms PA 等待 + 96ms 预卷，避免开头“您”被吞。
+- 触摸/设置界面：CST9220 初始化成功；实测上滑打开 Settings，Volume 80→50、Brightness 80%→70%、Close 均生效并写入 NVS；重启后恢复 brightness=70%、volume=50。
 
 ### NimBLE 启动日志说明
 

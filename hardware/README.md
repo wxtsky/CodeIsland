@@ -118,10 +118,11 @@ cd CodeIsland
 | 库名 | 版本要求 | 用途 |
 | --- | --- | --- |
 | `GFX Library for Arduino` | **≥ 1.7.0** | CO5300 QSPI 驱动 + Arduino_Canvas 双缓冲 |
+| `SensorLib` | **≥ 0.3.3** | CST9220 触摸驱动（上滑设置界面） |
 
 > **版本坑**：Waveshare 文档写的是 `GFX Library for Arduino` v1.6.4，但库管理器里的 1.6.4 与 Arduino-ESP32 3.3.11 的 SPI API 不兼容（`spiFrequencyToClockDiv` 参数变化），会编译失败。请安装 **1.7.0 或更新版本**；1.7.0 已包含本板所需的 `Arduino_CO5300` 和 `Arduino_Canvas`。
 >
-> AMOLED 工程**不需要** Adafruit 系列库，也不需要 LVGL。IMU（QMI8658）使用固件内置的最小驱动实现四方向重力自动旋转；ES8311 音频驱动（`es8311.c/h`、`es8311_reg.h`）随 sketch 一起提供，语音片段已编译进 `voice_clips.h`，均无需额外安装库。触摸（CST9220）、RTC、ES7210 麦克风当前固件未使用。
+> AMOLED 工程**不需要** Adafruit 系列库，也不需要 LVGL。IMU（QMI8658）使用固件内置的最小驱动实现四方向重力自动旋转；ES8311 音频驱动（`es8311.c/h`、`es8311_reg.h`）随 sketch 一起提供，语音片段已编译进 `voice_clips.h`；只有触摸需要额外安装 `SensorLib`。RTC、ES7210 麦克风当前固件未使用。
 
 > **BLE 库无需单独安装**：`BLEDevice` / `BLEServer` / `BLE2902` 已由 Arduino-ESP32 开发板包内置提供。
 
@@ -261,8 +262,9 @@ arduino-cli compile \
 6. **屏幕方向**：初始化时写入 `MADCTL = 0xA0`（与微雪官方示例一致）。若你的板子装壳后画面上下颠倒，把 `hardware_amoled_216/hardware_amoled_216.ino` 里的 `BUDDY_PANEL_MADCTL` 改成 `0x60` 重新烧录。
 7. **重力感应四方向自动旋转**：AMOLED 板通过 QMI8658 加速度计自动识别 0°/90°/180°/270° 四个方向并旋转画布，判定带 0.61g 阈值、1.5× 主轴优势比和 400ms 稳定防抖；平放/斜放不会乱转。Mac 端“朝上/朝下”会在重力方向基础上再叠加 180°。不需要时把 sketch 里的 `BUDDY_AUTO_ROTATE` 改为 `0` 即可关闭。
 8. **待审批语音提醒**：进入 `waitApproval` 状态时，AMOLED 板通过 ES8311 + NS4150B 播报“您有 <Agent 名> 待审批请求”，覆盖全部 24 个 sourceId（16 只吉祥物 + 8 个 stand-in）。I2S 使用官方 16 kHz（实测 8 kHz 配置在本板无声），8 kHz 语音片段在播放时 2× 上采样；播放在独立 FreeRTOS 任务中执行，不阻塞 15 FPS 显示。触发条件：进入待审批的边沿、待审批期间工具名变化（3 秒保护）、持续待审批每 30 秒重复提醒；`BUDDY_VOICE_ENABLED 0` 可关闭，`AUDIO_VOLUME` 调音量。语音片段可用 `hardware_amoled_216/scripts/generate_voice_clips.sh` 重新生成。
-9. **未使用的外设**：触摸、RTC、ES7210 麦克风、SD 卡、AXP2101 电量计均未接入 UI；后续可以基于它们做触摸审批、录音唤醒、电池显示等功能。
-10. **功耗与烧屏**：AMOLED 长时间显示静态高亮画面可能留下残影。固件的 Sleep 场景本身是深色低亮；若长期插电使用，建议开启 Mac 端亮度调节或定期切换 Demo。
+9. **上滑设置界面**：在任意画面从下往上滑（位移 ≥70px）打开 Settings 覆盖层；支持 **Voice** 语音提醒开关、**Volume** 音量 −/+（步进 10）、**Brightness** 屏幕亮度 −/+（10%–100%，步进 10%）；点 **Close** 或向下滑关闭。设置写入 NVS（`voice` / `vol` / `bright`），重启保留；设置界面打开时强制使用活动亮度与 15 FPS。触摸坐标会按当前重力旋转方向映射，四方向下都可操作。
+10. **未使用的外设**：RTC、ES7210 麦克风、SD 卡、AXP2101 电量计均未接入 UI；后续可以基于它们做录音唤醒、电池显示等功能。
+11. **功耗与烧屏**：AMOLED 长时间显示静态高亮画面可能留下残影。固件的 Sleep 场景本身是深色低亮；若长期插电使用，建议开启 Mac 端亮度调节或定期切换 Demo。
 
 ---
 

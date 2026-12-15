@@ -13,6 +13,7 @@
 
 #include <Arduino_GFX_Library.h>
 #include <Wire.h>
+#include "TouchDrvCSTXXX.hpp"
 #include "qmi8658_gravity.h"
 
 #define BUDDY_USE_ARDUINO_GFX 1
@@ -43,6 +44,10 @@
 // --- Shared I2C (AXP2101 / touch / IMU / RTC / codec) ---
 #define IIC_SDA 15
 #define IIC_SCL 14
+
+// --- Touch (CST9220) ---
+#define TP_INT 11
+#define TP_RST 40
 
 // --- Audio: ES8311 codec + speaker amp (official Waveshare pinout) ---
 #define AUDIO_I2S_BCK  9
@@ -182,6 +187,18 @@ bool imuReady = false;
 BuddyImu::GravityFilter imuFilter;
 unsigned long lastImuPoll = 0;
 
+// --- Touch + local settings ---
+TouchDrvCST92xx touch;
+bool touchReady = false;
+bool settingsOpen = false;
+bool voiceRuntimeEnabled = true;
+uint8_t voiceRuntimeVolume = AUDIO_VOLUME;
+bool touchDown = false;
+int16_t touchStartX = 0, touchStartY = 0;
+int16_t touchLastX = 0, touchLastY = 0;
+unsigned long touchStartMs = 0;
+unsigned long lastTouchPoll = 0;
+
 // Four-direction gravity auto-rotation (0/90/180/270).  Set to 0 to disable
 // the IMU and fall back to the Mac's up/down setting only.
 #define BUDDY_AUTO_ROTATE 1
@@ -244,7 +261,7 @@ bool buddyAudioHardwareInit() {
     return false;
   }
   es8311_microphone_config(audioCodec, false);
-  es8311_voice_volume_set(audioCodec, AUDIO_VOLUME, NULL);
+  es8311_voice_volume_set(audioCodec, voiceRuntimeVolume, NULL);
   return true;
 }
 
@@ -325,18 +342,189 @@ void buddyAudioSetup() {
     return;
   }
   audioReady = true;
-  Serial.printf("[VOICE] ES8311 ready (%d Hz, volume %d)\n",
-                AUDIO_SAMPLE_RATE, AUDIO_VOLUME);
+  Serial.printf("[VOICE] ES8311 ready (%d Hz, volume %d, runtime %s)\n",
+                AUDIO_SAMPLE_RATE, voiceRuntimeVolume,
+                voiceRuntimeEnabled ? "on" : "off");
 }
 
 void buddyVoiceAnnounce(uint8_t sourceId) {
-  if (!audioReady || !voiceQueue) return;
+  if (!voiceRuntimeEnabled || !audioReady || !voiceQueue) return;
   if (xQueueSend(voiceQueue, &sourceId, 0) == pdTRUE) {
     Serial.printf("[VOICE] announce source=%u (%s)\n",
                   (unsigned)sourceId, nameForSource(sourceId));
   }
 }
 #endif  // BUDDY_VOICE_ENABLED
+
+// ============================================================
+//  CST9220 touch + swipe-up settings overlay
+// ============================================================
+void buddyTouchSetup() {
+  touch.setPins(TP_RST, TP_INT);
+  if (!touch.begin(Wire, CST92XX_SLAVE_ADDRESS, IIC_SDA, IIC_SCL)) {
+    Serial.println("[TOUCH] CST9220 not found");
+    return;
+  }
+  Serial.printf("[TOUCH] %s ready\n", touch.getModelName());
+  touch.setMaxCoordinates(480, 480);
+  touch.setSwapXY(true);
+  touch.setMirrorXY(true, false);
+  touchReady = true;
+}
+
+void buddyTouchToLogical(int16_t rawX, int16_t rawY, int16_t& lx, int16_t& ly) {
+  uint8_t rot = tftRotationForBuddyOrientation(buddyScreenOrientation) & 0x03;
+  switch (rot) {
+    case 1: lx = rawY; ly = (int16_t)(479 - rawX); break;
+    case 2: lx = (int16_t)(479 - rawX); ly = (int16_t)(479 - rawY); break;
+    case 3: lx = (int16_t)(479 - rawY); ly = rawX; break;
+    default: lx = rawX; ly = rawY; break;
+  }
+}
+
+void buddyDrawButton(int16_t x, int16_t y, int16_t w, int16_t h,
+                     const char* label, uint16_t fill, uint16_t textColor) {
+  gfx->fillRoundRect(x, y, w, h, 12, fill);
+  gfx->setTextSize(3);  // 18x24
+  gfx->setTextColor(textColor);
+  int16_t tw = (int16_t)(strlen(label) * 18);
+  gfx->setCursor(x + (w - tw) / 2, y + (h - 24) / 2);
+  gfx->print(label);
+}
+
+void buddyDrawTextAt(const char* text, int16_t cx, int16_t y, uint8_t size, uint16_t color) {
+  gfx->setTextSize(size);
+  gfx->setTextColor(color);
+  int16_t tw = (int16_t)(strlen(text) * 6 * size);
+  gfx->setCursor(cx - tw / 2, y);
+  gfx->print(text);
+}
+
+void buddyDrawSettingsScreen() {
+  gfx->fillScreen(0x0000);
+  drawCenteredText("Settings", 28, 4, RGB565(235, 235, 245));
+  drawCenteredText("Swipe down to close", 76, 1, RGB565(90, 90, 105));
+
+  // Voice reminder toggle
+  gfx->setTextSize(3);
+  gfx->setTextColor(RGB565(200, 200, 210));
+  gfx->setCursor(24, 140);
+  gfx->print("Voice");
+  buddyDrawButton(300, 124, 146, 64, voiceRuntimeEnabled ? "ON" : "OFF",
+                  voiceRuntimeEnabled ? RGB565(40, 170, 80) : RGB565(90, 90, 100),
+                  0xFFFF);
+
+  // Volume row
+  gfx->setTextSize(3);
+  gfx->setTextColor(RGB565(200, 200, 210));
+  gfx->setCursor(24, 244);
+  gfx->print("Volume");
+  buddyDrawButton(190, 226, 80, 58, "-", RGB565(70, 70, 85), 0xFFFF);
+  char valueBuf[8];
+  snprintf(valueBuf, sizeof(valueBuf), "%u", (unsigned)voiceRuntimeVolume);
+  buddyDrawTextAt(valueBuf, 315, 243, 3,
+                  voiceRuntimeEnabled ? 0xFFFF : RGB565(110, 110, 120));
+  buddyDrawButton(360, 226, 80, 58, "+", RGB565(70, 70, 85), 0xFFFF);
+
+  // Brightness row
+  gfx->setTextSize(3);
+  gfx->setTextColor(RGB565(200, 200, 210));
+  gfx->setCursor(20, 348);
+  gfx->print("Brightness");
+  buddyDrawButton(190, 330, 80, 58, "-", RGB565(70, 70, 85), 0xFFFF);
+  snprintf(valueBuf, sizeof(valueBuf), "%u%%", (unsigned)buddyBrightnessPercent);
+  buddyDrawTextAt(valueBuf, 315, 347, 3, 0xFFFF);
+  buddyDrawButton(360, 330, 80, 58, "+", RGB565(70, 70, 85), 0xFFFF);
+
+  // Close button
+  buddyDrawButton(160, 414, 160, 56, "Close", RGB565(60, 60, 78), 0xFFFF);
+}
+
+void buddyAdjustVolume(int delta) {
+  int v = (int)voiceRuntimeVolume + delta;
+  if (v < 0) v = 0;
+  if (v > 100) v = 100;
+  voiceRuntimeVolume = (uint8_t)v;
+  prefs.putUChar("vol", voiceRuntimeVolume);
+#if BUDDY_VOICE_ENABLED
+  if (audioCodec) es8311_voice_volume_set(audioCodec, voiceRuntimeVolume, NULL);
+#endif
+  Serial.printf("[CFG] volume=%u\n", (unsigned)voiceRuntimeVolume);
+}
+
+void buddyAdjustBrightness(int delta) {
+  int v = (int)buddyBrightnessPercent + delta;
+  if (v < BUDDY_BRIGHTNESS_MIN_PERCENT) v = BUDDY_BRIGHTNESS_MIN_PERCENT;
+  if (v > BUDDY_BRIGHTNESS_MAX_PERCENT) v = BUDDY_BRIGHTNESS_MAX_PERCENT;
+  buddyBrightnessPercent = (uint8_t)v;
+  nvsDirty = true;
+  Serial.printf("[CFG] brightness=%u%%\n", (unsigned)buddyBrightnessPercent);
+}
+
+void buddyToggleVoice() {
+  voiceRuntimeEnabled = !voiceRuntimeEnabled;
+  prefs.putBool("voice", voiceRuntimeEnabled);
+  Serial.printf("[CFG] voice=%s\n", voiceRuntimeEnabled ? "on" : "off");
+}
+
+void buddySettingsTap(int16_t x, int16_t y) {
+  Serial.printf("[SETTINGS] tap logical=(%d,%d)\n", x, y);
+  if (y >= 110 && y <= 202 && x >= 286) { buddyToggleVoice(); return; }
+  if (y >= 214 && y <= 302) {
+    if (x >= 180 && x <= 282) { buddyAdjustVolume(-10); return; }
+    if (x >= 348 && x <= 452) { buddyAdjustVolume(+10); return; }
+  }
+  if (y >= 316 && y <= 404) {
+    if (x >= 180 && x <= 282) { buddyAdjustBrightness(-10); return; }
+    if (x >= 348 && x <= 452) { buddyAdjustBrightness(+10); return; }
+  }
+  if (y >= 404 && y <= 480 && x >= 140 && x <= 340) {
+    settingsOpen = false;
+    buddySettingsOpen = false;
+    Serial.println("[SETTINGS] closed");
+  }
+}
+
+void buddyTouchPoll() {
+  if (!touchReady) return;
+  unsigned long now = millis();
+  if (now - lastTouchPoll < 20) return;
+  lastTouchPoll = now;
+
+  int16_t rx[5], ry[5];
+  uint8_t points = touch.getPoint(rx, ry, touch.getSupportTouchPoint());
+  bool down = points > 0;
+  int16_t lx = 0, ly = 0;
+  if (down) buddyTouchToLogical(rx[0], ry[0], lx, ly);
+
+  if (down && !touchDown) {
+    touchDown = true;
+    touchStartX = touchLastX = lx;
+    touchStartY = touchLastY = ly;
+    touchStartMs = now;
+  } else if (down) {
+    touchLastX = lx;
+    touchLastY = ly;
+  } else if (touchDown) {
+    touchDown = false;
+    int16_t dx = (int16_t)(touchLastX - touchStartX);
+    int16_t dy = (int16_t)(touchLastY - touchStartY);
+    unsigned long dur = now - touchStartMs;
+    if (settingsOpen) {
+      if (dy > 70 && abs(dx) < 120 && dur < 1200) {
+        settingsOpen = false;
+        buddySettingsOpen = false;
+        Serial.println("[SETTINGS] closed (swipe down)");
+      } else if (abs(dx) < 30 && abs(dy) < 30 && dur < 800) {
+        buddySettingsTap(touchStartX, touchStartY);
+      }
+    } else if (dy < -70 && abs(dx) < 140 && dur < 1200) {
+      settingsOpen = true;
+      buddySettingsOpen = true;
+      Serial.println("[SETTINGS] opened (swipe up)");
+    }
+  }
+}
 
 // ============================================================
 //  Board hardware hooks used by buddy_core.h
@@ -349,6 +537,16 @@ void buddyDisplaySetup() {
   // The display itself does not need it, but initialising it mirrors the
   // official Waveshare examples and keeps the PMU/touch rails available.
   Wire.begin(IIC_SDA, IIC_SCL);
+
+  // Runtime settings from NVS (voice toggle / volume; brightness is restored
+  // by buddy_core.h before the board hook runs).
+  voiceRuntimeEnabled = prefs.getBool("voice", true);
+  voiceRuntimeVolume = prefs.getUChar("vol", AUDIO_VOLUME);
+  if (voiceRuntimeVolume > 100) voiceRuntimeVolume = 100;
+  Serial.printf("[CFG]  Voice reminder=%s volume=%u\n",
+                voiceRuntimeEnabled ? "on" : "off", (unsigned)voiceRuntimeVolume);
+
+  buddyTouchSetup();
 
   imuReady = (BUDDY_AUTO_ROTATE != 0) && BuddyImu::begin();
   Serial.printf("[IMU]  QMI8658 %s (auto-rotate %s)\n",
@@ -387,6 +585,9 @@ void buddyDisplaySetup() {
 }
 
 void buddyDisplayPresent() {
+  if (settingsOpen) {
+    buddyDrawSettingsScreen();
+  }
   canvas->flush();
 }
 
@@ -408,6 +609,7 @@ void setup() {
 }
 
 void loop() {
+  buddyTouchPoll();
   buddyImuPoll();
   buddyAppLoop();
 }
