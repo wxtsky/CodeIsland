@@ -349,6 +349,19 @@ static char bleDeviceName[BLE_DEVICE_NAME_LEN] = "Buddy";
 #define PAIR_ACCEPTED_MARKER   0xE0
 #define PAIR_REJECTED_MARKER   0xE1
 #define PAIR_PENDING_MARKER    0xE2
+#define CAPABILITY_NOTIFY_MARKER 0xE3
+#define CAPABILITY_RICH_INFO     0x01
+#define QUOTA_FRAME_MARKER       0xED
+#define RICH_TEXT_FRAME_MARKER   0xEE
+#define RICH_FIELD_MODEL         0
+#define RICH_FIELD_ACTIVITY      1
+#define RICH_FIELD_WORKSPACE     2
+#define RICH_MODEL_MAX_BYTES     48
+#define RICH_ACTIVITY_MAX_BYTES  64
+#define RICH_WORKSPACE_MAX_BYTES 40
+#define RICH_MAX_SEGMENT_BYTES   16
+#define BUDDY_QUOTA_PROVIDERS    2
+#define BUDDY_QUOTA_MAX_WINDOWS  3
 #define HOST_ID_LENGTH         6
 #define PAIR_CONFIRM_TIMEOUT_MS 30000UL
 #define PAIR_REJECT_DELAY_MS   500UL
@@ -374,6 +387,25 @@ volatile bool     buddySettingsOpen = false;
 char              bleToolName[18] = {0};
 char              bleWorkspaceName[20] = {0};
 char              bleModelName[20] = {0};
+// Extended info for HD boards (segmented 0xEE frames); legacy C6 display
+// keeps using the short buffers above so its 172px layout is unchanged.
+char              bleModelFull[RICH_MODEL_MAX_BYTES + 1] = {0};
+char              bleWorkspaceFull[RICH_WORKSPACE_MAX_BYTES + 1] = {0};
+char              bleActivityDetail[RICH_ACTIVITY_MAX_BYTES + 1] = {0};
+uint8_t           bleRichTextNext[3] = {0};
+
+// Subscription quota snapshots sent by the Mac (0xED frames):
+// provider 0 = Claude (5h, weekly, scoped weekly), provider 1 = Codex (5h, weekly).
+struct QuotaWindowState {
+  uint8_t percent;        // 0xFF = unavailable
+  uint16_t resetMinutes;  // 0 = unknown / already reset
+};
+struct QuotaProviderState {
+  uint8_t windowCount;
+  char label[8];          // scoped model name or Codex plan
+  QuotaWindowState windows[BUDDY_QUOTA_MAX_WINDOWS];
+};
+QuotaProviderState bleQuota[BUDDY_QUOTA_PROVIDERS] = {};
 BLECharacteristic* pNotifyChar = nullptr;
 portMUX_TYPE      bleMux = portMUX_INITIALIZER_UNLOCKED;
 
@@ -559,6 +591,201 @@ const char* nameForSource(uint8_t sourceId) {
   if (sourceId < NUM_SOURCE_IDS) return standInMascots[sourceId - NUM_MASCOTS].name;
   return mascots[0].name;
 }
+
+// --- Device-side agent filter / carousel selection ---
+// Bit i = sourceId i enabled (0..23). Default: all selected. Persisted in
+// NVS key "agents" from the AMOLED settings overlay.
+#define AGENT_MASK_DEFAULT 0x00FFFFFFUL
+#define AGENT_MASK_ALL_SOURCES 0x00FFFFFFUL
+uint32_t buddyAgentMask = AGENT_MASK_DEFAULT;
+volatile bool bleSessionInfoSuppressed = false;
+bool bleAllowedAgentSeen = false;
+
+inline bool isAgentEnabledById(uint8_t sourceId) {
+  if (sourceId >= NUM_SOURCE_IDS) return true;
+  return ((buddyAgentMask >> sourceId) & 1UL) != 0;
+}
+
+// Next enabled mascot index (0..NUM_MASCOTS-1) after `from`.
+uint8_t nextEnabledMascot(uint8_t from) {
+  for (uint8_t i = 1; i <= NUM_MASCOTS; ++i) {
+    uint8_t idx = (uint8_t)((from + i) % NUM_MASCOTS);
+    if (isAgentEnabledById(idx)) return idx;
+  }
+  return (uint8_t)(from % NUM_MASCOTS);
+}
+
+// First enabled mascot index (fallback 0). The settings UI keeps at least one
+// of the 16 mascot slots enabled.
+uint8_t firstEnabledMascot() {
+  for (uint8_t i = 0; i < NUM_MASCOTS; ++i) {
+    if (isAgentEnabledById(i)) return i;
+  }
+  return 0;
+}
+
+#if defined(BUDDY_HD_UI)
+// --- Per-agent cached info + device-driven Agent carousel ---
+// The Mac sends info for one displayed session at a time (it rotates active
+// sessions); the firmware caches each sourceId's latest snapshot so the
+// dashboard carousel can rotate through every enabled Agent showing its own
+// mascot + activity details + matching subscription quota.
+#define AGENT_SLOT_HISTORY 4
+#ifndef AGENT_SLOT_STALE_MS
+#define AGENT_SLOT_STALE_MS 60000UL
+#endif
+#ifndef BUDDY_AGENT_CAROUSEL_MS
+#define BUDDY_AGENT_CAROUSEL_MS 5000UL
+#endif
+
+struct AgentSlotState {
+  bool seen;
+  unsigned long lastSeenMs;
+  uint8_t status;
+  char tool[18];
+  char model[RICH_MODEL_MAX_BYTES + 1];
+  char workspace[RICH_WORKSPACE_MAX_BYTES + 1];
+  char activity[RICH_ACTIVITY_MAX_BYTES + 1];
+  uint8_t activeSessions;
+  uint8_t totalSessions;
+  uint8_t durationMin;
+  uint8_t subagents;
+  uint16_t toolCalls;
+  ToolHistEntry hist[AGENT_SLOT_HISTORY];
+  uint8_t histCount;
+};
+
+AgentSlotState agentSlots[NUM_SOURCE_IDS] = {};
+uint8_t hdCarouselSource = 0;
+uint8_t hdCarouselPinned = 0xFF;
+unsigned long hdCarouselLastAdvance = 0;
+AppMode hdCarouselLastMode = MODE_ONBOARD;
+
+static void slotCopyText(char* dst, size_t cap, const char* src) {
+  if (!cap) return;
+  size_t n = src ? strlen(src) : 0;
+  if (n >= cap) n = cap - 1;
+  if (n) memcpy(dst, src, n);
+  dst[n] = '\0';
+}
+
+uint8_t firstEnabledSource() {
+  for (uint8_t i = 0; i < NUM_SOURCE_IDS; ++i) {
+    if (isAgentEnabledById(i)) return i;
+  }
+  return 0;
+}
+
+uint8_t nextEnabledSource(uint8_t from) {
+  for (uint8_t i = 1; i <= NUM_SOURCE_IDS; ++i) {
+    uint8_t idx = (uint8_t)((from + i) % NUM_SOURCE_IDS);
+    if (isAgentEnabledById(idx)) return idx;
+  }
+  return (uint8_t)(from % NUM_SOURCE_IDS);
+}
+
+// Copy the current live BLE session state into its per-source slot.
+void syncCurrentAgentSlot(unsigned long now) {
+  portENTER_CRITICAL(&bleMux);
+  if (bleSessionInfoSuppressed || !bleAllowedAgentSeen) {
+    portEXIT_CRITICAL(&bleMux);
+    return;
+  }
+  uint8_t src = bleSourceId;
+  if (src >= NUM_SOURCE_IDS) src = 0;
+  AgentSlotState& slot = agentSlots[src];
+  slot.seen = true;
+  slot.lastSeenMs = now;
+  slot.status = bleStatusId;
+  memcpy(slot.tool, bleToolName, sizeof(slot.tool));
+  if (bleModelFull[0] != '\0') slotCopyText(slot.model, sizeof(slot.model), bleModelFull);
+  else slotCopyText(slot.model, sizeof(slot.model), bleModelName);
+  if (bleWorkspaceFull[0] != '\0') slotCopyText(slot.workspace, sizeof(slot.workspace), bleWorkspaceFull);
+  else slotCopyText(slot.workspace, sizeof(slot.workspace), bleWorkspaceName);
+  slotCopyText(slot.activity, sizeof(slot.activity), bleActivityDetail);
+  slot.activeSessions = bleActiveSessionCount;
+  slot.totalSessions = bleTotalSessionCount;
+  slot.toolCalls = bleToolCallCount;
+  slot.durationMin = bleSessionDurationMin;
+  slot.subagents = bleSubagentCount;
+  int total = toolHistCount;
+  if (total > MAX_TOOL_HISTORY) total = MAX_TOOL_HISTORY;
+  int n = 0;
+  for (int i = total - 1; i >= 0 && n < AGENT_SLOT_HISTORY; --i) {
+    slot.hist[n++] = toolHistory[i];
+  }
+  slot.histCount = (uint8_t)n;
+  portEXIT_CRITICAL(&bleMux);
+}
+
+// Advance the Agent carousel; urgent waiting states pin the carousel.
+void hdAgentCarouselTick(unsigned long now) {
+  if (appMode != MODE_AGENT) {
+    hdCarouselLastMode = appMode;
+    return;
+  }
+  if (hdCarouselLastMode != MODE_AGENT) {
+    hdCarouselLastMode = MODE_AGENT;
+    hdCarouselSource = firstEnabledSource();
+    hdCarouselPinned = 0xFF;
+    hdCarouselLastAdvance = now;
+  }
+  if (!isAgentEnabledById(hdCarouselSource)) {
+    hdCarouselSource = firstEnabledSource();
+  }
+  if (hdCarouselPinned != 0xFF) {
+    if (!isAgentEnabledById(hdCarouselPinned)) {
+      hdCarouselPinned = 0xFF;
+    } else {
+      hdCarouselSource = hdCarouselPinned;
+      return;
+    }
+  }
+  if ((now - hdCarouselLastAdvance) >= BUDDY_AGENT_CAROUSEL_MS) {
+    hdCarouselLastAdvance = now;
+    hdCarouselSource = nextEnabledSource(hdCarouselSource);
+  }
+  static uint8_t lastLoggedSource = 0xFF;
+  if (hdCarouselSource != lastLoggedSource) {
+    lastLoggedSource = hdCarouselSource;
+    Serial.printf("[CAROUSEL] -> %s (#%u)\n",
+                  nameForSource(hdCarouselSource), hdCarouselSource);
+  }
+}
+
+bool hdSlotFresh(const AgentSlotState& slot, unsigned long now) {
+  // BLE callbacks run concurrently and may stamp lastSeenMs a few ms ahead of
+  // the loop's `now` snapshot; use a signed delta so a "future" stamp counts
+  // as fresh instead of wrapping unsigned and flapping stale.
+  if (!slot.seen) return false;
+  int32_t age = (int32_t)(now - slot.lastSeenMs);
+  return age <= (int32_t)AGENT_SLOT_STALE_MS;
+}
+
+uint8_t hdCarouselEffectiveStatus(unsigned long now) {
+  uint8_t src = hdCarouselSource;
+  bool fresh = false;
+  uint8_t status = 0;
+  portENTER_CRITICAL(&bleMux);
+  if (src < NUM_SOURCE_IDS) {
+    fresh = hdSlotFresh(agentSlots[src], now);
+    status = agentSlots[src].status;
+  }
+  portEXIT_CRITICAL(&bleMux);
+  return fresh ? status : 0;
+}
+
+uint8_t hdCarouselSubagentCount(unsigned long now) {
+  uint8_t src = hdCarouselSource;
+  uint8_t count = 0;
+  portENTER_CRITICAL(&bleMux);
+  if (src < NUM_SOURCE_IDS && hdSlotFresh(agentSlots[src], now)) {
+    count = agentSlots[src].subagents;
+  }
+  portEXIT_CRITICAL(&bleMux);
+  return count;
+}
+#endif  // BUDDY_HD_UI
 
 #ifdef BUDDY_HAS_VOICE
 // Announce when an agent enters "waiting for approval" (status 3).  The Mac
@@ -850,12 +1077,15 @@ static void disconnectCurrentClient(const char* reason) {
   Serial.printf("[BLE]  Disconnecting client (%s, connId=%u)\n", reason, connId);
 }
 
+static void resetExtendedBleInfo();
+
 // --- BLE Callbacks ---
 class ServerCallbacks : public BLEServerCallbacks {
   void onConnect(BLEServer* pServer) override {
     rememberBleConnection(pServer->getConnId());
     bleConnected = true;
     pairAuthenticated = false;
+    resetExtendedBleInfo();
     Serial.println("[BLE] Connected, waiting for pair handshake...");
   }
   void onDisconnect(BLEServer* pServer) override {
@@ -887,6 +1117,44 @@ static void sendPairNotify(uint8_t marker) {
   }
 }
 
+// Tell the Mac which extended frames this firmware understands.  Sent before
+// the pair-accepted notify: old Mac apps ignore the unknown notify opcode,
+// while new ones set the capability flag before their first flush.
+// Only the HD dashboard consumes rich text / quota frames; C6 boards do not
+// advertise the capability so the Mac keeps sending just the legacy frames.
+#if defined(BUDDY_HD_UI)
+#define BUDDY_CAPABILITY_FLAGS CAPABILITY_RICH_INFO
+#else
+#define BUDDY_CAPABILITY_FLAGS 0
+#endif
+static void sendCapabilityNotify() {
+  if (!pNotifyChar || BUDDY_CAPABILITY_FLAGS == 0) return;
+  uint8_t payload[2] = { CAPABILITY_NOTIFY_MARKER, (uint8_t)BUDDY_CAPABILITY_FLAGS };
+  pNotifyChar->setValue(payload, sizeof(payload));
+  pNotifyChar->notify();
+}
+
+static void resetExtendedBleInfo() {
+  portENTER_CRITICAL(&bleMux);
+  bleModelName[0] = '\0';
+  bleWorkspaceName[0] = '\0';
+  bleToolName[0] = '\0';
+  bleModelFull[0] = '\0';
+  bleWorkspaceFull[0] = '\0';
+  bleActivityDetail[0] = '\0';
+  memset(bleRichTextNext, 0, sizeof(bleRichTextNext));
+  memset(bleQuota, 0, sizeof(bleQuota));
+  toolHistCount = 0;
+  bleSessionInfoSuppressed = false;
+  bleAllowedAgentSeen = false;
+#if defined(BUDDY_HD_UI)
+  memset(agentSlots, 0, sizeof(agentSlots));
+  hdCarouselPinned = 0xFF;
+  hdCarouselSource = firstEnabledSource();
+#endif
+  portEXIT_CRITICAL(&bleMux);
+}
+
 static void savePairedHost(const uint8_t* hostId) {
   memcpy(pairedHostId, hostId, HOST_ID_LENGTH);
   isPaired = true;
@@ -913,9 +1181,13 @@ class CharCallbacks : public BLECharacteristicCallbacks {
   void onWrite(BLECharacteristic* pChar) override {
     uint8_t* data = pChar->getData();
     size_t len = pChar->getLength();
-    Serial.printf("[BLE] Write received, len=%d, raw hex:", len);
-    for (size_t i = 0; i < len && i < 24; i++) Serial.printf(" %02X", data[i]);
-    Serial.println();
+    // Message preview segments arrive many times per second; logging each one
+    // over USB CDC slows the main loop noticeably, so skip them here.
+    if (!(len >= 4 && data[0] == 0xFB)) {
+      Serial.printf("[BLE] Write received, len=%d, raw hex:", len);
+      for (size_t i = 0; i < len && i < 24; i++) Serial.printf(" %02X", data[i]);
+      Serial.println();
+    }
 
     // --- Pair Request (0xE0) — always processed regardless of auth state ---
     if (len >= 1 + HOST_ID_LENGTH && data[0] == PAIR_REQUEST_MARKER) {
@@ -938,6 +1210,7 @@ class CharCallbacks : public BLECharacteristicCallbacks {
         appMode = MODE_AGENT;
         lastBleData = millis();
         portEXIT_CRITICAL(&bleMux);
+        sendCapabilityNotify();
         sendPairNotify(PAIR_ACCEPTED_MARKER);
         Serial.println("[PAIR] Accepted (known host)");
       } else if (!localIsPaired && !alreadyConfirming) {
@@ -1018,12 +1291,20 @@ class CharCallbacks : public BLECharacteristicCallbacks {
       return;
     }
 
+    // While the currently pushed agent is disabled on-device, ignore all
+    // per-session metadata frames so its model/workspace/activity/stats do
+    // not leak onto the screen. Global frames (brightness, orientation,
+    // time hint, quota) still pass through.
+    bool sessionSuppressed = bleSessionInfoSuppressed;
+
     // Workspace frame (0xFC)
     if (len >= 2 && data[0] == 0xFC) {
+      if (sessionSuppressed) { lastBleData = millis(); return; }
       uint8_t wsLen = data[1];
       if (wsLen > 18) wsLen = 18;
       portENTER_CRITICAL(&bleMux);
       memset(bleWorkspaceName, 0, sizeof(bleWorkspaceName));
+      bleWorkspaceFull[0] = '\0';
       if (wsLen > 0 && len >= 2u + wsLen) {
         memcpy(bleWorkspaceName, data + 2, wsLen);
       }
@@ -1037,10 +1318,12 @@ class CharCallbacks : public BLECharacteristicCallbacks {
 
     // Model info frame (0xF9)
     if (len >= 2 && data[0] == 0xF9) {
+      if (sessionSuppressed) { lastBleData = millis(); return; }
       uint8_t mLen = data[1];
       if (mLen > 18) mLen = 18;
       portENTER_CRITICAL(&bleMux);
       memset(bleModelName, 0, sizeof(bleModelName));
+      bleModelFull[0] = '\0';
       if (mLen > 0 && len >= 2u + mLen) memcpy(bleModelName, data + 2, mLen);
       headerDirty = true;
       lastBleData = millis();
@@ -1051,6 +1334,7 @@ class CharCallbacks : public BLECharacteristicCallbacks {
 
     // Session stats frame (0xFA)
     if (len >= 6 && data[0] == 0xFA) {
+      if (sessionSuppressed) { lastBleData = millis(); return; }
       uint8_t loggedActiveSessions;
       uint8_t loggedTotalSessions;
       uint16_t loggedToolCount;
@@ -1081,6 +1365,7 @@ class CharCallbacks : public BLECharacteristicCallbacks {
 
     // Subagent count frame (0xF8)
     if (len >= 2 && data[0] == 0xF8) {
+      if (sessionSuppressed) { lastBleData = millis(); return; }
       portENTER_CRITICAL(&bleMux);
       bleSubagentCount = data[1];
       lastBleData = millis();
@@ -1091,6 +1376,7 @@ class CharCallbacks : public BLECharacteristicCallbacks {
 
     // Event frame (0xF7) — transient animations
     if (len >= 2 && data[0] == 0xF7) {
+      if (sessionSuppressed) { lastBleData = millis(); return; }
       uint8_t eventId = data[1];
       portENTER_CRITICAL(&bleMux);
       lastBleData = millis();
@@ -1162,6 +1448,7 @@ class CharCallbacks : public BLECharacteristicCallbacks {
 
     // Message preview frame (0xFB)
     if (len >= 4 && data[0] == 0xFB) {
+      if (sessionSuppressed) { lastBleData = millis(); return; }
       uint8_t msgIdx = data[1];
       uint8_t msgTotal = data[2];
       portENTER_CRITICAL(&bleMux);
@@ -1173,6 +1460,7 @@ class CharCallbacks : public BLECharacteristicCallbacks {
 
     // Tool history frame (0xF5)
     if (len >= 3 && data[0] == 0xF5) {
+      if (sessionSuppressed) { lastBleData = millis(); return; }
       uint8_t entryIdx = data[1];
       uint8_t flagsByte = data[2];
       bool success = (flagsByte & 0x80) != 0;
@@ -1200,13 +1488,141 @@ class CharCallbacks : public BLECharacteristicCallbacks {
       return;
     }
 
+    // Rich text frame (0xEE): segmented model / activity / workspace text
+    if (len >= 4 && data[0] == RICH_TEXT_FRAME_MARKER) {
+      if (sessionSuppressed) { lastBleData = millis(); return; }
+      uint8_t field = data[1];
+      uint8_t segIdx = data[2];
+      uint8_t segLen = data[3];
+      if (segLen > RICH_MAX_SEGMENT_BYTES) segLen = RICH_MAX_SEGMENT_BYTES;
+      if (field <= RICH_FIELD_WORKSPACE && len >= 4u + segLen) {
+        char* buf = bleModelFull;
+        size_t cap = sizeof(bleModelFull);
+        if (field == RICH_FIELD_ACTIVITY) {
+          buf = bleActivityDetail;
+          cap = sizeof(bleActivityDetail);
+        } else if (field == RICH_FIELD_WORKSPACE) {
+          buf = bleWorkspaceFull;
+          cap = sizeof(bleWorkspaceFull);
+        }
+        portENTER_CRITICAL(&bleMux);
+        if (segIdx == 0) {
+          memset(buf, 0, cap);
+          bleRichTextNext[field] = 0;
+        }
+        if (segIdx == bleRichTextNext[field]) {
+          size_t cur = strlen(buf);
+          size_t n = segLen;
+          if (cur + n >= cap) n = (cap - 1 > cur) ? (cap - 1 - cur) : 0;
+          if (n > 0) {
+            memcpy(buf + cur, data + 4, n);
+            buf[cur + n] = '\0';
+          }
+          bleRichTextNext[field] = (uint8_t)(segIdx + 1);
+        }
+        lastBleData = millis();
+        portEXIT_CRITICAL(&bleMux);
+        if (field == RICH_FIELD_MODEL) headerDirty = true;
+        else infoDirty = true;
+      }
+      return;
+    }
+
+    // Subscription quota frame (0xED)
+    if (len >= 4 && data[0] == QUOTA_FRAME_MARKER) {
+      uint8_t provider = data[1];
+      uint8_t count = data[2];
+      if (provider < BUDDY_QUOTA_PROVIDERS && count <= BUDDY_QUOTA_MAX_WINDOWS) {
+        size_t labelPos = 3u + count * 3u;
+        if (len >= labelPos + 1u) {
+          uint8_t labelLen = data[labelPos];
+          if (labelLen > 7) labelLen = 7;
+          if (len >= labelPos + 1u + labelLen) {
+            QuotaProviderState local = {};
+            local.windowCount = count;
+            for (uint8_t i = 0; i < count; i++) {
+              local.windows[i].percent = data[3 + i * 3];
+              local.windows[i].resetMinutes =
+                  ((uint16_t)data[4 + i * 3] << 8) | data[5 + i * 3];
+            }
+            memcpy(local.label, data + labelPos + 1, labelLen);
+            local.label[labelLen] = '\0';
+            portENTER_CRITICAL(&bleMux);
+            bleQuota[provider] = local;
+            lastBleData = millis();
+            portEXIT_CRITICAL(&bleMux);
+            infoDirty = true;
+            Serial.printf("[BLE] Quota: provider=%u windows=%u label=\"%s\"\n",
+                          provider, count, local.label);
+            // Quota frames are the last frames of a new-Mac flush: commit the
+            // complete session snapshot to its per-Agent slot atomically.
+#if defined(BUDDY_HD_UI)
+            syncCurrentAgentSlot(millis());
+#endif
+          }
+        }
+      }
+      return;
+    }
+
     if (len < 3) {
       Serial.println("[BLE] WARN: payload too short (<3), ignored");
       return;
     }
 
+    // Save the previous session's completed snapshot before this new frame
+    // burst overwrites the live globals (also covers a dropped quota frame).
+#if defined(BUDDY_HD_UI)
+    syncCurrentAgentSlot(millis());
+#endif
+
+    // Device-side agent filter: silently drop frames from disabled agents.
+    if (!isAgentEnabledById(data[0])) {
+      portENTER_CRITICAL(&bleMux);
+      bleSessionInfoSuppressed = true;
+      lastBleData = millis();
+      appMode = MODE_AGENT;
+      if (!bleAllowedAgentSeen) {
+        uint8_t fallback = firstEnabledMascot();
+        bleSourceId = fallback;
+        bleStatusId = 0;
+        memset(bleToolName, 0, sizeof(bleToolName));
+        bleModelName[0] = '\0';
+        bleModelFull[0] = '\0';
+        bleWorkspaceName[0] = '\0';
+        bleWorkspaceFull[0] = '\0';
+        bleActivityDetail[0] = '\0';
+        toolHistCount = 0;
+      }
+      portEXIT_CRITICAL(&bleMux);
+      Serial.printf("[BLE] Blocked disabled agent source=%u (%s)\n",
+                    data[0], nameForSource(data[0]));
+      return;
+    }
+
     portENTER_CRITICAL(&bleMux);
-    if (bleSourceId != data[0]) headerDirty = true;
+    bleSessionInfoSuppressed = false;
+    bleAllowedAgentSeen = true;
+    if (bleSourceId != data[0]) {
+      // New source: drop the previous session's info immediately so frames
+      // queued behind previews can never attach an old model/workspace/
+      // activity to the new Agent (also clears the per-source slot).
+      headerDirty = true;
+      bleModelName[0] = '\0';
+      bleModelFull[0] = '\0';
+      bleWorkspaceName[0] = '\0';
+      bleWorkspaceFull[0] = '\0';
+      bleActivityDetail[0] = '\0';
+      memset(bleRichTextNext, 0, sizeof(bleRichTextNext));
+      toolHistCount = 0;
+      bleSubagentCount = 0;
+      bleSessionDurationMin = 0;
+#if defined(BUDDY_HD_UI)
+      if (data[0] < NUM_SOURCE_IDS) {
+        memset(&agentSlots[data[0]], 0, sizeof(agentSlots[data[0]]));
+      }
+#endif
+    }
     if (bleStatusId != data[1]) infoDirty = true;
     bleSourceId = data[0];
     bleStatusId = data[1];
@@ -1220,6 +1636,17 @@ class CharCallbacks : public BLECharacteristicCallbacks {
     lastBleData = millis();
     appMode = MODE_AGENT;
     unsigned long now_write = millis();
+#if defined(BUDDY_HD_UI)
+    if (data[1] == 3 || data[1] == 4) {
+      // Waiting approval/question: jump the carousel to this Agent immediately.
+      hdCarouselPinned = data[0];
+      hdCarouselSource = data[0];
+      hdCarouselLastAdvance = now_write;
+    } else if (hdCarouselPinned == data[0]) {
+      hdCarouselPinned = 0xFF;
+      hdCarouselLastAdvance = now_write;
+    }
+#endif
     if (lastBleWriteTime > 0) {
       bleWriteInterval = now_write - lastBleWriteTime;
     }
@@ -1425,8 +1852,10 @@ void drawCelebration(float t, uint8_t mascotIdx, unsigned long animationStartTim
     float op = fmaxf(0, 1.0f - elapsed * 0.5f);
     gfx->fillRect(sx(px), sy(py), sw(1), sh(1), dim565(RGB565(255, 220, 50), op));
   }
+#if !defined(BUDDY_HD_UI)
   drawCenteredText("Done!", BUDDY_DONE_Y, BUDDY_DONE_SIZE,
                    dim565(RGB565(50, 230, 50), fmaxf(0, 1.0f - elapsed * 0.4f)));
+#endif
 }
 
 // --- Draw frustrated animation ---
@@ -1519,6 +1948,45 @@ void drawOnboardScreen(float t) {
   }
 }
 
+#if defined(BUDDY_HD_UI)
+#include "../hardware_amoled_216/buddy_dashboard.h"
+#endif
+
+// Called by the settings UI after toggling agent enable bits so the current
+// display / demo carousel never stays on a now-disabled agent.
+void buddyOnAgentMaskChanged() {
+  portENTER_CRITICAL(&bleMux);
+  if (!isAgentEnabledById(bleSourceId)) {
+    bleSourceId = firstEnabledMascot();
+    bleStatusId = 0;
+    memset(bleToolName, 0, sizeof(bleToolName));
+    bleModelName[0] = '\0';
+    bleModelFull[0] = '\0';
+    bleWorkspaceName[0] = '\0';
+    bleWorkspaceFull[0] = '\0';
+    bleActivityDetail[0] = '\0';
+    toolHistCount = 0;
+    bleSessionInfoSuppressed = false;
+    bleAllowedAgentSeen = false;
+  }
+  if (appMode == MODE_DEMO && !isAgentEnabledById(currentMascotIdx)) {
+    currentMascotIdx = firstEnabledMascot();
+  }
+#if defined(BUDDY_HD_UI)
+  for (uint8_t i = 0; i < NUM_SOURCE_IDS; ++i) {
+    if (!isAgentEnabledById(i)) memset(&agentSlots[i], 0, sizeof(agentSlots[i]));
+  }
+  if (!isAgentEnabledById(hdCarouselSource)) hdCarouselSource = firstEnabledSource();
+  if (hdCarouselPinned != 0xFF && !isAgentEnabledById(hdCarouselPinned)) {
+    hdCarouselPinned = 0xFF;
+  }
+  hdCarouselLastAdvance = millis();
+#endif
+  portEXIT_CRITICAL(&bleMux);
+  headerDirty = true;
+  infoDirty = true;
+}
+
 // ============================================================
 //  Setup
 // ============================================================
@@ -1535,8 +2003,11 @@ void buddySetup() {
   prefs.begin("buddy", false);
   buddyBrightnessPercent = prefs.getUChar("bright", BUDDY_BRIGHTNESS_DEFAULT_PERCENT);
   buddyScreenOrientation = prefs.getUChar("orient", BUDDY_SCREEN_UP);
-  Serial.printf("[NVS]  Restored brightness=%d%% orientation=%s\n",
-    buddyBrightnessPercent, buddyOrientationStr(buddyScreenOrientation));
+  buddyAgentMask = prefs.getULong("agents", AGENT_MASK_DEFAULT) & AGENT_MASK_ALL_SOURCES;
+  if ((buddyAgentMask & 0xFFFFUL) == 0) buddyAgentMask |= 0xFFFFUL;
+  Serial.printf("[NVS]  Restored brightness=%d%% orientation=%s agentMask=0x%06lX\n",
+    buddyBrightnessPercent, buddyOrientationStr(buddyScreenOrientation),
+    (unsigned long)buddyAgentMask);
 
   // NVS — restore pairing state
   isPaired = prefs.getBool("ps", false);
@@ -1635,7 +2106,7 @@ void buddySetup() {
   // Debug helper: skip the onboarding screen and start cycling mascots.
   appMode = MODE_DEMO;
   currentScene = SCENE_SLEEP;
-  currentMascotIdx = 0;
+  currentMascotIdx = firstEnabledMascot();
   lastSceneChange = millis();
   Serial.println("[BOOT] Debug: starting in DEMO mode");
 #endif
@@ -1651,6 +2122,9 @@ void buddySetup() {
 void buddyLoop() {
   unsigned long now = millis();
   loopCount++;
+#if defined(BUDDY_HD_UI)
+  hdAgentCarouselTick(now);
+#endif
 
   bool shouldApplyOrientation = false;
   uint8_t localOrientation = BUDDY_SCREEN_UP;
@@ -1708,6 +2182,7 @@ void buddyLoop() {
       appMode = MODE_AGENT;
       lastBleData = now;
       portEXIT_CRITICAL(&bleMux);
+      sendCapabilityNotify();
       sendPairNotify(PAIR_ACCEPTED_MARKER);
       lastInteraction = now;
       Serial.println("[BTN]  Pairing accepted");
@@ -1776,7 +2251,7 @@ void buddyLoop() {
     if (btn == 1) {
       lastInteraction = now;
       if (appMode == MODE_DEMO) {
-        currentMascotIdx = (currentMascotIdx + 1) % NUM_MASCOTS;
+        currentMascotIdx = nextEnabledMascot(currentMascotIdx);
         lastSceneChange = now;
         Serial.printf("[BTN]  Short press -> next mascot: %s (#%d)\n",
           mascots[currentMascotIdx].name, currentMascotIdx);
@@ -1788,6 +2263,9 @@ void buddyLoop() {
       AppMode prevMode = appMode;
       if (appMode == MODE_ONBOARD) {
         appMode = MODE_DEMO;
+        if (!isAgentEnabledById(currentMascotIdx)) {
+          currentMascotIdx = firstEnabledMascot();
+        }
         lastSceneChange = now;
       } else {
         appMode = MODE_ONBOARD;
@@ -1879,8 +2357,37 @@ void buddyLoop() {
   // ---- Render ----
   // The AMOLED board draws its own settings overlay in buddyDisplayPresent();
   // skip the underlying scene while it is open to keep the frame budget.
+#if defined(BUDDY_HD_UI)
+  static bool hdSettingsWereOpen = false;
+  static bool hdDashboardWasActive = false;
+  if (buddySettingsOpen) hdSettingsWereOpen = true;
+#endif
   if (!buddySettingsOpen) {
+#if defined(BUDDY_HD_UI)
+  // The HD dashboard repaints its opaque panels itself; only clear the
+  // header + mascot regions each frame. Full clears happen on mode changes
+  // and after closing the settings overlay.
+  bool hdDashboardActive = (appMode == MODE_AGENT || appMode == MODE_DEMO);
+  bool hdForceDashboardRedraw = false;
+  if (hdDashboardActive) {
+    if (!hdDashboardWasActive || hdSettingsWereOpen) {
+      gfx->fillScreen(0x0000);
+      hdSettingsWereOpen = false;
+      hdForceDashboardRedraw = true;
+    } else {
+      // Header and panels are cached by the dashboard; only the animated
+      // mascot column needs clearing.
+      gfx->fillRectHard(BUDDY_MASCOT_AREA_X, BUDDY_MASCOT_AREA_Y,
+                        BUDDY_MASCOT_AREA_W, BUDDY_MASCOT_AREA_H, 0x0000);
+    }
+  } else {
+    gfx->fillScreen(0x0000);
+    hdSettingsWereOpen = false;
+  }
+  hdDashboardWasActive = hdDashboardActive;
+#else
   gfx->fillScreen(0x0000);
+#endif
 
   if (appMode == MODE_PAIR_CONFIRM) {
     drawPairConfirmScreen(t);
@@ -1898,7 +2405,7 @@ void buddyLoop() {
         currentScene = (Scene)((currentScene + 1) % SCENE_COUNT);
         if (currentScene == SCENE_SLEEP) {
           uint8_t prevIdx = currentMascotIdx;
-          currentMascotIdx = (currentMascotIdx + 1) % NUM_MASCOTS;
+          currentMascotIdx = nextEnabledMascot(currentMascotIdx);
           Serial.printf("[DEMO] Cycle mascot: %s(#%d) -> %s(#%d)\n",
             mascots[prevIdx].name, prevIdx, mascots[currentMascotIdx].name, currentMascotIdx);
         }
@@ -1909,14 +2416,27 @@ void buddyLoop() {
       drawName = mascots[drawIdx].name;
       drawScene = currentScene;
     } else {
+#if defined(BUDDY_HD_UI)
+      uint8_t sourceId = hdCarouselSource;
+      drawIdx = spriteForSource(sourceId);
+      drawName = nameForSource(sourceId);
+      drawScene = statusToScene(hdCarouselEffectiveStatus(now));
+#else
       uint8_t sourceId = bleSourceId;
       drawIdx = spriteForSource(sourceId);
       drawName = nameForSource(sourceId);
       drawScene = statusToScene(bleStatusId);
+#endif
     }
 
     // Mascot animation area
     Mascot& m = mascots[drawIdx];
+#if defined(BUDDY_HD_UI)
+    if (hdDashboardActive) {
+      gfx->setClipRect(BUDDY_MASCOT_AREA_X, BUDDY_MASCOT_AREA_Y,
+                       BUDDY_MASCOT_AREA_W, BUDDY_MASCOT_AREA_H);
+    }
+#endif
 
     // Check transient animations
     bool playingTransient = false;
@@ -1975,11 +2495,25 @@ void buddyLoop() {
       }
 
       // Subagent dots during work scene
+#if defined(BUDDY_HD_UI)
+      uint8_t dotCount = (appMode == MODE_AGENT) ? hdCarouselSubagentCount(now) : bleSubagentCount;
+      if (drawScene == SCENE_WORK && dotCount > 0) {
+        drawSubagentDots(dotCount, 0);
+      }
+#else
       if (drawScene == SCENE_WORK && bleSubagentCount > 0) {
         drawSubagentDots(bleSubagentCount, 0);
       }
+#endif
     }
 
+#if defined(BUDDY_HD_UI)
+    // AMOLED dashboard: header (agent + full model), right activity panel
+    // and bottom quota panels.
+    if (hdDashboardActive) gfx->clearClipRect();
+    (void)playingTransient;
+    drawHdDashboard(drawName, drawScene, now, hdForceDashboardRedraw);
+#else
     // Header area — draw after the mascot so jump animations cannot hide
     // the device name or connection dot on tall/square panels.
     drawStatusBar();
@@ -2001,6 +2535,7 @@ void buddyLoop() {
         drawToolLabel(BUDDY_WORK_TOOL_Y);
       }
     }
+#endif
   }
   }  // !buddySettingsOpen
 

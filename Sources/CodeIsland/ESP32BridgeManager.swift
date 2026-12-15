@@ -128,6 +128,14 @@ final class ESP32BridgeManager: NSObject {
     private(set) var selectedBuddyIdentifier: UUID?
     private(set) var selectedBuddyName: String?
     private(set) var usesLegacyPairingFallback = false
+    /// Capability flags reported by the connected Buddy firmware (0xE3 notify).
+    private(set) var firmwareCapabilities: UInt8 = 0
+
+    /// True when the connected firmware understands the extended rich-text
+    /// (full model / activity / workspace) and quota frames.
+    var supportsRichCompanionInfo: Bool {
+        firmwareCapabilities & ESP32Protocol.capabilityRichInfo != 0
+    }
 
     // Backoff table (seconds) mirrors Buddy's 1→2→4→8→…30 exponential.
     private static let reconnectBackoff: [Int] = [1, 2, 4, 8, 16, 30]
@@ -182,6 +190,10 @@ final class ESP32BridgeManager: NSObject {
     /// heartbeat tick).
     var onConnected: (() -> Void)?
 
+    /// Callback fired when the connected firmware starts advertising the rich
+    /// companion capability (so the publisher can push the full dataset).
+    var onCapabilitiesChanged: (() -> Void)?
+
     private let defaults = UserDefaults.standard
 
     private override init() {
@@ -199,6 +211,7 @@ final class ESP32BridgeManager: NSObject {
         guard status == .off else { return }
         lastError = nil
         usesLegacyPairingFallback = false
+        firmwareCapabilities = 0
         ensureCentral()
         attemptReconnectToSelected()
     }
@@ -220,6 +233,7 @@ final class ESP32BridgeManager: NSObject {
         resetPendingWrites()
         connectedPeripheralName = nil
         usesLegacyPairingFallback = false
+        firmwareCapabilities = 0
         central?.delegate = nil
         central = nil
         authorizationRecoveryResetAttempted = false
@@ -325,6 +339,7 @@ final class ESP32BridgeManager: NSObject {
         resetPendingWrites()
         connectedPeripheralName = nil
         usesLegacyPairingFallback = false
+        firmwareCapabilities = 0
         selectedBuddyIdentifier = nil
         selectedBuddyName = nil
         defaults.removeObject(forKey: SettingsKey.selectedBuddyIdentifier)
@@ -355,6 +370,18 @@ final class ESP32BridgeManager: NSObject {
     /// Write model info frame to Buddy. No-op when not connected.
     func sendModel(_ model: BuddyModelPayload) {
         send(model.encode(), priority: .normal)
+    }
+
+    /// Write the segmented rich-text frames (full model / activity / workspace).
+    func sendRichText(_ payload: BuddyRichTextPayload) {
+        for segment in payload.encodeSegments() {
+            send(segment, priority: .normal)
+        }
+    }
+
+    /// Write one provider's subscription quota frame.
+    func sendQuota(_ payload: BuddyQuotaPayload) {
+        send(payload.encode(), priority: .normal)
     }
 
     /// Write session stats frame to Buddy. No-op when not connected.
@@ -430,6 +457,7 @@ final class ESP32BridgeManager: NSObject {
         resetPendingWrites()
         connectedPeripheralName = nil
         usesLegacyPairingFallback = false
+        firmwareCapabilities = 0
         ensureCentral()
     }
 
@@ -803,6 +831,7 @@ extension ESP32BridgeManager: CBCentralManagerDelegate {
         Task { @MainActor in
             Self.log.info("Connected, discovering services")
             self.usesLegacyPairingFallback = false
+            self.firmwareCapabilities = 0
             self.pendingResponseWrite = nil
             // If discovery is still running we no longer need to scan once
             // we have the selected device hooked up.
@@ -825,6 +854,7 @@ extension ESP32BridgeManager: CBCentralManagerDelegate {
             self.writeChar = nil
             self.notifyChar = nil
             self.notifySubscriptionReady = false
+            self.firmwareCapabilities = 0
             self.resetPendingWrites()
             self.connectedPeripheralName = nil
             self.scheduleReconnect()
@@ -842,6 +872,7 @@ extension ESP32BridgeManager: CBCentralManagerDelegate {
             self.writeChar = nil
             self.notifyChar = nil
             self.notifySubscriptionReady = false
+            self.firmwareCapabilities = 0
             self.resetPendingWrites()
             self.connectedPeripheralName = nil
             if self.forgetting {
@@ -1028,6 +1059,13 @@ extension ESP32BridgeManager: CBPeripheralDelegate {
             case .command(let command):
                 Self.log.info("Buddy control event: command=\(String(describing: command)) raw=\(command.rawValue)")
                 self.onControlCommand?(command)
+            case .capabilities(let flags):
+                let wasRich = self.supportsRichCompanionInfo
+                self.firmwareCapabilities = flags
+                Self.log.info("Firmware capabilities: 0x\(String(format: "%02X", flags))")
+                if !wasRich && self.supportsRichCompanionInfo {
+                    self.onCapabilitiesChanged?()
+                }
             }
         }
     }

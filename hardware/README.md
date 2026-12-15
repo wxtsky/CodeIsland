@@ -256,16 +256,27 @@ arduino-cli compile \
 
 1. **屏幕驱动**：CO5300 走 QSPI（四线数据），不是 ST7789 的普通 SPI；因此固件使用 Arduino_GFX 的 `Arduino_ESP32QSPI` + `Arduino_CO5300`，而不是 Adafruit_ST7789。
 2. **无背光 GPIO**：AMOLED 亮度通过 CO5300 的 `0x51` 命令控制（`setBrightness(0..255)`），因此原来的 LEDC PWM 背光逻辑替换为面板命令；睡眠/空闲调光逻辑保持不变。
-3. **480×480 方形布局**：吉祥物在屏幕中部 **480×256** 区域（`y = 92..348`，上方保留动画余量），底部约 132 px 放大排布工作区/统计/工具名/时间线/操作提示，适配高清字体尺寸。16×16 这类较高的精灵会自动缩小到该区域内。
+3. **480×480 Agent 同步轮播仪表盘**：左侧为吉祥物列（**274×410**，`x=0, y=66`，带画布裁剪，动画不会越界遮住标题）；顶部为标题区（连接点、Agent 名称、状态胶囊、完整模型名 + reasoning effort），考虑屏幕圆角，左上角文字左缩进 46px、右上角状态胶囊距右边 46px 且下移，避免被圆角裁切；右侧为 **194×410** 信息面板。**整屏按启用的 Agent 轮播（每 5 秒切换一个 Agent）**：轮播到某个 Agent 时，左侧吉祥物、顶部名称/模型、右侧活动详情和对应的订阅额度**一起切换**，不再有与左侧无关的独立页面轮播；`THINKING/RUNNING/...` 状态只在右上角状态胶囊显示，面板不再重复。
+   - 每个 Agent 轮播页：当前工具（大号）、工作区、会话/工具/耗时/子代理统计、活动详情（Claude/Codex 额度区存在时 2 行，否则最多 3 行）、最近工具成功/失败记录（最多 4 条）；等待审批/回答时强制跳到该 Agent 并显示 `Press: Allow / Hold: Deny` 等操作提示（AntiGravity 为 `Press KEY3 / Open AntiGravity`），状态恢复后继续轮播。
+   - 订阅额度与当前 Agent 绑定：只有轮播到 **Claude**（sourceId 0）且 Claude 额度有数据时，面板下方才显示 Claude 5H/7D/7D scoped 额度；只有轮播到 **Codex**（sourceId 1）且 Codex 额度有数据时才显示 Codex 5H/7D 额度与套餐名；其他 Agent 或该 provider 无数据时完全不显示额度区，因此没有 Claude 订阅时不会长期出现 `No quota data`，也不会把 Codex/Claude 额度错配给其他 Agent。
+   - 固件为 24 个 sourceId 各缓存一份最近一次完整的会话快照（status/tool/model/workspace/activity/stats/history，60 秒未刷新视为空闲并显示 `No active session`）；Mac 端当前推送的会话与缓存槽位对应，因此轮播到任一 Agent 时展示的都是它自己的吉祥物、模型、活动与额度。
 4. **高清字体与矢量渲染**：AMOLED 板不再使用 5×7 点阵字体和纯直角块。新增 `BuddyHDCanvas`（继承 `Arduino_Canvas`，`buddy_hd_canvas.h`）：内置 Nunito 开源字体的 **4bpp 抗锯齿 8 档字号**（`buddy_hd_fonts.h`，`z`/`?`/`!` 也走高清字体）、抗锯齿圆角矩形（带柔和竖向渐变）、圆形、三角形、凸多边形、线条和 24×24 抗锯齿工具图标（`buddy_hd_icons.h`）。Clawd/Droid/Gemini/Qwen 等 16 只吉祥物全部使用平滑圆角/渐变/抗锯齿图形，其中 Buddy/OpenCode/Dex/Qoder/AntiGravity/WorkBuddy/Copilot 的切片或方块造型改为光滑矢量形状。C6 仍保持原有 6×8 点阵渲染，布局零变化。
-5. **帧率**：目标 **15 FPS**（80MHz QSPI 下实测 **14.8–15.1 FPS**；面板 flush 约 50ms，高清渲染约 13–14ms），Sleep/Onboard 10 FPS。高清画布会记录上一帧实际绘制脏区，黑屏 `fillScreen()` 只清除脏区（相比全屏 13ms 清屏节省约 5–8ms），从而保持 15 FPS；设置覆盖层打开时跳过底层场景渲染。局部脏矩形回写面板尚未实现。
+5. **帧率**：目标 **15 FPS**（80MHz QSPI 下实测活动场景约 **14.3–15.0 FPS**，Agent 切换/数据变化帧偶有单帧波动；面板 flush 约 50ms），Sleep/Onboard 10 FPS。保持帧率的关键：`BuddyHDCanvas` 只清除吉祥物列（画布裁剪 + 每帧约 112K 像素）而不是全屏 230K 像素；标题区与右侧面板按内容哈希缓存，仅在所轮播 Agent 的模型/状态/工具/统计/详情/额度变化或 5 秒切换 Agent 时重绘；填充用 64-bit 宽写提升 PSRAM 带宽；设置覆盖层打开时跳过底层场景渲染。
 6. **屏幕方向**：初始化时写入 `MADCTL = 0xA0`（与微雪官方示例一致）。若你的板子装壳后画面上下颠倒，把 `hardware_amoled_216/hardware_amoled_216.ino` 里的 `BUDDY_PANEL_MADCTL` 改成 `0x60` 重新烧录。
 7. **重力感应四方向自动旋转**：AMOLED 板通过 QMI8658 加速度计自动识别 0°/90°/180°/270° 四个方向并旋转画布，判定带 0.61g 阈值、1.5× 主轴优势比和 400ms 稳定防抖；平放/斜放不会乱转。Mac 端“朝上/朝下”会在重力方向基础上再叠加 180°。不需要时把 sketch 里的 `BUDDY_AUTO_ROTATE` 改为 `0` 即可关闭。
 8. **待审批语音提醒**：进入 `waitApproval` 状态时，AMOLED 板通过 ES8311 + NS4150B 播报“您有 <Agent 名> 待审批请求”，覆盖全部 24 个 sourceId（16 只吉祥物 + 8 个 stand-in）。I2S 使用官方 16 kHz（实测 8 kHz 配置在本板无声），8 kHz 语音片段在播放时 2× 上采样；播放在独立 FreeRTOS 任务中执行，不阻塞 15 FPS 显示。触发条件：进入待审批的边沿、待审批期间工具名变化（3 秒保护）、持续待审批每 30 秒重复提醒；`BUDDY_VOICE_ENABLED 0` 可关闭，`AUDIO_VOLUME` 调音量。语音片段可用 `hardware_amoled_216/scripts/generate_voice_clips.sh` 重新生成。
-9. **上滑设置界面**：在任意画面从下往上滑（位移 ≥70px）打开 Settings 覆盖层；支持 **Voice** 语音提醒开关、**Volume** 音量 −/+（步进 10）、**Brightness** 屏幕亮度 −/+（10%–100%，步进 10%）；点 **Close** 或向下滑关闭。设置写入 NVS（`voice` / `vol` / `bright`），重启保留；设置界面打开时强制使用活动亮度与 15 FPS。触摸坐标会按当前重力旋转方向映射，四方向下都可操作。
-10. **字体与图标资源**：高清字体为 Nunito（SIL OFL 1.1，许可证位于 `hardware_amoled_216/assets/fonts/OFL.txt`），仅嵌入 ASCII 0x20–0x7E；非 ASCII 字符会显示为 `?`。修改字号/字重可编辑 `scripts/generate_hd_fonts.py` 后重新生成 `buddy_hd_fonts.h`；修改图标用 `scripts/generate_hd_icons.py`。两个脚本仅在重新生成时需要 Python + Pillow，正常编译烧录不需要。
-11. **未使用的外设**：RTC、ES7210 麦克风、SD 卡、AXP2101 电量计均未接入 UI；后续可以基于它们做录音唤醒、电池显示等功能。
-12. **功耗与烧屏**：AMOLED 长时间显示静态高亮画面可能留下残影。固件的 Sleep 场景本身是深色低亮；若长期插电使用，建议开启 Mac 端亮度调节或定期切换 Demo。
+9. **上滑设置界面**：在任意画面从下往上滑（位移 ≥70px）打开 Settings 覆盖层；主页支持 **Voice** 语音提醒开关、**Volume** 音量 −/+（步进 10）、**Brightness** 屏幕亮度 −/+（10%–100%，步进 10%）以及 **Agents** 入口；点 **Close** 或向下滑关闭。设置写入 NVS（`voice` / `vol` / `bright` / `orient`），重启保留；设置界面打开时强制使用活动亮度与 15 FPS。触摸坐标会按当前重力旋转方向映射，四方向下都可操作。
+   - **Agents 配置页**：点主页 `Agents 24 / 24` 进入，24 个 Agent（16 个吉祥物 + 8 个 stand-in）以两列复选框展示，点整行切换启用/禁用并立即写入 NVS `agents`（uint32 位掩码，默认 `0xFFFFFF` 全选）；底部 `All On` 一键全选、`Back` 返回主页；至少保留一个吉祥物槽（0–15）启用，禁用最后一个会被忽略。
+   - 端侧屏蔽与轮播：被禁用的 Agent 在 **AGENT 模式仪表盘的 Agent 轮播**（每 5 秒遍历全部启用的 sourceId 0..23）和 Demo 吉祥物轮播（自动 5 秒切换与短按切下一只）中都会被跳过；BLE 收到禁用 Agent 的 agent 帧时会丢弃并屏蔽随后同一会话的 workspace/model/stats/subagent/message/tool-history/rich-text/event 帧（仍保持连接与全局 brightness/orientation/time/quota 帧），不会显示其状态/模型/活动，也不会触发语音提醒。若禁用当前正在显示的 Agent，会立即切到第一个启用的 Agent。
+10. **完整模型名、活动详情与订阅额度（新版 Mac 端 + 新固件）**：
+    - 旧版 Mac 端只发送 `shortModelName`（Gemini 一律缩成 `gemini`，部分模型只留末段 `flash`），固件无法还原完整名称；新 Mac 端在固件上报 `capabilityRichInfo` 能力后，额外发送分段 `0xEE` 文本帧（完整模型 + effort、活动详情、完整工作区）与 `0xED` 额度帧（Claude 5H/7D/7D scoped、Codex 5H/7D + 套餐名）。
+    - 固件用 `0xE3` 能力通知在配对确认前上报能力；旧版 Mac app 会忽略未知通知，继续按旧协议工作；新 Mac 端遇到未上报能力的旧固件时只发旧帧，不会破坏旧固件。C6 的 172px UI 保持旧布局与旧短模型名，不受影响。
+    - 额度数据来自 CodeIsland 现有的 Claude Quota（设置中开启）与 Codex rate limits（本地日志）读取；轮播到对应 Agent 且该 provider 有数据时才显示额度区，无数据/非 Claude/Codex 页面完全不显示（无固定底部额度区，也不会长期显示 `No quota data`）。大写/ASCII 渲染由固件完成，非 ASCII 活动文本在 Mac 端折叠为空格。
+    - 使用新版显示必须重新构建并重启 Mac 端（`./build.sh`，产物 `.build/release/CodeIsland.app`）；只刷固件、继续运行旧 app 时仍会看到旧短模型与空额度面板。
+    - Mac 端所有 per-Agent payload（模型、完整模型名、工作区、统计、子代理、工具历史、富文本）统一取自 `BuddyDisplayContext.session`（待审批/待回答时优先取请求所在 session；idle 回退默认吉祥物时仅保留 source 一致的 session），修复“Agent 是 Codex 但模型显示 gemini-4-neon-high”的跨会话错位。
+11. **字体与图标资源**：高清字体为 Nunito（SIL OFL 1.1，许可证位于 `hardware_amoled_216/assets/fonts/OFL.txt`），仅嵌入 ASCII 0x20–0x7E；非 ASCII 字符会显示为 `?`。修改字号/字重可编辑 `scripts/generate_hd_fonts.py` 后重新生成 `buddy_hd_fonts.h`；修改图标用 `scripts/generate_hd_icons.py`。两个脚本仅在重新生成时需要 Python + Pillow，正常编译烧录不需要。
+12. **未使用的外设**：RTC、ES7210 麦克风、SD 卡、AXP2101 电量计均未接入 UI；后续可以基于它们做录音唤醒、电池显示等功能。
+13. **功耗与烧屏**：AMOLED 长时间显示静态高亮画面可能留下残影。固件的 Sleep 场景本身是深色低亮；若长期插电使用，建议开启 Mac 端亮度调节或定期切换 Demo。
 
 ---
 
@@ -281,6 +292,7 @@ Buddy 基于 Arduino 平台开发，上手门槛非常低；遇到问题时建�
 - **屏幕方向不对**：改 `BUDDY_PANEL_MADCTL`（上下颠倒用 `0x60`，红蓝颠倒用 `0xA8`），或在 Mac 端切换“朝上/朝下”。
 - **一直扫不到 BLE**：检查 macOS 蓝牙权限，关闭再打开 Buddy 桥接开关。
 - **AntiGravity 提示审批但按键没批准**：AntiGravity 是 display-only 审批，CodeIsland 不接管；短按 KEY3 只会把 AntiGravity 窗口带到前台，请在 AntiGravity 应用内完成批准。Claude/Codex 等可回答审批仍支持短按批准、长按拒绝。
+- **AMOLED 顶部模型名仍只显示 `gemini` / `flash`，或 Claude/Codex 页看不到额度区**：确认运行的是本次重新构建的 Mac 端（`./build.sh` 后重启 app）；旧版 app 只发送短模型名，不会发送分段富文本与额度帧。可查看串口是否出现 `[BLE] Quota: provider=...` 确认新版 Mac 端已连接；额度区只在轮播到 Claude/Codex 且对应 provider 有数据时出现。
 - **AMOLED 语音没声音**：确认 sketch 里 `BUDDY_VOICE_ENABLED` 为 `1`、`AUDIO_SAMPLE_RATE` 保持 **16000**（8 kHz 配置在本板无声），并检查 `AUDIO_VOLUME`、PA_CTRL(46) 和板载喇叭。串口应依次出现 `[VOICE] ES8311 ready`、`[VOICE] announce source=...`、`[VOICE] play source=...`、`[VOICE] done`。
 - **按键短按没反应**：AMOLED 固件每 1ms 采样按键，正常短按不会漏；若串口连 `[BTN] raw` 都没有，检查是否按的是 KEY3（GPIO18）而不是 BOOT/PWR。
 

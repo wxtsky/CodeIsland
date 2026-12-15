@@ -33,7 +33,38 @@ class BuddyHDCanvas : public Arduino_Canvas {
   BuddyHDCanvas(int16_t w, int16_t h, Arduino_G* output,
                 int16_t output_x = 0, int16_t output_y = 0,
                 uint8_t rotation = 0)
-      : Arduino_Canvas(w, h, output, output_x, output_y, rotation) {}
+      : Arduino_Canvas(w, h, output, output_x, output_y, rotation) {
+    clipX0_ = 0;
+    clipY0_ = 0;
+    clipX1_ = _width;
+    clipY1_ = _height;
+  }
+
+  // Restrict drawing to a logical rectangle (used to keep mascot animations
+  // inside their dashboard column).
+  void setClipRect(int16_t x, int16_t y, int16_t w, int16_t h) {
+    int32_t x0 = x, y0 = y, x1 = (int32_t)x + w, y1 = (int32_t)y + h;
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > _width) x1 = _width;
+    if (y1 > _height) y1 = _height;
+    if (x1 <= x0 || y1 <= y0) {
+      clipX0_ = clipX1_ = 0;
+      clipY0_ = clipY1_ = 0;
+      return;
+    }
+    clipX0_ = (int16_t)x0;
+    clipY0_ = (int16_t)y0;
+    clipX1_ = (int16_t)x1;
+    clipY1_ = (int16_t)y1;
+  }
+
+  void clearClipRect() {
+    clipX0_ = 0;
+    clipY0_ = 0;
+    clipX1_ = _width;
+    clipY1_ = _height;
+  }
 
   // ---------------- text metrics ----------------
   static uint8_t fontIndex(uint8_t size) {
@@ -101,16 +132,19 @@ class BuddyHDCanvas : public Arduino_Canvas {
       int16_t rowBytes = (g.w + 1) / 2;
       const uint16_t fg = textcolor;
       const bool rot0 = (_rotation == 0);
-      // Clip the glyph columns to the screen once per glyph.
-      int16_t col0 = ox < 0 ? (int16_t)(-ox) : 0;
-      int16_t col1 = (ox + g.w > _width) ? (int16_t)(_width - ox) : (int16_t)g.w;
+      // Clip the glyph columns to the active clip rectangle (which is always
+      // within the screen bounds) once per glyph.
+      int16_t col0 = (int16_t)(clipX0_ - ox);
+      if (col0 < 0) col0 = 0;
+      int16_t col1 = (int16_t)(clipX1_ - ox);
+      if (col1 > (int16_t)g.w) col1 = (int16_t)g.w;
       if (col0 >= col1) {
         cursor_x += g.adv;
         return 1;
       }
       for (uint8_t row = 0; row < g.h; ++row) {
         int16_t py = oy + row;
-        if (py < 0 || py > _max_y) continue;
+        if (py < clipY0_ || py >= clipY1_) continue;
         const uint8_t* rp = base + row * rowBytes;
         if (rot0) {
           uint16_t* rowFb = _framebuffer + (int32_t)py * _width;
@@ -144,6 +178,7 @@ class BuddyHDCanvas : public Arduino_Canvas {
     uint8_t nr = r & 7;
     if (nr != _rotation) needFullClear_ = true;
     Arduino_GFX::setRotation(r);
+    clearClipRect();
     resetDirty();
   }
 
@@ -402,6 +437,7 @@ class BuddyHDCanvas : public Arduino_Canvas {
  private:
   bool needFullClear_ = true;
   bool _bufferInitialized_ = false;
+  int16_t clipX0_ = 0, clipY0_ = 0, clipX1_ = 0, clipY1_ = 0;
   bool dirtyValid_ = false;
   int16_t dirtyMinX_ = 0, dirtyMinY_ = 0, dirtyMaxX_ = -1, dirtyMaxY_ = -1;
 
@@ -496,7 +532,7 @@ class BuddyHDCanvas : public Arduino_Canvas {
   }
 
   inline void putPixelA(int16_t x, int16_t y, uint16_t color, uint8_t alpha) {
-    if (x < 0 || y < 0 || x > _max_x || y > _max_y) return;
+    if (x < clipX0_ || y < clipY0_ || x >= clipX1_ || y >= clipY1_) return;
     uint16_t* p = (_rotation == 0)
         ? (_framebuffer + (int32_t)y * _width + x)
         : fbPtr(x, y);
@@ -508,14 +544,41 @@ class BuddyHDCanvas : public Arduino_Canvas {
   }
 
   void fillSpan(int16_t x0, int16_t x1, int16_t y, uint16_t color) {
-    if (y < 0 || y > _max_y) return;
-    if (x0 < 0) x0 = 0;
-    if (x1 > _max_x + 1) x1 = _max_x + 1;
+    if (y < clipY0_ || y >= clipY1_) return;
+    if (x0 < clipX0_) x0 = clipX0_;
+    if (x1 > clipX1_) x1 = clipX1_;
     if (x0 >= x1) return;
-    uint16_t* p = fbPtr(x0, y);
     if (_rotation == 0) {
-      for (int16_t x = x0; x < x1; ++x) *p++ = color;
-    } else if (_rotation == 2) {
+      // Wide stores make PSRAM fills noticeably faster than one 16-bit
+      // store per pixel (the framebuffer lives in PSRAM).
+      int16_t count = (int16_t)(x1 - x0);
+      uint16_t* p = _framebuffer + (int32_t)y * _width + x0;
+      if (((uintptr_t)p & 1) && count > 0) {
+        *p++ = color;
+        --count;
+      }
+      if (count >= 2) {
+        uint32_t c32 = ((uint32_t)color << 16) | color;
+        uint32_t* p32 = (uint32_t*)p;
+        if (((uintptr_t)p32 & 7) == 0 && count >= 4) {
+          uint64_t c64 = ((uint64_t)c32 << 32) | c32;
+          int32_t quads = count / 4;
+          uint64_t* p64 = (uint64_t*)p32;
+          for (int32_t i = 0; i < quads; ++i) p64[i] = c64;
+          p32 += quads * 2;
+          count -= (int16_t)(quads * 4);
+        }
+        int32_t pairs = count / 2;
+        for (int32_t i = 0; i < pairs; ++i) p32[i] = c32;
+        p32 += pairs;
+        count -= (int16_t)(pairs * 2);
+        p = (uint16_t*)p32;
+      }
+      if (count > 0) *p = color;
+      return;
+    }
+    uint16_t* p = fbPtr(x0, y);
+    if (_rotation == 2) {
       for (int16_t x = x0; x < x1; ++x) *p-- = color;
     } else if (_rotation == 1) {
       for (int16_t x = x0; x < x1; ++x) *p += _height;

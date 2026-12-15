@@ -22,7 +22,13 @@ extern BuddyCanvas* gfx;
 #endif
 
 // 吉祥物绘制区域。默认占满整块屏幕；宽屏/方屏开发板可以把
-// 该区域限制在屏幕中间，给顶部状态栏和底部信息区留出空间。
+// 该区域限制在屏幕中间或左侧，给顶部状态栏和右侧信息面板留出空间。
+#ifndef BUDDY_MASCOT_AREA_X
+#define BUDDY_MASCOT_AREA_X 0
+#endif
+#ifndef BUDDY_MASCOT_AREA_W
+#define BUDDY_MASCOT_AREA_W LCD_W_
+#endif
 #ifndef BUDDY_MASCOT_AREA_Y
 #define BUDDY_MASCOT_AREA_Y 0
 #endif
@@ -39,8 +45,8 @@ extern BuddyCanvas* gfx;
 #ifndef BUDDY_TEXT_REFERENCE_W
 #define BUDDY_TEXT_REFERENCE_W 172.0f
 #endif
-static float vpS = fminf(LCD_W_ / 15.0f, BUDDY_MASCOT_AREA_H / 10.0f);
-static float vpOX = 0.0f;
+static float vpS = fminf(BUDDY_MASCOT_AREA_W / 15.0f, BUDDY_MASCOT_AREA_H / 10.0f);
+static float vpOX = BUDDY_MASCOT_AREA_X;
 static float vpOY = BUDDY_MASCOT_AREA_Y + (BUDDY_MASCOT_AREA_H - 10.0f * vpS) / 2.0f;
 static float vpY0 = 6.0f;
 static float vpShiftX = 0.0f;
@@ -52,10 +58,10 @@ inline uint8_t buddyTextScale(uint8_t baseSize) {
 }
 
 inline void useViewport(float svgW, float svgH, float svgY0) {
-  float sxScale = LCD_W_ / svgW;
+  float sxScale = BUDDY_MASCOT_AREA_W / svgW;
   float syScale = BUDDY_MASCOT_AREA_H / svgH;
   vpS = fminf(sxScale, syScale);
-  vpOX = (LCD_W_ - svgW * vpS) / 2.0f;
+  vpOX = BUDDY_MASCOT_AREA_X + (BUDDY_MASCOT_AREA_W - svgW * vpS) / 2.0f;
   vpOY = BUDDY_MASCOT_AREA_Y + (BUDDY_MASCOT_AREA_H - svgH * vpS) / 2.0f;
   vpY0 = svgY0;
   vpShiftX = 0.0f;

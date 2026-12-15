@@ -96,8 +96,10 @@
 // particles and jump animations.  All info labels live in the bottom
 // 90 px, matching the C6 layout philosophy and keeping the top header
 // to just the device/agent name.
-#define BUDDY_MASCOT_AREA_Y 92
-#define BUDDY_MASCOT_AREA_H 256
+#define BUDDY_MASCOT_AREA_X 0
+#define BUDDY_MASCOT_AREA_Y 66
+#define BUDDY_MASCOT_AREA_W 274
+#define BUDDY_MASCOT_AREA_H 410
 
 #define BUDDY_DOT_W 12
 #define BUDDY_DOT_H 6
@@ -193,6 +195,7 @@ unsigned long lastImuPoll = 0;
 TouchDrvCST92xx touch;
 bool touchReady = false;
 bool settingsOpen = false;
+uint8_t settingsPage = 0;  // 0 = main settings, 1 = agent enable/disable list
 bool voiceRuntimeEnabled = true;
 uint8_t voiceRuntimeVolume = AUDIO_VOLUME;
 bool touchDown = false;
@@ -403,44 +406,109 @@ void buddyDrawTextAt(const char* text, int16_t cx, int16_t y, uint8_t size, uint
   gfx->print(text);
 }
 
-void buddyDrawSettingsScreen() {
+void buddyDrawButtonSized(int16_t x, int16_t y, int16_t w, int16_t h,
+                          const char* label, uint16_t fill, uint16_t textColor,
+                          uint8_t textSize) {
+  gfx->fillRoundRect(x, y, w, h, 16, fill);
+  gfx->setTextSize(textSize);
+  gfx->setTextColor(textColor);
+  int16_t tw = buddyTextWidth(label, textSize);
+  int16_t lh = buddyTextHeight(textSize);
+  gfx->setCursor(x + (w - tw) / 2, y + (h - lh) / 2 + 1);
+  gfx->print(label);
+}
+
+void buddyDrawAgentsScreen() {
   gfx->fillScreen(0x0000);
-  drawCenteredText("Settings", 24, 5, RGB565(235, 235, 245));
-  drawCenteredText("Swipe down to close", 84, 1, RGB565(100, 100, 118));
+  drawCenteredText("Agents", 2, 4, RGB565(235, 235, 245));
+  int enabledCount = 0;
+  for (uint8_t i = 0; i < NUM_SOURCE_IDS; ++i) {
+    if (isAgentEnabledById(i)) enabledCount++;
+  }
+  char sub[48];
+  snprintf(sub, sizeof(sub), "Tap to toggle - %d of %u enabled", enabledCount,
+           (unsigned)NUM_SOURCE_IDS);
+  drawCenteredText(sub, 42, 1, RGB565(100, 100, 118));
+
+  const int16_t gridTop = 76;
+  const int16_t rowPitch = 25;
+  for (uint8_t i = 0; i < NUM_SOURCE_IDS; ++i) {
+    uint8_t col = (i < 12) ? 0 : 1;
+    uint8_t row = (uint8_t)(i % 12);
+    int16_t x = 16 + col * 232;
+    int16_t y = gridTop + row * rowPitch;
+    bool on = isAgentEnabledById(i);
+    uint16_t boxCol = on ? RGB565(40, 175, 95) : RGB565(58, 60, 76);
+    gfx->fillRoundRect(x, y + 3, 18, 18, 5, boxCol);
+    if (on) {
+      gfx->drawLine(x + 4, y + 12, x + 8, y + 16, 0xFFFF, 2.0f);
+      gfx->drawLine(x + 8, y + 16, x + 14, y + 7, 0xFFFF, 2.0f);
+    }
+    gfx->setTextSize(1);
+    gfx->setTextColor(on ? RGB565(225, 228, 238) : RGB565(105, 108, 125));
+    gfx->setCursor(x + 26, y);
+    gfx->print(nameForSource(i));
+  }
+
+  buddyDrawButtonSized(24, 404, 200, 52, "All On", RGB565(52, 52, 68), 0xFFFF, 3);
+  buddyDrawButtonSized(256, 404, 200, 52, "Back", RGB565(52, 52, 68), 0xFFFF, 3);
+}
+
+void buddyDrawSettingsScreen() {
+  if (settingsPage == 1) {
+    buddyDrawAgentsScreen();
+    return;
+  }
+  gfx->fillScreen(0x0000);
+  drawCenteredText("Settings", 8, 5, RGB565(235, 235, 245));
+  drawCenteredText("Swipe down to close", 68, 1, RGB565(100, 100, 118));
 
   // Voice reminder toggle
   gfx->setTextSize(3);
   gfx->setTextColor(RGB565(205, 205, 215));
-  gfx->setCursor(28, 132);
+  gfx->setCursor(28, 112);
   gfx->print("Voice");
-  buddyDrawButton(300, 120, 152, 64, voiceRuntimeEnabled ? "ON" : "OFF",
+  buddyDrawButton(300, 100, 152, 56, voiceRuntimeEnabled ? "ON" : "OFF",
                   voiceRuntimeEnabled ? RGB565(40, 180, 95) : RGB565(78, 78, 92),
                   0xFFFF);
 
   // Volume row
   gfx->setTextSize(3);
   gfx->setTextColor(RGB565(205, 205, 215));
-  gfx->setCursor(28, 236);
+  gfx->setCursor(28, 184);
   gfx->print("Volume");
-  buddyDrawButton(190, 222, 80, 64, "-", RGB565(60, 60, 78), 0xFFFF);
+  buddyDrawButton(190, 172, 80, 56, "-", RGB565(60, 60, 78), 0xFFFF);
   char valueBuf[8];
   snprintf(valueBuf, sizeof(valueBuf), "%u", (unsigned)voiceRuntimeVolume);
-  buddyDrawTextAt(valueBuf, 315, 236, 3,
+  buddyDrawTextAt(valueBuf, 315, 184, 3,
                   voiceRuntimeEnabled ? 0xFFFF : RGB565(110, 110, 120));
-  buddyDrawButton(360, 222, 80, 64, "+", RGB565(60, 60, 78), 0xFFFF);
+  buddyDrawButton(360, 172, 80, 56, "+", RGB565(60, 60, 78), 0xFFFF);
 
   // Brightness row
   gfx->setTextSize(3);
   gfx->setTextColor(RGB565(205, 205, 215));
-  gfx->setCursor(28, 340);
+  gfx->setCursor(28, 256);
   gfx->print("Brightness");
-  buddyDrawButton(190, 326, 80, 64, "-", RGB565(60, 60, 78), 0xFFFF);
+  buddyDrawButton(190, 244, 80, 56, "-", RGB565(60, 60, 78), 0xFFFF);
   snprintf(valueBuf, sizeof(valueBuf), "%u%%", (unsigned)buddyBrightnessPercent);
-  buddyDrawTextAt(valueBuf, 315, 340, 3, 0xFFFF);
-  buddyDrawButton(360, 326, 80, 64, "+", RGB565(60, 60, 78), 0xFFFF);
+  buddyDrawTextAt(valueBuf, 315, 256, 3, 0xFFFF);
+  buddyDrawButton(360, 244, 80, 56, "+", RGB565(60, 60, 78), 0xFFFF);
+
+  // Agents row
+  gfx->setTextSize(3);
+  gfx->setTextColor(RGB565(205, 205, 215));
+  gfx->setCursor(28, 328);
+  gfx->print("Agents");
+  int enabledCount = 0;
+  for (uint8_t i = 0; i < NUM_SOURCE_IDS; ++i) {
+    if (isAgentEnabledById(i)) enabledCount++;
+  }
+  char agentBuf[16];
+  snprintf(agentBuf, sizeof(agentBuf), "%d / %u", enabledCount, (unsigned)NUM_SOURCE_IDS);
+  buddyDrawButton(190, 316, 250, 56, agentBuf, RGB565(60, 60, 78), 0xFFFF);
 
   // Close button
-  buddyDrawButton(160, 414, 160, 56, "Close", RGB565(52, 52, 68), 0xFFFF);
+  buddyDrawButton(160, 400, 160, 56, "Close", RGB565(52, 52, 68), 0xFFFF);
 }
 
 void buddyAdjustVolume(int delta) {
@@ -470,24 +538,79 @@ void buddyToggleVoice() {
   Serial.printf("[CFG] voice=%s\n", voiceRuntimeEnabled ? "on" : "off");
 }
 
+void buddyToggleAgent(uint8_t id) {
+  if (id >= NUM_SOURCE_IDS) return;
+  uint32_t next = buddyAgentMask ^ (1UL << id);
+  if ((next & 0xFFFFUL) == 0) {
+    Serial.println("[CFG] keep at least one mascot enabled");
+    return;
+  }
+  buddyAgentMask = next;
+  prefs.putULong("agents", buddyAgentMask);
+  buddyOnAgentMaskChanged();
+  Serial.printf("[CFG] agent %u (%s) = %s mask=0x%06lX\n",
+                (unsigned)id, nameForSource(id),
+                isAgentEnabledById(id) ? "on" : "off",
+                (unsigned long)buddyAgentMask);
+}
+
+void buddyEnableAllAgents() {
+  buddyAgentMask = AGENT_MASK_ALL_SOURCES;
+  prefs.putULong("agents", buddyAgentMask);
+  buddyOnAgentMaskChanged();
+  Serial.printf("[CFG] all agents enabled mask=0x%06lX\n", (unsigned long)buddyAgentMask);
+}
+
+void buddyCloseSettings() {
+  settingsOpen = false;
+  buddySettingsOpen = false;
+  settingsPage = 0;
+  Serial.println("[SETTINGS] closed");
+}
+
 void buddySettingsTap(int16_t x, int16_t y) {
-  Serial.printf("[SETTINGS] tap logical=(%d,%d)\n", x, y);
-  if (y >= 108 && y <= 198 && x >= 286) { buddyToggleVoice(); return; }
-  if (y >= 210 && y <= 302) {
+  Serial.printf("[SETTINGS] tap logical=(%d,%d) page=%u\n", x, y, settingsPage);
+  if (settingsPage == 1) {
+    if (y >= 394 && y <= 470) {
+      if (x >= 16 && x <= 232) { buddyEnableAllAgents(); return; }
+      if (x >= 248 && x <= 468) {
+        settingsPage = 0;
+        Serial.println("[SETTINGS] page=main");
+        return;
+      }
+    }
+    if (y >= 72 && y <= 376) {
+      for (uint8_t i = 0; i < NUM_SOURCE_IDS; ++i) {
+        uint8_t col = (i < 12) ? 0 : 1;
+        uint8_t row = (uint8_t)(i % 12);
+        int16_t rx = 16 + col * 232;
+        int16_t ry = 76 + row * 25;
+        if (x >= rx && x <= rx + 222 && y >= ry - 1 && y <= ry + 23) {
+          buddyToggleAgent(i);
+          return;
+        }
+      }
+    }
+    return;
+  }
+  if (y >= 96 && y <= 162 && x >= 286) { buddyToggleVoice(); return; }
+  if (y >= 166 && y <= 234) {
     if (x >= 178 && x <= 282) { buddyAdjustVolume(-10); return; }
     if (x >= 350 && x <= 456) { buddyAdjustVolume(+10); return; }
   }
-  if (y >= 312 && y <= 404) {
+  if (y >= 238 && y <= 306) {
     if (x >= 178 && x <= 282) { buddyAdjustBrightness(-10); return; }
     if (x >= 350 && x <= 456) { buddyAdjustBrightness(+10); return; }
   }
-  if (y >= 404 && y <= 480 && x >= 140 && x <= 340) {
-    settingsOpen = false;
-    buddySettingsOpen = false;
-    Serial.println("[SETTINGS] closed");
+  if (y >= 310 && y <= 386 && x >= 178) {
+    settingsPage = 1;
+    Serial.println("[SETTINGS] page=agents");
+    return;
+  }
+  if (y >= 392 && y <= 480 && x >= 140 && x <= 340) {
+    buddyCloseSettings();
   }
 }
-
 void buddyTouchPoll() {
   if (!touchReady) return;
   unsigned long now = millis();
@@ -517,6 +640,7 @@ void buddyTouchPoll() {
       if (dy > 70 && abs(dx) < 120 && dur < 1200) {
         settingsOpen = false;
         buddySettingsOpen = false;
+        settingsPage = 0;
         Serial.println("[SETTINGS] closed (swipe down)");
       } else if (abs(dx) < 30 && abs(dy) < 30 && dur < 800) {
         buddySettingsTap(touchStartX, touchStartY);
@@ -524,6 +648,7 @@ void buddyTouchPoll() {
     } else if (dy < -70 && abs(dx) < 140 && dur < 1200) {
       settingsOpen = true;
       buddySettingsOpen = true;
+      settingsPage = 0;
       Serial.println("[SETTINGS] opened (swipe up)");
     }
   }

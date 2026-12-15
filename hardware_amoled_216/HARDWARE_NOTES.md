@@ -126,8 +126,14 @@ canvas->flush();                             // 460800 字节经 QSPI 推给面�
 ### 4.3 帧率
 
 - 全屏 480×480 RGB565 每帧 460800 字节，QSPI 初始化为 **80 MHz**（实测稳定），但 CPU 还要做 FIFO 转换；面板 flush 实测约 49–50 ms/帧。
-- 目标 **15 FPS**（`BUDDY_FPS_ACTIVE`），高清渲染上板实测 **14.8–15.1 FPS**（渲染约 13–14 ms，其中脏区清屏约 8 ms、吉祥物约 3 ms、文字/信息约 1.5–2.5 ms）；Sleep/Onboard 10 FPS。
-- 全屏 `memset` 清屏在 PSRAM 上约 12.8 ms，会把帧时间推到 68 ms 以上掉到 ~14 FPS；因此 `BuddyHDCanvas` 用脏矩形清屏，把渲染压回 ~13–14 ms。
+- 目标 **15 FPS**（`BUDDY_FPS_ACTIVE`），仪表盘上板实测活动场景约 **14.3–15.0 FPS**（Agent 切换/数据变更帧偶有单帧波动）；Sleep/Onboard 10 FPS。
+- 全屏 `memset` 清屏在 PSRAM 上约 12.8 ms；仪表盘面板/文字每帧重绘也会让帧率掉到 ~12 FPS。最终方案：
+  - 吉祥物列画布裁剪到 `274×410`，每帧只清除并重绘这一列（约 112K 像素）；
+  - 顶部标题区与右侧面板按内容哈希缓存，只在当前轮播 Agent 的模型/状态/工具/工作区/统计/详情/最近工具/额度变化或每 5 秒切换 Agent 时重绘；
+  - 按 Agent 缓存槽位只在一次 BLE flush 的关键节点提交（quota 帧尾或下一条 agent 帧前），避免分段的富文本/模型帧造成多次半成品重绘；
+  - `fillSpan` 在旋转 0 下使用 32/64-bit 宽写提升 PSRAM 填充带宽；
+  - 模式切换、设置覆盖层关闭后强制全清并重绘面板。
+- 设置覆盖层打开时核心跳过底层场景渲染，只画 settings 覆盖层，保持响应速度。
 - Demo 自动轮播为 **5 秒/场景**（`AUTO_CYCLE_MS`，约 20 秒/只吉祥物）；短按 KEY3 可立即切下一只。若觉得慢/快，直接改这个宏。
 - AMOLED 在极低亮度（约 `< 20/255`）可能出现 PWM 调光闪烁；若遇到，调高 `BUDDY_IDLE_BRIGHT` / `BUDDY_SLEEP_BRIGHT`。
 - 调试/测帧率：在 sketch 顶部临时 `#define BUDDY_START_IN_DEMO 1`，可跳过二维码直接进 Demo；测完删除即可。
@@ -161,8 +167,10 @@ canvas->flush();                             // 460800 字节经 QSPI 推给面�
 - 触摸芯片 CST9220：I2C `0x5A`，`TP_INT=11`、`TP_RST=40`，使用 `SensorLib` 的 `TouchDrvCST92xx`（官方示例同样使用）。初始化：`setMaxCoordinates(480,480)`、`setSwapXY(true)`、`setMirrorXY(true,false)`，与画布旋转 0 的 UI 坐标一致。
 - 触摸坐标按当前画布旋转（`tftRotationForBuddyOrientation`，含重力旋转 + Mac 180°）映射回逻辑坐标：rot0 `(x,y)`、rot1 `(y,479-x)`、rot2 `(479-x,479-y)`、rot3 `(479-y,x)`；因此四方向旋转后仍可上滑/点击。
 - 每 20ms 轮询一次触摸；上滑判定：水平位移 <140px、向上 >70px、时长 <1.2s，打开 Settings 覆盖层。覆盖层由 `buddyDisplayPresent()` 在 flush 前绘制在画布上；`buddySettingsOpen` 会让核心保持 15 FPS 与活动亮度。
-- Settings 控件（逻辑坐标 480×480）：Voice 开关（右侧 ON/OFF）、Volume `−`/`+`（步进 10，范围 0–100）、Brightness `−`/`+`（步进 10，范围 10%–100%）、Close 按钮；点击 Close 或向下滑（>70px）关闭。
-- 持久化：`voice`（bool）、`vol`（uint8）、`bright`（uint8，由 `buddy_core.h` 的 NVS 防抖保存）；重启后自动恢复。调整亮度时设置 `nvsDirty=true`，核心会平滑过渡到新亮度。
+- Settings 主页控件（逻辑坐标 480×480）：Voice（按钮 `300,100,152×56`）、Volume `−`/`+`（`190/360,172,80×56`）、Brightness `−`/`+`（`190/360,244,80×56`）、Agents 入口（`190,316,250×56`，显示 `24 / 24` 等启用计数）、Close（`160,400,160×56`）；点击 Close 或向下滑关闭。
+- **Agents 配置页**（点 Agents 入口进入）：顶部 `Agents` 标题 + `Tap to toggle - N of 24 enabled`；中部 2 列 × 12 行共 24 个 Agent 复选框（源 id 0..23，名称来自 `nameForSource`，行坐标左列 `x=16`、右列 `x=248`，`y=76 + row*25`，点击整行约 222×24 区域切换）；启用为绿色圆角方块+白色对勾，禁用为深灰空框且文字变暗。底部 `All On`（`24,404,200×52`）一键全选，`Back`（`256,404,200×52`）返回主页；再次向下滑直接关闭整层设置。
+- 持久化：`voice`（bool）、`vol`（uint8）、`bright`（uint8，由 `buddy_core.h` 的 NVS 防抖保存）、`agents`（uint32 位掩码，默认 `0xFFFFFF` 全选）；重启后自动恢复。调整亮度时设置 `nvsDirty=true`，核心会平滑过渡到新亮度。
+- 代理过滤逻辑（`buddy_core.h`）：`buddyAgentMask`/`isAgentEnabledById`；`nextEnabledMascot`/`firstEnabledMascot` 用于 Demo 自动轮播（5s）与短按切下一只；`buddyOnAgentMaskChanged` 在设置切换后校正当前显示/轮播索引。BLE 收到禁用 sourceId 的 agent 帧时置 `bleSessionInfoSuppressed=true` 并丢弃该帧，随后同一会话的 0xFC/0xF9/0xFA/0xF8/0xF7/0xFB/0xF5/0xEE 帧也被抑制（0xFE/0xFD/0xF6/0xED 等全局帧继续处理）；若此前没有已显示的允许 Agent，回退为第一个启用的吉祥物空闲态。Settings 页禁止把 id 0–15 的吉祥物全部关掉。
 
 ### 4.7 高清字体与矢量渲染（`BUDDY_HD_UI`）
 
@@ -184,28 +192,48 @@ canvas->flush();                             // 460800 字节经 QSPI 推给面�
 - 吉祥物平滑化：公共宏 `BUDDY_HD_UI` 下，`mascot_common.h` 的 `fillRotatedRect` 改用 `fillConvexPolygon`、`drawBang` 改用高清字体 `!`；Buddy/OpenCode/Dex/Qoder/AntiGravity/WorkBuddy/Copilot 的像素切片或方块拼接造型在 HD 分支改为圆角矩形/圆形/云朵圆角组合/三档渐变三角形/圆角耳机壳+屏幕，C6 保留原实现。
 - 预览/迭代：字体与图标脚本仅重新生成资源时需要 Python 3 + Pillow；正常 `arduino-cli compile` 不需要 Python。字体来源 Nunito（SIL OFL 1.1，许可证见 `assets/fonts/OFL.txt`）。
 
+### 4.8 扩展 BLE 信息与 HD 仪表盘
+
+- **能力握手（向后兼容）**：固件在配对接受通知 `0xE0` 之前先发一条通知 `[0xE3, 0x01]`（`CAPABILITY_RICH_INFO`）。旧 Mac app 的 `BuddyUplinkEvent` 会忽略未知 opcode；新 Mac `ESP32BridgeManager` 记录 `firmwareCapabilities`，仅当 bit0 置位时才发送 `0xEE` / `0xED` 扩展帧，因此新 app 连接旧固件不会污染旧固件的 agent 帧解析。
+- **完整模型 / 活动详情 / 完整工作区（`0xEE` 分段文本帧）**：`[0xEE, fieldId, segIdx, segLen(≤16), bytes...]`，字段 0=model（最长 48B）、1=activity detail（64B）、2=workspace（40B）。Mac 端用 `BuddyDeviceText.asciiSafe` 折叠换行/非 ASCII、按 16B 分段发送；空值发送 `segIdx=0,len=0` 清除。固件为 HD 板单独维护 `bleModelFull` / `bleActivityDetail` / `bleWorkspaceFull`（带段序校验），旧 `0xF9`/`0xFC` 短帧只保留给 C6 布局使用。
+- **完整模型格式**：`esp32FullModelLabel` 使用 `ModelLabel.displayName` 并追加 ASCII 形式的 effort，例如 `deepseek-v4.1-flash`、`gemini-3-pro-preview (high)`、`Opus 5.5 1M (xhigh)`；旧 `shortModelName`（`gemini`/`flash`）只作为 `0xF9` 兼容帧和模型缺失时的回退。
+- **订阅额度帧（`0xED`）**：`[0xED, provider, count, (percent, resetMinHi, resetMinLo)×count, labelLen, label]`；provider 0=Claude 固定 3 槽（5H / 7D / 7D scoped，`label` 为 scoped 模型名如 Opus/Fable），provider 1=Codex 固定 2 槽（5H / 7D，`label` 为套餐名如 plus/pro）。`percent=0xFF` 表示不可用，`resetMinutes` 为距重置分钟数（0 表示未知/已重置）。Mac 端在每次 flush（心跳默认 5s）时发送两家快照；不可用发送哨兵，固件据此清除旧数据。额度依赖 Mac 端已有的 Claude Quota / Codex rate limits 数据源（设置开启后才有值）。
+- **Agent 活动详情**：Mac 端 activity 字段优先取 `toolDescription`，否则 `sessionTitle`；等待审批时取审批工具描述；等待回答时取问题 header（secret 问题使用占位符）。
+- **HD 仪表盘** (`buddy_dashboard.h`) + **Agent 轮播** (`buddy_core.h`)：
+  - 顶部：连接状态点（圆心 `28,21`）、当前轮播 Agent 名（x=46, y=4，size3 自动缩放）、状态胶囊（右边缘距屏右 46px、y=8，IDLE/THINKING/RUNNING/APPROVAL/QUESTION/DEMO）、完整模型行（x=46, y=30，size2 自动缩放/截断）。左右各缩进 46px 是为了避开 AMOLED 屏幕圆角，防止顶角文字显示不全；状态只在右上角胶囊显示，右侧面板不再重复 `THINKING` 等状态文字。
+  - **Agent 驱动轮播**：`hdAgentCarouselTick(now)` 每 `BUDDY_AGENT_CAROUSEL_MS`（5 秒）在启用的 sourceId 0..23 间切换；轮播到某 Agent 时左侧吉祥物（`spriteForSource` + 该 Agent 槽位状态场景）、顶部名称/模型、右侧活动/额度全部同步。BLE 收到 status 3/4（等待审批/回答）时立即 pin 到该 Agent；状态解除后恢复轮播。
+  - **按 Agent 缓存槽位**（`AgentSlotState agentSlots[NUM_SOURCE_IDS]`）：BLE 收到每个 sourceId 的快照（status/tool/model/workspace/activity/stats/history）保存在对应槽位；在 quota 帧尾或下一条 agent 帧前提交完整快照，避免分段富文本半边状态；`AGENT_SLOT_STALE_MS=60000` 未刷新视为空闲，显示 `No active session`。
+  - 右侧 `194×410` 面板：
+    - 当轮播到 Claude（source 0）且 Claude 额度有数据，或 Codex（source 1）且 Codex 额度有数据时：上方为紧凑活动区（TOOL/WORKSPACE/统计/分隔线/活动详情 2 行/最近工具 2–3 条），下方为对应 provider 的额度区（标题 + 5H/7D/7D 模型行、重置倒计时、百分比、进度条，Codex 右侧显示套餐大写名）。等待审批/回答时在活动区显示操作提示，额度区仍保留。
+    - 其他 Agent，或当前 Agent 对应 provider 无数据（如无 Claude 订阅）：不显示额度区，也不出现 `No quota data`；活动区占满高度（TOOL/WORKSPACE/统计/分隔线/DETAIL 最多 3 行/RECENT 最多 4 条）。
+  - 左侧吉祥物列 `274×410`（`x=0,y=66`），吉祥物按宽度/高度自适应居中；`BuddyHDCanvas::setClipRect` 将其限制在左侧列内。
+  - 面板/标题缓存按 FNV-1a 哈希比较字段内容；缓存不重绘时只清理/重绘吉祥物列；模式切换、设置层关闭、数据或轮播 Agent 变化时重绘对应区域。
+
 ---
 
 ## 5. UI 布局
 
-吉祥物画布固定为屏幕中部的 **480×256** 区域（`y = 92..348`），底部约 132 px 留给放大后的高清文字：
+AMOLED 主画面采用三区仪表盘：
 
 ```
 ┌──────────────────────────────┐  y=0
-│  状态点 / 设备名 · 模型         │  顶部约 0..60
-│        （动画余量）            │  60..92
-├──────────────────────────────┤  y=92
-│                              │
-│        吉祥物 480×256         │
-│                              │
-├──────────────────────────────┤  y=348
-│  工作区 / 统计 / 工具名         │  底部约 132 px
-│  时间线 / 操作提示 / 热力图      │
-└──────────────────────────────┘  y=480
+│ ● Agent 名            [状态]  │  顶部 0..66
+│ 完整模型名 (effort)            │
+├──────────────────┬───────────┤  y=66
+│                  │ ACTIVITY  │  整屏按启用的 Agent 轮播（5s）：
+│                  │ TOOL      │  左侧吉祥物 + 名称/模型 +
+│   吉祥物 274×410  │ WORKSPACE │  右侧活动详情同步切换
+│   （左侧裁剪列）    │ 统计       │
+│                  │ DETAIL    │  右侧面板 194×410
+│                  │ RECENT    │  仅当该 Agent 是 Claude/Codex
+│                  │ ──────────│  且有对应额度数据时，下方
+│                  │ CLAUDE/CODEX 额度区 │  显示该 provider 额度区
+└──────────────────┴───────────┘  y=476
 ```
 
-- 15×10、16×16、16×14 等不同视口会按 `480×256` 区域自动缩放；16×16 的精灵约 256×256，15×10 的精灵约 384×256。
-- 布局宏（`hardware_amoled_216.ino`）按 HD 字体行高排布：头部名称 size2（em21）y=10，无模型名称 size4（em32）y=4；底部工作区 size2 y=352、工具名 size3（em26）y=388（Alert 态 y=382）、统计 size2 y=382、时间线 size1（em18）y=412 步进 26 最多 2 行、操作提示 size2 y=416/446、热力图 y=472；配对/引导页已按新字号重新排布并留出底部边距。
+- 布局宏（`hardware_amoled_216.ino`）：`BUDDY_MASCOT_AREA_X=0, Y=66, W=274, H=410`；15×10、16×16、16×14 等视口在该列内自动缩放；吉祥物绘制通过 `setClipRect` 裁剪，跳跃/天线不会覆盖标题。
+- 配对页、Onboarding 页（QR scale=6）、Settings 覆盖层仍为全屏页面，沿用 HD 字体布局（标题 size6/5、按钮 size3、说明 size1/2）。
+- C6 仍沿用旧的 480/172 布局宏与原有文字/时间线/热力图位置，不受 AMOLED 仪表盘布局影响。
 - 引导页二维码 scale=6（198×198，白色静区用 `fillRectHard` 保持直角与精确边界），标题 size6（em54）y=6。
 - 吉祥物内部的 `z`、`?`、`!` 字符按当前视口比例动态缩放（`buddyTextScale()`），映射到高清字号；`!` 直接由高清字体绘制。
 - 工具图标为 24×24 4bpp alpha 矢量风格图标（`BUDDY_ICON_SCALE = 3` 对应 24px；图标数组固定 24×24）。
@@ -265,7 +293,11 @@ canvas->flush();                             // 460800 字节经 QSPI 推给面�
 - 重力旋转：QMI8658 四方向自动旋转实机验证通过（四个方向界面均保持正向）；平放/斜放不误触发。
 - 语音提醒：ES8311 + NS4150B 在 16 kHz I2S 下实测可播报“您有 Claude 待审批请求”；8 kHz 配置在本板无声（官方 16 kHz 示例正常），因此最终采用 16 kHz + 8 kHz 片段 2× 上采样；播放前 30ms PA 等待 + 96ms 预卷，避免开头“您”被吞。
 - 触摸/设置界面：CST9220 初始化成功；实测上滑打开 Settings，Volume 80→50、Brightness 80%→70%、Close 均生效并写入 NVS；重启后恢复 brightness=70%、volume=50。高清版 Settings 控件重新排版后（Voice 300,120,152×64；Volume/Brightness ± 190/360,222/326,80×64；Close 160,414,160×56）需再实机确认一次点击命中。
-- 高清渲染：主机端预览工具核对设置页/引导页/配对页/三个 Agent 场景及 16 只吉祥物三状态；上板后 `arduino-cli compile` AMOLED 1,410,143 字节（44%）、C6 880,694 字节（27%，未受影响）；启动日志 `TOUCH ready / IMU ready / ES8311 ready / Canvas buffer 460800 (PSRAM: yes)`；运行日志 OpenCode/AntiGravity 实时帧 `fps=14.8–15.1`，堆内存约 201,956 字节，无花屏/崩溃。
+- 高清渲染：主机端预览工具核对设置主页/Agents 页/引导页/配对页、圆角内缩顶栏、Agent 同步轮播页（Antigravity 无额度/Claude+Claude 额度/Codex+Codex 额度/Claude 无订阅无额度区/OpenCode 审批/空槽位/Demo）及 16 只吉祥物三状态；上板后 `arduino-cli compile` AMOLED 1,416,503 字节（45%）、C6 882,636 字节（28%，未受影响）；启动日志 `TOUCH ready / IMU ready / ES8311 ready / Canvas buffer 460800 (PSRAM: yes)`；活动场景实测 `fps≈14.3–15.0`，堆内存约 195,8xx 字节。
+- Mac 端模型错位修复：`BuddyDisplayContext` 新增 `session`（待审批/待回答取请求会话；idle 回退仅当 source 与默认吉祥物一致才保留会话），模型/统计/子代理/工具历史/富文本统一取自该会话；`AppStatePrimarySourceTests` 12 项（含 `testESP32ModelDoesNotBorrowDifferentIdleSession`）通过，`ESP32ProtocolTests` 48 项通过。
+- Agent 同步轮播实机：NVS 掩码 `agents=0x001402`（仅启用 Codex/OpenCode/AntiGravity）时串口日志依次出现 `[CAROUSEL] -> Codex (#1)`、`OpenCode (#10)`、`AntiGravity (#12)`，每 5 秒切换；等待审批时自动 pin 到 AntiGravity 显示提示；活动场景 `fps≈14.4–14.9`。
+- 端侧 Agent 过滤：Settings 新增 Agents 页（24 个复选框、All On/Back、NVS `agents` 默认全选），Demo 轮播跳过禁用 Agent，BLE 帧按 sourceId 过滤并抑制同会话元数据；设置/Agents 触控命中待实机点按确认。
+- 扩展信息联调：新版 Mac 端（`./build.sh` 产出的 `.build/release/CodeIsland.app`）连接后串口出现 `[BLE] Quota: provider=0 windows=3`、`provider=1 windows=2 label="plus"`；分段时间帧正确重组出完整模型 `deepseek-v4.1-flash`、工作区与活动详情（旧版 app 只发短名 `flash`/`gemini` 时保持兼容回退）；Swift `ESP32ProtocolTests` 48 项通过；仪表盘预览核对 Antigravity/OpenCode/Approval/Idle/Demo 场景。
 
 ### NimBLE 启动日志说明
 

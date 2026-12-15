@@ -329,4 +329,98 @@ final class ESP32ProtocolTests: XCTestCase {
     func testBuddyUplinkEventEmptyPayloadReturnsNil() {
         XCTAssertNil(BuddyUplinkEvent(payload: Data()))
     }
+
+    func testBuddyUplinkEventParsesCapabilities() {
+        XCTAssertEqual(
+            BuddyUplinkEvent(payload: Data([ESP32Protocol.capabilityNotifyMarker, ESP32Protocol.capabilityRichInfo])),
+            .capabilities(ESP32Protocol.capabilityRichInfo)
+        )
+        XCTAssertEqual(
+            BuddyUplinkEvent(payload: Data([ESP32Protocol.capabilityNotifyMarker])),
+            .capabilities(0)
+        )
+    }
+
+    // MARK: - Rich text frames
+
+    func testRichTextSegmentsSplitAtSixteenBytes() {
+        let text = "gemini-3-pro-preview (high)"
+        let payload = BuddyRichTextPayload(field: .model, text: text)
+        let segments = payload.encodeSegments()
+        XCTAssertEqual(segments.count, 2)
+        XCTAssertEqual(segments[0][0], ESP32Protocol.richTextFrameMarker)
+        XCTAssertEqual(segments[0][1], BuddyTextField.model.rawValue)
+        XCTAssertEqual(segments[0][2], 0)
+        XCTAssertEqual(segments[0][3], UInt8(ESP32Protocol.maxRichTextSegmentBytes))
+        XCTAssertEqual(segments[0].count, 4 + ESP32Protocol.maxRichTextSegmentBytes)
+        XCTAssertEqual(segments[1][2], 1)
+        XCTAssertEqual(segments[1][3], UInt8(text.utf8.count - ESP32Protocol.maxRichTextSegmentBytes))
+        let joined = segments.reduce(into: Data()) { $0.append($1.suffix(from: 4)) }
+        XCTAssertEqual(String(data: joined, encoding: .utf8), text)
+    }
+
+    func testRichTextEmptySendsClearFrame() {
+        let payload = BuddyRichTextPayload(field: .activity, text: "   \n  ")
+        XCTAssertEqual(Array(payload.encodeSegments()[0]), [ESP32Protocol.richTextFrameMarker, BuddyTextField.activity.rawValue, 0, 0])
+    }
+
+    func testRichTextSanitizesASCIIAndTruncates() {
+        let payload = BuddyRichTextPayload(field: .activity, text: "  Run\n测试  tests  ")
+        XCTAssertEqual(payload.text, "Run tests")
+        let long = String(repeating: "x", count: 100)
+        let truncated = BuddyRichTextPayload(field: .activity, text: long)
+        XCTAssertEqual(truncated.text.count, ESP32Protocol.maxRichActivityBytes)
+    }
+
+    // MARK: - Quota frames
+
+    func testQuotaWindowConvertsPercentAndResetMinutes() {
+        let now = Date(timeIntervalSince1970: 1000)
+        let window = BuddyQuotaWindow(percent: 42.4, resetsAt: now.addingTimeInterval(90), now: now)
+        XCTAssertEqual(window.percent, 42)
+        XCTAssertEqual(window.resetMinutes, 2)
+        XCTAssertEqual(BuddyQuotaWindow(percent: nil, resetsAt: now, now: now), .unavailable)
+        XCTAssertEqual(BuddyQuotaWindow(percent: 300, resetsAt: nil, now: now).percent, 254)
+        XCTAssertEqual(BuddyQuotaWindow(percent: 10, resetsAt: now.addingTimeInterval(-60), now: now).resetMinutes, 0)
+    }
+
+    func testQuotaPayloadEncoding() {
+        let payload = BuddyQuotaPayload(
+            provider: .codex,
+            windows: [
+                BuddyQuotaWindow(percent: 42, resetMinutes: 0x0130),
+                .unavailable,
+            ],
+            label: "Plus"
+        )
+        let data = payload.encode()
+        XCTAssertEqual(Array(data.prefix(9)), [ESP32Protocol.quotaFrameMarker, 1, 2, 42, 0x01, 0x30, 0xFF, 0x00, 0x00])
+        XCTAssertEqual(data[9], 4)
+        XCTAssertEqual(String(data: data.dropFirst(10), encoding: .utf8), "Plus")
+        XCTAssertLessThanOrEqual(data.count, 20)
+    }
+
+    func testQuotaFrameStaysWithinTwentyBytesWithThreeWindowsAndLabel() {
+        let payload = BuddyQuotaPayload(
+            provider: .claude,
+            windows: [
+                BuddyQuotaWindow(percent: 20, resetMinutes: 90),
+                BuddyQuotaWindow(percent: 55, resetMinutes: 6000),
+                BuddyQuotaWindow(percent: 80, resetMinutes: 7000),
+            ],
+            label: "Fable-Long"
+        )
+        let data = payload.encode()
+        XCTAssertEqual(data.count, 20)
+        XCTAssertEqual(data[1], 0)
+        XCTAssertEqual(data[2], 3)
+        XCTAssertEqual(data[12], 7)
+        XCTAssertEqual(String(data: data.dropFirst(13), encoding: .utf8), "Fable-L")
+    }
+
+    func testQuotaPayloadTruncatesWindowsPerProvider() {
+        let windows = (0..<3).map { BuddyQuotaWindow(percent: UInt8(10 + $0), resetMinutes: 10) }
+        XCTAssertEqual(BuddyQuotaPayload(provider: .claude, windows: windows).windows.count, 3)
+        XCTAssertEqual(BuddyQuotaPayload(provider: .codex, windows: windows).windows.count, 2)
+    }
 }
