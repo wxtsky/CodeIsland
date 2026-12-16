@@ -27,7 +27,8 @@ final class AttentionPolicyTests: XCTestCase {
         error: PushSessionError? = nil,
         subagentTurn: Bool = false,
         asking: Bool = false,
-        waitingOnBackgroundWork: Bool = false
+        waitingOnBackgroundWork: Bool = false,
+        isCodexCompactionRestart: Bool = false
     ) -> AttentionMoment {
         .hookEvent(HookEventFacts(
             rawEventName: rawEventName,
@@ -37,7 +38,8 @@ final class AttentionPolicyTests: XCTestCase {
             turnError: error,
             subagentTurn: subagentTurn,
             endedTurnAsking: asking,
-            waitingOnBackgroundWork: waitingOnBackgroundWork
+            waitingOnBackgroundWork: waitingOnBackgroundWork,
+            isCodexCompactionRestart: isCodexCompactionRestart
         ))
     }
 
@@ -69,6 +71,11 @@ final class AttentionPolicyTests: XCTestCase {
             rule: "a session start rings the start cue",
             moment: hook("SessionStart"),
             expected: AttentionIntents(sound: "SessionStart")
+        ),
+        IntentRow(
+            rule: "Codex continuing after compaction does not ring the start cue again",
+            moment: hook("SessionStart", isCodexCompactionRestart: true),
+            expected: AttentionIntents()
         ),
         IntentRow(
             rule: "a wire name is read as the island's own (Cursor's beforeSubmitPrompt)",

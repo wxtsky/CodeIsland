@@ -230,6 +230,32 @@ final class AttentionWiringTests: XCTestCase {
         }
     }
 
+    func testCodexCompactionContinuesTheSessionWithoutAnotherStartChime() throws {
+        let appState = AppState()
+        let id = "codex-compact"
+        func send(_ name: String, _ fields: [String: String] = [:]) throws {
+            var payload = fields
+            payload["hook_event_name"] = name
+            payload["session_id"] = id
+            payload["_source"] = "codex"
+            payload["cwd"] = "/tmp/proj"
+            appState.handleEvent(try hook(payload))
+        }
+
+        try send("SessionStart", ["source": "startup"])
+        try send("UserPromptSubmit", ["prompt": "Keep going"])
+        try send("PreCompact", ["trigger": "auto"])
+        XCTAssertEqual(appState.sessions[id]?.currentTool, "Compacting")
+        try send("PostCompact", ["trigger": "auto"])
+        try send("SessionStart", ["source": "compact", "model": "after-compact"])
+        XCTAssertEqual(appState.sessions[id]?.model, "after-compact")
+        XCTAssertEqual(played, ["8bit_start", "8bit_submit"])
+        XCTAssertNil(appState.justCompletedSessionId)
+
+        try send("Stop")
+        XCTAssertEqual(played, ["8bit_start", "8bit_submit", "8bit_complete"])
+    }
+
     /// Cline runs TaskStart and then UserPromptSubmit before every run: the
     /// turn chimes once, for the prompt.
     func testAClineTurnChimesOnce() throws {
