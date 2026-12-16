@@ -192,6 +192,9 @@ public enum AttentionPolicy {
         // Antigravity emits Stop with `fullyIdle: false` when ending a turn to
         // wait on a running background command — keep it quiet until done.
         guard !facts.waitingOnBackgroundWork else { return AttentionIntents() }
+        // Codex fires SessionStart again after compaction, even mid-turn.
+        // The card still takes the new context, but the session already rang.
+        guard !facts.isCodexCompactionRestart else { return AttentionIntents() }
 
         // A prompt the agent put to the user in its own terminal and only
         // reports (Kimi Code's PermissionRequest): the wait it opens rings
@@ -364,6 +367,8 @@ public struct HookEventFacts: Equatable, Sendable {
     /// The Stop hook only paused for background work (`fullyIdle: false` or
     /// truncation recovery), so the turn is still waiting rather than done.
     public var waitingOnBackgroundWork: Bool
+    /// Codex is continuing the same conversation from a compacted context.
+    public var isCodexCompactionRestart: Bool
 
     public init(
         rawEventName: String,
@@ -375,7 +380,8 @@ public struct HookEventFacts: Equatable, Sendable {
         subagentTurn: Bool = false,
         endedTurnAsking: Bool = false,
         askedElsewhere: Bool = false,
-        waitingOnBackgroundWork: Bool = false
+        waitingOnBackgroundWork: Bool = false,
+        isCodexCompactionRestart: Bool = false
     ) {
         self.rawEventName = rawEventName
         self.eventName = eventName ?? EventNormalizer.normalize(rawEventName)
@@ -387,6 +393,7 @@ public struct HookEventFacts: Equatable, Sendable {
         self.endedTurnAsking = endedTurnAsking
         self.askedElsewhere = askedElsewhere
         self.waitingOnBackgroundWork = waitingOnBackgroundWork
+        self.isCodexCompactionRestart = isCodexCompactionRestart
     }
 
     /// What the event says about itself, before the reducer has applied it.
@@ -395,7 +402,10 @@ public struct HookEventFacts: Equatable, Sendable {
             rawEventName: event.eventName,
             heldElsewhere: HermesHookPayload.isQuiet(event),
             turnError: PushEventClassifier.sessionError(eventName: event.eventName, raw: event.rawJSON),
-            askedElsewhere: DisplayOnlyWait.reportsPrompt(event)
+            askedElsewhere: DisplayOnlyWait.reportsPrompt(event),
+            isCodexCompactionRestart: event.eventName == "SessionStart"
+                && (event.rawJSON["_source"] as? String)?.lowercased() == "codex"
+                && (event.rawJSON["source"] as? String)?.lowercased() == "compact"
         )
     }
 }
