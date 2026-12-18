@@ -340,7 +340,7 @@ class HookServer {
               event.toolName != "AskUserQuestion" else {
             return false
         }
-        return CodexPermissionRules.shouldDeferToCodexAutoReview(for: event)
+        return CodexPermissionRules.shouldDeferPermissionToCodex(for: event)
     }
 
     private static let pluginMarkerBytes = Data("_via_plugin".utf8)

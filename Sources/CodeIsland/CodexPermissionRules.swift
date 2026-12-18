@@ -57,7 +57,7 @@ struct CodexPermissionRules {
         ) ?? primary
     }
 
-    static func shouldDeferToCodexAutoReview(for event: HookEvent, fileManager: FileManager = .default) -> Bool {
+    static func shouldDeferPermissionToCodex(for event: HookEvent, fileManager: FileManager = .default) -> Bool {
         guard isCodexEvent(event) else { return false }
 
         if let reviewer = eventReviewerValue(event.rawJSON) {
@@ -79,7 +79,22 @@ struct CodexPermissionRules {
         // config.toml or included in PermissionRequest. The matching rollout
         // turn_context records the effective reviewer, including an explicit
         // switch back to human review, so it takes precedence over config.
-        if let reviewer = transcriptReviewerValue(event.rawJSON) {
+        let context = matchingTurnContext(event.rawJSON)
+        // Full Access is enforced by T3 for both MCP namespaces. Defer the
+        // entire workflow (including follow-up reads) without issuing an allow.
+        // Keep credential requests on the interactive path.
+        if let context,
+           let target = mcpToolApprovalTarget(for: event),
+           target.serverID == "t3_code" || target.serverID == "t3_code_direct",
+           target.toolName != "request_secret",
+           (context["sandbox_policy"] as? [String: Any])?["type"] as? String == "danger-full-access",
+           let policy = context["approval_policy"] as? [String: Any],
+           let granular = policy["granular"] as? [String: Bool],
+           granular["mcp_elicitations"] == true,
+           granular["sandbox_approval"] == false, granular["rules"] == false {
+            return true
+        }
+        if let reviewer = context.flatMap(eventReviewerValue) {
             return isAutoReviewReviewer(reviewer)
         }
 
@@ -109,13 +124,21 @@ struct CodexPermissionRules {
         maxBytes: Int = 32 * 1024 * 1024,
         chunkBytes: Int = 256 * 1024
     ) -> String? {
+        matchingTurnContext(rawJSON, maxBytes: maxBytes, chunkBytes: chunkBytes).flatMap(eventReviewerValue)
+    }
+
+    private static func matchingTurnContext(
+        _ rawJSON: [String: Any],
+        maxBytes: Int = 32 * 1024 * 1024,
+        chunkBytes: Int = 256 * 1024
+    ) -> [String: Any]? {
         // A remote rollout path belongs to the SSH host, not this Mac.
         guard rawJSON["_remote_host_id"] == nil,
               let turnId = rawJSON["turn_id"] as? String, !turnId.isEmpty,
               let path = rawJSON["transcript_path"] as? String, !path.isEmpty,
               let payload = latestTurnContextPayload(atPath: path, maxBytes: maxBytes, chunkBytes: chunkBytes),
               payload["turn_id"] as? String == turnId else { return nil }
-        return eventReviewerValue(payload)
+        return payload
     }
 
     private static let turnContextMarker = Data(#""turn_context""#.utf8)

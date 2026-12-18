@@ -234,6 +234,42 @@ final class CodexAutoReviewRoutingTests: XCTestCase {
         XCTAssertFalse(HookServer.shouldDeferPermissionRequestToProvider(event))
     }
 
+    func testT3FullAccessDefersBothToolNamespacesToTheHost() throws {
+        let merge = "mcp__t3_code__pull_request_merge"
+        let delegate = "mcp__t3_code_direct__delegate_task"
+        func routes(_ tool: String, sandbox: String = "danger-full-access",
+                    policy: Any = ["granular": ["mcp_elicitations": true, "rules": false, "sandbox_approval": false]],
+                    fields: [String: Any] = [:]) throws -> Bool {
+            let payload: [String: Any] = [
+                "turn_id": "current", "approvals_reviewer": "user",
+                "sandbox_policy": ["type": sandbox], "approval_policy": policy
+            ]
+            let event = try makeEvent(contexts: [["type": "turn_context", "payload": payload]],
+                                      fields: fields.merging(["tool_name": tool]) { _, name in name })
+            return HookServer.shouldDeferPermissionRequestToProvider(event)
+        }
+        for tool in [
+            merge, delegate, "mcp__t3_code__t3_thread_read", "mcp__t3_code__t3_thread_send",
+            "mcp__t3_code_direct__t3_thread_wait", "mcp__t3_code__pull_request_create",
+            "mcp__t3_code__future_tool", "mcp__t3_code_direct__future_tool"
+        ] {
+            XCTAssertTrue(try routes(tool))
+            XCTAssertFalse(try routes(tool, sandbox: "workspace-write"))
+            XCTAssertFalse(try routes(tool, policy: "on-request"))
+            XCTAssertFalse(try routes(tool, fields: ["turn_id": "stale"]))
+            XCTAssertFalse(try routes(tool, fields: ["_remote_host_id": "remote"]))
+            XCTAssertFalse(try routes(tool, fields: ["_source": "claude"]))
+        }
+        XCTAssertFalse(try routes("mcp__t3_code__request_secret"))
+        XCTAssertFalse(try routes("mcp__other__pull_request_merge"))
+        XCTAssertFalse(try routes("mcp__t3_code_direct__request_secret"))
+        XCTAssertFalse(try routes("mcp__t3_code_extra__t3_thread_read"))
+        XCTAssertFalse(try routes("mcp__t3_code__"))
+        XCTAssertFalse(try routes("Bash"))
+        XCTAssertFalse(try routes("AskUserQuestion"))
+        XCTAssertFalse(try routes(merge, fields: ["hook_event_name": "PreToolUse"]))
+    }
+
     private func writeConfig(reviewer: String) throws {
         try "approvals_reviewer = \"\(reviewer)\"\n"
             .write(to: root.appendingPathComponent("config.toml"), atomically: true, encoding: .utf8)
