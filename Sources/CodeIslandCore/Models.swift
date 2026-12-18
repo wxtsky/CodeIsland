@@ -775,9 +775,16 @@ public struct HookEvent {
         self.toolInput = HookEvent.firstDictionary(in: json, keys: ["tool_input", "toolInput", "input", "arguments", "args", "params"])
             ?? HookEvent.firstDictionary(inNestedDictionary: json, containerKeys: ["tool", "payload", "data"], keys: ["input", "tool_input", "toolInput", "arguments", "args", "params"])
             ?? HookEvent.firstDictionary(inNestedDictionary: json, containerKeys: ["toolCall"], keys: ["args"])
-        self.agentId = HookEvent.agentIdMarksSubagent(source: json["_source"] as? String)
+        let agentId = HookEvent.agentIdMarksSubagent(source: json["_source"] as? String)
             ? json["agent_id"] as? String
             : nil
+        // A MiniMax task whose parent has no card: its hooks name the task
+        // both as the session and as the agent. It is the card, not a
+        // subagent of itself.
+        let isItsOwnSession = agentId != nil
+            && agentId == HookEvent.firstString(in: json, keys: ["session_id", "sessionId"])
+            && SessionSnapshot.normalizedSupportedSource(json["_source"] as? String) == "minimax"
+        self.agentId = isItsOwnSession ? nil : agentId
         self.rawJSON = json
     }
 

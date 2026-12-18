@@ -25,6 +25,9 @@ public struct SubsessionLink: Equatable, Sendable {
         case codexThread = "codex"
         /// Another agent firing this agent's hooks (`_via_plugin`, #123).
         case pluginProxy = "plugin"
+        /// A MiniMax Code background task: MiniMax files its start and end
+        /// under the parent, everything between under the child.
+        case minimaxTask = "minimax"
 
         /// The subagent row label for a folded child whose hook names no
         /// `agent_type`.
@@ -33,7 +36,7 @@ public struct SubsessionLink: Equatable, Sendable {
             case .declared: return "subagent"
             case .cursorTask: return "cursor-subagent"
             case .codexThread: return "default"
-            case .pluginProxy: return "subagent"
+            case .pluginProxy, .minimaxTask: return "subagent"
             }
         }
 
@@ -45,7 +48,7 @@ public struct SubsessionLink: Equatable, Sendable {
         public var isAnnouncedByEveryHook: Bool {
             switch self {
             case .declared, .pluginProxy: return true
-            case .cursorTask, .codexThread: return false
+            case .cursorTask, .codexThread, .minimaxTask: return false
             }
         }
 
