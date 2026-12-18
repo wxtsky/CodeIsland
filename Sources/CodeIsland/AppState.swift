@@ -568,6 +568,8 @@ final class AppState {
     var antigravityStepReadsInFlight: Set<String> = []
     @ObservationIgnored
     var antigravityBackgroundPausedSessions: Set<String> = []
+    @ObservationIgnored
+    private var minimaxTurnReadInFlight = false
     /// The reads of the agents' own stores made for a known card, run off
     /// the main actor (see `SessionStoreReaders`). Inert in a test process;
     /// tests install their own.
@@ -842,6 +844,7 @@ final class AppState {
         }
         settleCoworkCards()
         checkAntigravityOpenToolCalls()
+        settleEndedMinimaxTurns()
 
         // 2a. Bounded safety ceiling for Antigravity cards paused on Stop(fullyIdle: false):
         // if no follow-up hook arrives and the conversation DB is not confirming an active
@@ -976,6 +979,48 @@ final class AppState {
         prunePendingToolUses()
 
         refreshDerivedState()
+    }
+
+    /// Settle MiniMax Code cards, and the background tasks on them, whose
+    /// turn ended without a Stop hook (stopped, failed): the desktop app's
+    /// process outlives every turn, so nothing else would. Its turn store is
+    /// read off the main actor, and only what has stayed quiet since is
+    /// settled. A card waiting on the user is left alone.
+    func settleEndedMinimaxTurns(quietFor quiet: TimeInterval = 5) {
+        guard !minimaxTurnReadInFlight else { return }
+        func isCandidate(_ session: SessionSnapshot) -> Bool {
+            session.source == "minimax" && !session.isRemote
+                && (session.status == .running || session.status == .processing)
+                && -session.lastActivity.timeIntervalSinceNow >= quiet
+        }
+        let candidates = sessions.filter { isCandidate($0.value) }
+        guard !candidates.isEmpty else { return }
+        let ids = candidates.reduce(into: Set<String>()) { ids, card in
+            ids.insert(card.key)
+            ids.formUnion(card.value.subagents.keys)
+        }
+        minimaxTurnReadInFlight = true
+        let read = storeReaders.minimaxEndedSessions
+        Task.detached(priority: .utility) { [weak self] in
+            let ended = read(ids)
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                self.minimaxTurnReadInFlight = false
+                for (key, before) in candidates {
+                    guard let current = self.sessions[key], isCandidate(current),
+                          current.lastActivity == before.lastActivity else { continue }
+                    for agentId in current.subagents.keys where ended.contains(agentId) {
+                        self.sessions[key]?.subagents.removeValue(forKey: agentId)
+                        self.sessions[key]?.recordClosedSubagentId(agentId)
+                    }
+                    guard ended.contains(key), self.sessions[key]?.subagents.isEmpty == true else { continue }
+                    self.sessions[key]?.status = .idle
+                    self.sessions[key]?.currentTool = nil
+                    self.sessions[key]?.toolDescription = nil
+                }
+                self.refreshDerivedState()
+            }
+        }
     }
 
     /// Settle a native app's thinking card idle once its transcript shows

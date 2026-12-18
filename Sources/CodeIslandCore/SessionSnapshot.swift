@@ -1898,8 +1898,16 @@ private func applyHookEvent(
         // separately, discovery) is on the card, not in the child's hooks:
         // the rebuild keeps it unless the hook names a parent itself.
         let linkedParentId = sessions[sessionId]?.parentSessionId
+        // MiniMax compacts mid-turn while its background tasks keep working:
+        // their rows, and which have ended, outlive the rebuild.
+        let cardBeforeCompaction = (event.rawJSON["source"] as? String) == "compact"
+            && sessions[sessionId]?.source == "minimax" ? sessions[sessionId] : nil
         effects.append(.stopMonitor(sessionId: sessionId))
         sessions[sessionId] = SessionSnapshot(startTime: Date())
+        if let cardBeforeCompaction {
+            sessions[sessionId]?.subagents = cardBeforeCompaction.subagents
+            sessions[sessionId]?.restoreClosedSubagentIds(cardBeforeCompaction.closedSubagentIds)
+        }
         // Re-apply metadata from this event (common extraction above wrote to the old session)
         if let cwd = event.rawJSON["cwd"] as? String, !cwd.isEmpty { sessions[sessionId]?.cwd = cwd }
         if let model = hookReportedModel(event) {

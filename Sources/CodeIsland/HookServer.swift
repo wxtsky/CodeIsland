@@ -347,6 +347,7 @@ class HookServer {
     private static let declaredParentMarkerBytes = Data(DeclaredSubsession.parentKey.utf8)
     private static let sourceMarkerBytes = Data(#""_source""#.utf8)
     private static let codexMarkerBytes = Data("codex".utf8)
+    private static let minimaxMarkerBytes = Data("minimax".utf8)
     private static let cursorTranscriptMarkerBytes = Data("agent-transcripts".utf8)
     private static let cursorSourceExactBytes = Data(#""_source":"cursor""#.utf8)
     private static let cursorCliSourceExactBytes = Data(#""_source":"cursor-cli""#.utf8)
@@ -397,13 +398,14 @@ class HookServer {
     /// Sub-Sessions. Cheap byte probes first; avoid JSONSerialization on every
     /// PostToolUse.
     internal static func mayNeedSubsessionRouting(data: Data, mode: SubsessionMode) -> Bool {
-        // A child that names its parent (#378), a plugin proxy (#123) or a
-        // Codex thread: in every mode. Show separately keeps such a child on a
-        // quiet card of its own, and a child folded before Agent Sub-Sessions
-        // changed must still end where it started.
+        // A child that names its parent (#378), a plugin proxy (#123), a
+        // Codex thread or a MiniMax task: in every mode. Show separately keeps
+        // such a child on a quiet card of its own, and a child folded before
+        // Agent Sub-Sessions changed must still end where it started.
         if data.range(of: declaredParentMarkerBytes) != nil
             || data.range(of: pluginMarkerBytes) != nil
-            || (data.range(of: sourceMarkerBytes) != nil && data.range(of: codexMarkerBytes) != nil) {
+            || (data.range(of: sourceMarkerBytes) != nil
+                && (data.range(of: codexMarkerBytes) != nil || data.range(of: minimaxMarkerBytes) != nil)) {
             return true
         }
         // A Cursor Task whose transcript path names its chat, in every mode.

@@ -27,6 +27,8 @@ struct SessionStoreReaders: Sendable {
     var model: @Sendable (_ sessionId: String, _ session: SessionSnapshot) -> String?
     /// When a native app's card last finished a turn, by its transcript.
     var nativeAppFinishedTurn: @Sendable (_ sessionId: String, _ session: SessionSnapshot) -> Date?
+    /// Which of these MiniMax Code sessions have no turn running.
+    var minimaxEndedSessions: @Sendable (_ sessionIds: Set<String>) -> Set<String>
     /// Whether Cursor's settings turn YOLO mode on.
     var cursorYoloMode: @Sendable () -> Bool
     /// The status of some steps of a Google Antigravity conversation, by its
@@ -44,6 +46,7 @@ struct SessionStoreReaders: Sendable {
         },
         model: { SessionDiscovery.readModelForSession(sessionId: $0, session: $1) },
         nativeAppFinishedTurn: { SessionDiscovery.nativeAppFinishedTurnTimestamp(sessionId: $0, session: $1) },
+        minimaxEndedSessions: { MinimaxTurnStore.endedSessions(among: $0) },
         cursorYoloMode: { CursorDiscovery.detectCursorYoloMode() },
         antigravitySteps: { AntigravityStepReader.read(databasePath: $0, steps: $1) },
         antigravityStoreStamp: { AntigravityStepReader.stamp(databasePath: $0) }
@@ -55,6 +58,7 @@ struct SessionStoreReaders: Sendable {
         title: { _ in nil },
         model: { _, _ in nil },
         nativeAppFinishedTurn: { _, _ in nil },
+        minimaxEndedSessions: { _ in [] },
         cursorYoloMode: { false },
         antigravitySteps: { _, _ in nil },
         antigravityStoreStamp: { _ in nil }
