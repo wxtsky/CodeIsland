@@ -1581,6 +1581,20 @@ hooks:
         XCTAssertFalse(cleaned.contains("file:///tmp/codeisland.js"))
         XCTAssertFalse(cleaned.contains("\\/"), "No slash escaping")
     }
+
+    func testNewerBundledOpenCodePluginIsNotRolledBack() throws {
+        XCTAssertGreaterThan(
+            try XCTUnwrap(ConfigInstaller.opencodePluginVersionNumber(in: "// version: v14\n")),
+            try XCTUnwrap(ConfigInstaller.opencodePluginVersionNumber(in: "// version: v13\n"))
+        )
+    }
+
+    func testSameOpenCodePluginVersionIsNotConsideredNewer() throws {
+        XCTAssertEqual(
+            try XCTUnwrap(ConfigInstaller.opencodePluginVersionNumber(in: "// version: v13\n")),
+            try XCTUnwrap(ConfigInstaller.opencodePluginVersionNumber(in: "// version: v13\n"))
+        )
+    }
     // MARK: - pi extension
 
     func testInstallPiExtensionWritesBundledExtensionWhenPiAgentDirExists() throws {

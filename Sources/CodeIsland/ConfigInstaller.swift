@@ -4388,10 +4388,19 @@ struct ConfigInstaller {
         let oldPlugin = opencodePluginDir + "/vibe-island.js"
         if fm.fileExists(atPath: oldPlugin) { try? fm.removeItem(atPath: oldPlugin) }
 
-        // Write plugin JS
+        // Write plugin JS. An installed plugin may be newer than this app when
+        // the app was downgraded or its release lags behind main. Preserve a
+        // newer CodeIsland plugin so startup repair cannot roll it back.
         guard let source = opencodePluginSource() else { return false }
         try? fm.createDirectory(atPath: opencodePluginDir, withIntermediateDirectories: true)
-        guard fm.createFile(atPath: opencodePluginPath, contents: Data(source.utf8)) else { return false }
+        if !isNewerOpencodePluginInstalled(fm: fm) {
+            if fm.fileExists(atPath: opencodePluginPath) {
+                try? fm.removeItem(atPath: opencodePluginPath)
+            }
+            guard fm.createFile(atPath: opencodePluginPath, contents: Data(source.utf8)) else {
+                return false
+            }
+        }
 
         // Pick the registration target. Order: .jsonc (OpenCode-recommended)
         // when present, else .json. We never create .json when the user
@@ -4461,6 +4470,22 @@ struct ConfigInstaller {
     /// Current OpenCode plugin version — bump when codeisland-opencode.js changes
     /// (the MiMo Code copy is the same file, so it follows this too).
     private static let opencodePluginVersion = "v13"
+
+    private static func isNewerOpencodePluginInstalled(fm: FileManager) -> Bool {
+        guard let data = fm.contents(atPath: opencodePluginPath),
+              let source = String(data: data, encoding: .utf8),
+              let installed = opencodePluginVersionNumber(in: source),
+              let bundled = opencodePluginVersionNumber(in: "// version: \(opencodePluginVersion)")
+        else { return false }
+        return installed > bundled
+    }
+
+    static func opencodePluginVersionNumber(in source: String) -> Int? {
+        let pattern = #"// version: v(\d+)"#
+        guard let match = source.range(of: pattern, options: .regularExpression) else { return nil }
+        let version = source[match].dropFirst("// version: v".count)
+        return Int(version)
+    }
 
     private static func isOpencodePluginInstalled(fm: FileManager) -> Bool {
         guard fm.fileExists(atPath: opencodePluginPath) else { return false }
