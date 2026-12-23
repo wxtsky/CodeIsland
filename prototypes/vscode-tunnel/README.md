@@ -65,7 +65,7 @@ extensions.
 | Relay, real remote hook, stand-in island | 9 tests pass (macOS; Linux container, Node 22) |
 | Both packages in VS Code 1.151, one local window | Approval round trip worked |
 | Running CodeIsland holds a relayed approval, drops it when the hook is killed | Yes (connection level; card not checked by eye) |
-| Real tunnel, Linux remote: test approval | Card showed on the island; clicking it raised the VS Code window; Allow reached VS Code (also after the fix below) |
+| Real tunnel, Linux remote: test approval | Card showed on the island; clicking it raised the VS Code window; Allow and Deny reached VS Code (also after the fix below) |
 | Reload leaving the old remote half running | It kept the socket and lost events. Fixed: the newest window takes it |
 | Cancel, hours-long wait, dropped network over a real tunnel | Not yet tried |
 | A real agent's approval over a real tunnel | Not yet checked |
