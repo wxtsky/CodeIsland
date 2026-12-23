@@ -69,5 +69,5 @@ extensions.
 | Reload leaving the old remote half running | It kept the socket and lost events. Fixed: the newest window takes it |
 | Waiting hook killed, over a real tunnel | The relay noticed and the Mac closed the request |
 | Hours-long wait, dropped network over a real tunnel | Not yet tried |
-| A real agent's approval over a real tunnel | Not yet checked |
+| A real Claude Code approval over a real tunnel | Card showed; Allow on the island answered it |
 | Dev container | Not yet tried |
