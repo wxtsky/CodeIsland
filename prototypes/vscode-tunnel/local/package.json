@@ -1,0 +1,26 @@
+{
+  "name": "codeisland-spike-local",
+  "displayName": "CodeIsland Spike (local)",
+  "description": "Throwaway prototype: passes relayed hooks to CodeIsland on this Mac.",
+  "version": "0.0.5",
+  "publisher": "codeisland-spike",
+  "private": true,
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "extensionKind": [
+    "ui"
+  ],
+  "main": "./extension.js",
+  "activationEvents": [
+    "onStartupFinished",
+    "onCommand:codeislandSpike.local.hello",
+    "onCommand:codeislandSpike.local.hook",
+    "onCommand:codeislandSpike.local.cancel"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": true
+    }
+  }
+}

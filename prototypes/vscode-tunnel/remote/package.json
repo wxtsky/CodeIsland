@@ -1,0 +1,51 @@
+{
+  "name": "codeisland-spike-remote",
+  "displayName": "CodeIsland Spike (remote)",
+  "description": "Throwaway prototype: relays agent hooks over a VS Code tunnel.",
+  "version": "0.0.4",
+  "publisher": "codeisland-spike",
+  "private": true,
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "extensionKind": [
+    "workspace"
+  ],
+  "main": "./extension.js",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "codeislandSpike.testApproval",
+        "title": "CodeIsland Spike: Send Test Approval"
+      },
+      {
+        "command": "codeislandSpike.installHooks",
+        "title": "CodeIsland Spike: Install Claude Hooks"
+      },
+      {
+        "command": "codeislandSpike.uninstallHooks",
+        "title": "CodeIsland Spike: Remove Claude Hooks"
+      },
+      {
+        "command": "codeislandSpike.remote.ping",
+        "title": "CodeIsland Spike: Ping"
+      }
+    ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "codeislandSpike.remote.ping",
+          "when": "false"
+        }
+      ]
+    }
+  },
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": true
+    }
+  }
+}
