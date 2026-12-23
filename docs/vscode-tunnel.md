@@ -141,6 +141,11 @@ The prototype's tests show the same on Linux (Node 22, in a container).
   jump: the window whose title holds the session's folder name.
 - Do not add one machine both as an SSH host and as a VS Code host: they share
   the socket path, and the SSH connect removes whatever is there.
+- A session that ends while its window is reloading or disconnected never sends
+  `SessionEnd` to the Mac, and CodeIsland cannot check a process on another
+  machine. It stays on the island, idle, until session cleanup removes it. The
+  `vscode` host kind should drop a machine's sessions when its window
+  disconnects and restore the live ones on reconnect. The prototype does neither.
 
 ## Security
 
