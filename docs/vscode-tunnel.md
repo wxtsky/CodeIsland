@@ -128,7 +128,7 @@ hook must then strip the reply before printing it: in `_send_event`,
 `codeisland-remote-hook.py`, and bump its version. A reply of only spaces must
 count as no reply.
 
-To confirm on Linux before relying on it.
+The prototype's tests show the same on Linux (Node 22, in a container).
 
 ## Limits
 
