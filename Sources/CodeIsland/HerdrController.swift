@@ -67,6 +67,19 @@ enum HerdrController {
         return nil
     }
 
+    /// A remote session's terminal as this Mac's Herdr desktop shows it. Runs
+    /// the local `herdr-app` only, on an address limited to that host's own
+    /// terminals; nothing else the remote hook sent is used.
+    static func remoteIdentity(from session: SessionSnapshot) -> HerdrRoutingIdentity? {
+        guard let address = session.remoteHerdrAddress else { return nil }
+        return HerdrRoutingIdentity(desktopTerminalId: address, socketPath: "")
+    }
+
+    /// No socket for a remote terminal: `herdr-app` talks to its own window.
+    private static func desktopEnvironment(_ identity: HerdrRoutingIdentity) -> [String: String] {
+        identity.socketPath.isEmpty ? [:] : ["HC_TERMINAL_SOCKET": identity.socketPath]
+    }
+
     static func shouldRoute(_ session: SessionSnapshot) -> Bool {
         !session.isRemote
             && session.hostHarness == nil
@@ -93,7 +106,7 @@ enum HerdrController {
             guard let data = runner(
                 executable,
                 ["do", "agent.focus", "--terminal", identity.paneId],
-                ["HC_TERMINAL_SOCKET": identity.socketPath],
+                desktopEnvironment(identity),
                 2
             ) else { return false }
             return !responseHasError(data)
@@ -124,7 +137,7 @@ enum HerdrController {
             guard let data = runner(
                 executable,
                 ["status"],
-                ["HC_TERMINAL_SOCKET": identity.socketPath],
+                desktopEnvironment(identity),
                 1
             ) else { return false }
             return parseDesktopFocusedTerminalId(from: data) == identity.paneId
@@ -231,7 +244,8 @@ enum HerdrController {
                 return id
             }
         }
-        return nil
+        // `herdr-app status` itself: `"agent": "t2z"`, the terminal shown.
+        return nonEmpty(root["agent"])
     }
 
     private static func productionRunner(

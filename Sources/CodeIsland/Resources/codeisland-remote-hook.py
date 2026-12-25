@@ -9,13 +9,14 @@
 import hashlib
 import json
 import os
+import re
 import socket
 import stat
 import struct
 import subprocess
 import sys
 
-VERSION = "0.4.5"
+VERSION = "0.4.6"
 # The `_edge` facts version (HookEdgeFacts.version on the island).
 EDGE_FACTS_VERSION = 1
 # Per-user socket path (#193): CodeIsland injects CODEISLAND_SOCKET_PATH via the hook
@@ -792,7 +793,8 @@ def main():
     payload = dict(data)
 
     # What only this host can read: the agent's transcript, Hermes's store.
-    if SOURCE == "claude":
+    # Not on a tool step: it reads the whole transcript, on every tool call.
+    if SOURCE == "claude" and event_name not in _TOOL_STEP_EVENTS:
         _merge_extras(payload, _scan_claude_jsonl(session_id, cwd), event_name)
 
     if SOURCE == "qoder":
@@ -817,6 +819,11 @@ def main():
             payload["_hermes_store"] = store
 
     _for_islands_without_facts(payload)
+    # The Herdr terminal this agent runs in: the island's Mac may show it.
+    payload.pop("_hc_terminal_id", None)
+    terminal_id = os.environ.get("HC_TERMINAL_ID", "").strip()
+    if re.match(r"t[0-9a-z]{1,12}\Z", terminal_id):
+        payload["_hc_terminal_id"] = terminal_id
     waits = _waits_for_answer(data)
     payload["_edge"] = _edge_facts(raw, data, waits)
     # Whether Codex reviews this request itself: what its rollout here says

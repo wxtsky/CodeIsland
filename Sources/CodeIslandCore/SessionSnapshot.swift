@@ -267,6 +267,10 @@ public struct SessionSnapshot: Equatable, Sendable {
     public var aiworkClientType: String?
     public var remoteHostId: String?
     public var remoteHostName: String?
+    /// Herdr terminal id (`HC_TERMINAL_ID`) on the remote host, when that host
+    /// is a machine of this Mac's Herdr. Only ever used to ask Herdr to show
+    /// that host's own terminal (`remoteHerdrAddress`).
+    public var remoteHerdrTerminalId: String?
     /// Tools the user chose "Always allow … this session" for on a card whose
     /// agent keeps no rule for it — a remote Codex, whose rules live on its
     /// own host; a running Codex, which reads the rules and config.toml it
@@ -1190,6 +1194,23 @@ public struct SessionSnapshot: Equatable, Sendable {
             return false
         }
         return true
+    }
+
+    /// Herdr's own terminal ids: `t` and a short base-36 number.
+    static func isHerdrTerminalId(_ id: String) -> Bool {
+        id.range(of: #"\At[0-9a-z]{1,12}\z"#, options: .regularExpression) != nil
+    }
+
+    /// The address Herdr desktop on this Mac gives a remote session's terminal,
+    /// `<machine>/<terminal>`. Needs the host to have the same name in
+    /// CodeIsland and in Herdr. Built from checked parts only: the terminal id
+    /// comes from the remote host and ends up as an argument.
+    public var remoteHerdrAddress: String? {
+        guard isRemote, let id = remoteHerdrTerminalId, Self.isHerdrTerminalId(id),
+              let host = remoteHostName?.trimmingCharacters(in: .whitespacesAndNewlines),
+              host.range(of: #"\A[A-Za-z0-9][A-Za-z0-9._-]{0,63}\z"#, options: .regularExpression) != nil
+        else { return nil }
+        return "\(host)/\(id)"
     }
 
     /// Whether this session can route through either legacy Herdr TUI or Herdr desktop.
@@ -2320,7 +2341,8 @@ public func fillMissingParentMetadataFromSubagentEvent(
 /// pane's env). `fillingOnly` keeps what the card already has — a subagent's
 /// hook only fills gaps on its parent's card.
 ///
-/// A remote hook's are never recorded: its pane belongs to the Herdr on its
+/// A remote hook's are never recorded, but for the terminal id a click may
+/// ask this Mac's Herdr to show (`remoteHerdrTerminalId`): its pane belongs to the Herdr on its
 /// own host, and the binary path it names would be run on this Mac
 /// (HerdrController).
 private func applyHerdrRoute(
@@ -2329,7 +2351,14 @@ private func applyHerdrRoute(
     event: HookEvent,
     fillingOnly: Bool = false
 ) {
-    guard SubsessionRouter.remoteHostId(in: event.rawJSON) == nil else { return }
+    guard SubsessionRouter.remoteHostId(in: event.rawJSON) == nil else {
+        if let id = event.rawJSON["_hc_terminal_id"] as? String,
+           SessionSnapshot.isHerdrTerminalId(id),
+           !fillingOnly || sessions[sessionId]?.remoteHerdrTerminalId == nil {
+            sessions[sessionId]?.remoteHerdrTerminalId = id
+        }
+        return
+    }
     if let pane = event.rawJSON["_herdr_pane_id"] as? String, !pane.isEmpty,
        !fillingOnly || sessions[sessionId]?.herdrPaneId == nil {
         sessions[sessionId]?.herdrPaneId = pane

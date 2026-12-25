@@ -419,11 +419,12 @@ extension SessionSnapshot {
         hostHarness?.label
     }
 
-    /// Whether click-to-jump has a real target. Remote sessions and
+    /// Whether click-to-jump has a real target. Remote sessions outside a
+    /// Herdr terminal this Mac can address (`remoteHerdrAddress`) and
     /// harness-hosted sessions whose harness URL is unknown hide the
     /// affordance instead of offering a dead or misleading click.
     public var canJumpFromNotch: Bool {
-        if isRemote { return false }
+        if isRemote { return remoteHerdrAddress != nil }
         if let hostHarness { return hostHarness.canJump }
         return true
     }
