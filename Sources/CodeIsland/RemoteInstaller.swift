@@ -65,7 +65,7 @@ struct RemoteSSH: Sendable {
 }
 
 enum RemoteInstaller {
-    private static let remoteHookVersion = "0.4.5"
+    private static let remoteHookVersion = "0.4.6"
     private static let remoteOpencodePluginVersion = "v9"
     private static let log = Logger(subsystem: "com.codeisland", category: "RemoteInstaller")
 
@@ -958,6 +958,11 @@ def install_claude():
     append_our_hooks(hooks, "SessionStart", without_matcher)
     append_our_hooks(hooks, "SessionEnd", without_matcher)
     append_our_hooks(hooks, "PreCompact", precompact)
+    # Every tool step, so that a task already running when the island connects
+    # shows up. Short timeout: these must never hold the agent up.
+    tool_step = [{"matcher": "*", "hooks": [{"type": "command", "command": cmd, "timeout": 5}]}]
+    append_our_hooks(hooks, "PreToolUse", tool_step)
+    append_our_hooks(hooks, "PostToolUse", tool_step)
     data["hooks"] = hooks
     write_json(settings_path, data)
     if configured_root is None:

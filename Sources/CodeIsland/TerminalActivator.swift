@@ -212,7 +212,10 @@ struct TerminalActivator {
         sessionId: String? = nil,
         allowHerdr: Bool = true
     ) {
-        guard !session.isRemote else { return }
+        if session.isRemote {
+            activateRemoteHerdr(session: session, sessionId: sessionId)
+            return
+        }
         // Every caller is a user action (click, shortcut, Buddy button): the
         // user is now dealing with this session, so its follow-ups stop.
         if let sessionId {
@@ -1612,6 +1615,24 @@ struct TerminalActivator {
         end tell
         """
         runAppleScript(script)
+    }
+
+    /// A remote session running in a terminal this Mac's Herdr shows. The only
+    /// jump there is for a remote session: when Herdr can't show it, nothing
+    /// else here is raised.
+    private static func activateRemoteHerdr(session: SessionSnapshot, sessionId: String?) {
+        guard let identity = HerdrController.remoteIdentity(from: session) else { return }
+        if let sessionId {
+            NotificationCenter.default.post(
+                name: .codeIslandDidJumpToSession, object: nil, userInfo: ["sessionId": sessionId]
+            )
+        }
+        DispatchQueue.global(qos: .userInitiated).async {
+            guard HerdrController.focus(identity) else { return }
+            DispatchQueue.main.async {
+                raiseAppWithoutQuickTerminal(bundleId: HerdrController.desktopBundleId)
+            }
+        }
     }
 
     private static func activateHerdrIfAvailable(
