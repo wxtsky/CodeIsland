@@ -37,7 +37,7 @@ struct MascotTimeline<Content: View>: View {
     var body: some View {
         // Animation speed "Off" holds the mascot still: a clock would only
         // redraw the same frame.
-        if animationsActive && speed > 0 {
+        if animationsActive && speed > 0 && staticTimeOverride == nil {
             #if os(macOS)
             // Not TimelineView: see FrameClock.
             FrameClock(interval: max(interval, Self.minInterval)) { now in
@@ -112,9 +112,9 @@ private struct MascotStaticTimeKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
-    /// When set (and animations are gated off), MascotTimeline renders its
-    /// single static frame at this timeline instant instead of `staticTime`.
-    /// Used by the offscreen contact-sheet harness to inspect specific frames.
+    /// When set, MascotTimeline renders a single static frame at this timeline
+    /// instant. Used by the collapsed bar's MascotSprite, a frame at a time,
+    /// and by the offscreen contact-sheet harness to inspect specific frames.
     var mascotStaticTime: Double? {
         get { self[MascotStaticTimeKey.self] }
         set { self[MascotStaticTimeKey.self] = newValue }

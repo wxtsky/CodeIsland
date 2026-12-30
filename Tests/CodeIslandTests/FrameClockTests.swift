@@ -126,16 +126,38 @@ final class FrameClockTests: XCTestCase {
                     state.sessions["preview-working"]?.currentTool = "Bash"
                 }
                 let rate = layoutRate(of: host)
-                XCTAssertLessThanOrEqual(rate, Self.clockRateCeiling, "\(name): the island lays out on every display frame")
-                XCTAssertGreaterThanOrEqual(rate, 5, "\(name): nothing on the island moves")
+                if open {
+                    XCTAssertLessThanOrEqual(rate, Self.clockRateCeiling, "\(name): the island lays out on every display frame")
+                    XCTAssertGreaterThanOrEqual(rate, 5, "\(name): nothing on the island moves")
+                } else {
+                    // Closed, the mascot moves in a layer of its own.
+                    XCTAssertEqual(layoutRate(of: host), 0, "\(name): the mascot lays the island out")
+                    XCTAssertGreaterThanOrEqual(spriteFrames(in: host), 4, "\(name): the mascot stopped moving")
+                }
                 uninstall(host)
             }
         }
     }
 
-    func testAWaitingBadgeOnTheCollapsedBarMovesOnTheClock() {
-        // An approval waiting behind the collapsed bar: its badge pulses with
-        // the mascots, and holds still with them.
+    /// Different pictures the collapsed bar's mascot shows over about a second.
+    private func spriteFrames(in host: NSView) -> Int {
+        func sprite(_ view: NSView) -> MascotSpriteView? {
+            (view as? MascotSpriteView) ?? view.subviews.lazy.compactMap(sprite).first
+        }
+        guard let layer = sprite(host)?.layer else { return 0 }
+        var frames = Set<Data>()
+        for _ in 0..<12 {
+            settle(host, seconds: 0.08)
+            guard let image = layer.contents, CFGetTypeID(image as CFTypeRef) == CGImage.typeID,
+                  let bytes = (image as! CGImage).dataProvider?.data else { continue }
+            frames.insert(bytes as Data)
+        }
+        return frames.count
+    }
+
+    func testAWaitingIslandMovesOnlyItsMascotWhileCollapsed() {
+        // An approval waiting behind the collapsed bar: the mascot moves, its
+        // badge holds still, and nothing lays the island out.
         for animating in [true, false] {
             MascotAnimationGate.shared.setPanelVisible(animating)
             let state = AppState()
@@ -146,11 +168,11 @@ final class FrameClockTests: XCTestCase {
             let host = install(panel(state, hasNotch: true), size: CGSize(width: 620, height: 510))
             let rate = layoutRate(of: host)
             if animating {
-                XCTAssertLessThanOrEqual(rate, Self.clockRateCeiling, "the badge pulses on every display frame")
-                XCTAssertGreaterThanOrEqual(rate, 5, "nothing on the bar moves")
+                XCTAssertGreaterThanOrEqual(spriteFrames(in: host), 4, "nothing on the bar moves")
             } else {
-                XCTAssertEqual(rate, 0, "the badge keeps pulsing while the island holds still")
+                XCTAssertEqual(spriteFrames(in: host), 1, "the mascot keeps moving while the island holds still")
             }
+            XCTAssertEqual(rate, 0, "the collapsed bar lays the island out")
             uninstall(host)
         }
         MascotAnimationGate.shared.setPanelVisible(true)
