@@ -135,6 +135,29 @@ final class ClaudeUsageScannerTests: XCTestCase {
         XCTAssertEqual(snap.last5h.messageCount, 1)
     }
 
+    func testALineLongerThanOneReadIsCountedOnce() throws {
+        // 700 KB rows (a pasted image) span several reads, and the row after
+        // one starts mid-read.
+        let home = NSTemporaryDirectory() + "usage-long-" + UUID().uuidString
+        defer { try? FileManager.default.removeItem(atPath: home) }
+        try FileManager.default.createDirectory(atPath: home + "/projects/p", withIntermediateDirectories: true)
+        let now = Date()
+        let stamp = ISO8601DateFormatter().string(from: now.addingTimeInterval(-60))
+        let old = ISO8601DateFormatter().string(from: now.addingTimeInterval(-3 * 86400))
+        func row(_ id: String, _ at: String, padding: Int) -> String {
+            #"{"type":"assistant","timestamp":"\#(at)","pad":"\#(String(repeating: "x", count: padding))","message":{"id":"\#(id)","usage":{"input_tokens":1,"output_tokens":10}}}"#
+        }
+        let rows = [row("a", stamp, padding: 700_000), row("b", stamp, padding: 3), row("a", stamp, padding: 3),
+                    row("old", old, padding: 262_144), row("c", stamp, padding: 262_144)]
+        let text = rows.joined(separator: "\n") + "\n"
+        try text.write(toFile: home + "/projects/p/s.jsonl", atomically: true, encoding: .utf8)
+        var cache = ClaudeUsageScanner.FileCache()
+        let scan = ClaudeUsageScanner.scan(claudeHome: home, now: now, cache: &cache)
+        XCTAssertEqual(scan.last5h.outputTokens, 30)
+        XCTAssertEqual(scan.last5h.messageCount, 3)
+        XCTAssertEqual(cache.files.values.first?.consumedBytes, UInt64(text.utf8.count))
+    }
+
     func testScanEmptyHome() {
         let snap = ClaudeUsageScanner.scan(claudeHome: home + "/nonexistent", now: noon)
         XCTAssertTrue(snap.last5h.isEmpty)
