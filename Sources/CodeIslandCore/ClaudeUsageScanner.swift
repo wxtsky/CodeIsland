@@ -58,7 +58,8 @@ public enum ClaudeUsageScanner {
             var entries: [CachedMessage] = []
             // Dedupe is per file: an assistant message's continuation lines
             // repeat its id within the same transcript; ids never straddle files.
-            var seenIds: Set<String> = []
+            // Their hashes: the ids of a day's transcripts added up to megabytes.
+            var seenIds: Set<Int> = []
         }
         var files: [String: FileEntry] = [:]
         public init() {}
@@ -125,7 +126,7 @@ public enum ClaudeUsageScanner {
                         entry = FileCache.FileEntry()
                     }
                     if size > entry.consumedBytes {
-                        consumeNewLines(path: path, into: &entry)
+                        consumeNewLines(path: path, cutoff: cutoff, into: &entry)
                     }
                     entry.entries.removeAll { $0.timestamp < cutoff }
                     cache.files[path] = entry
@@ -148,31 +149,64 @@ public enum ClaudeUsageScanner {
 
     /// Read bytes past `entry.consumedBytes` and parse the COMPLETE lines only —
     /// a partial trailing line (writer mid-append) is left for the next scan.
-    private static func consumeNewLines(path: String, into entry: inout FileCache.FileEntry) {
+    /// One chunk at a time: a transcript runs to hundreds of MB, and read whole
+    /// it stayed in the app's footprint long after the scan.
+    private static func consumeNewLines(path: String, cutoff: Date, into entry: inout FileCache.FileEntry) {
         guard let handle = FileHandle(forReadingAtPath: path) else { return }
         defer { handle.closeFile() }
         handle.seek(toFileOffset: entry.consumedBytes)
-        let data = handle.readDataToEndOfFile()
-        guard let lastNewline = data.lastIndex(of: UInt8(ascii: "\n")) else { return }
-        let consumable = data[data.startIndex...lastNewline]
-        entry.consumedBytes += UInt64(consumable.count)
-        guard let text = String(data: consumable, encoding: .utf8) else { return }
 
-        for line in text.split(separator: "\n") {
-            guard let parsed = parseAssistantUsage(String(line)),
-                  !entry.seenIds.contains(parsed.messageId) else { continue }
-            entry.seenIds.insert(parsed.messageId)
-            entry.entries.append(.init(timestamp: parsed.timestamp, usage: parsed.usage))
+        var pending = Data()
+        var more = true
+        while more {
+            autoreleasepool {
+                let searched = pending.count
+                guard let chunk = try? handle.read(upToCount: 256 * 1024), !chunk.isEmpty else {
+                    more = false
+                    return
+                }
+                pending.append(chunk)
+                var lineStart = 0
+                pending.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
+                    guard let base = bytes.baseAddress else { return }
+                    var from = searched
+                    while let newline = memchr(base + from, 0x0A, bytes.count - from) {
+                        let end = UnsafeRawPointer(newline) - base
+                        consume(line: UnsafeRawBufferPointer(rebasing: bytes[lineStart..<end]), cutoff: cutoff, into: &entry)
+                        lineStart = end + 1
+                        from = lineStart
+                    }
+                }
+                entry.consumedBytes += UInt64(lineStart)
+                // A fresh copy: the rest of a cut line, without the chunk's room.
+                pending = Data(pending[lineStart...])
+            }
+        }
+    }
+
+    private static func consume(line: UnsafeRawBufferPointer, cutoff: Date, into entry: inout FileCache.FileEntry) {
+        guard let base = line.baseAddress, isAssistantUsage(line) else { return }
+        let data = Data(bytesNoCopy: UnsafeMutableRawPointer(mutating: base), count: line.count, deallocator: .none)
+        guard let parsed = parse(data), entry.seenIds.insert(parsed.messageId.hashValue).inserted,
+              parsed.timestamp >= cutoff else { return }
+        entry.entries.append(.init(timestamp: parsed.timestamp, usage: parsed.usage))
+    }
+
+    /// Cheap pre-filter before full JSON decoding: assistant lines only.
+    private static func isAssistantUsage(_ line: UnsafeRawBufferPointer) -> Bool {
+        ["\"assistant\"", "\"usage\""].allSatisfy { (needle: StaticString) in
+            memmem(line.baseAddress!, line.count, needle.utf8Start, needle.utf8CodeUnitCount) != nil
         }
     }
 
     /// Parse one transcript line into (timestamp, message id, usage) — nil for
     /// non-assistant lines and lines without usage.
     static func parseAssistantUsage(_ line: String) -> (timestamp: Date, messageId: String, usage: ClaudeUsageTotals)? {
-        // Cheap pre-filter before full JSON decoding: assistant lines only.
-        guard line.contains("\"assistant\""), line.contains("\"usage\"") else { return nil }
-        guard let data = line.data(using: .utf8),
-              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+        parse(Data(line.utf8))
+    }
+
+    private static func parse(_ data: Data) -> (timestamp: Date, messageId: String, usage: ClaudeUsageTotals)? {
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               obj["type"] as? String == "assistant",
               let timestampRaw = obj["timestamp"] as? String,
               let timestamp = parseISO8601(timestampRaw),
