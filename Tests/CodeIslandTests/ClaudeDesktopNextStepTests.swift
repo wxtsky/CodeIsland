@@ -203,4 +203,32 @@ final class ClaudeDesktopNextStepTests: XCTestCase {
         _ = try await awaitValue(of: response)
         XCTAssertTrue(appState.questionQueue.isEmpty)
     }
+
+    /// What the question card's Sessions button does: the list, and back.
+    func testAQuestionAndItsPicksSurviveALookAtTheSessionList() async throws {
+        let appState = AppState()
+        defer { appState.sessions.removeAll() }
+        try turn(appState)
+        let ask = try event(["hook_event_name": "PermissionRequest", "tool_name": "AskUserQuestion",
+                             "tool_input": ["questions": [["question": "Q", "header": "H", "multiSelect": true,
+                                                           "options": [["label": "A", "description": "a"]]]]]])
+        let task = await startHookRequest { appState.handleAskUserQuestion(ask, continuation: $0) }
+        appState.openPendingQuestionCard(sessionId: sid)
+        let id = try XCTUnwrap(appState.pendingQuestion(forSession: sid)?.id)
+        var draft = QuestionWizardState(requestId: id)
+        draft.selectedIndices = [0]
+        appState.saveQuestionDraft(draft)
+        appState.leaveQuestionForSessionList(sessionId: sid)
+        XCTAssertEqual(appState.surface, .sessionList)
+        // A background subagent goes on working while the user reads the list.
+        appState.handleEvent(try event(["hook_event_name": "PreToolUse", "tool_name": "Read", "agent_id": "background",
+                                        "tool_input": ["file_path": "/tmp/a"]]))
+        XCTAssertEqual(appState.surface, .sessionList, "the waiting question took the list's place")
+        XCTAssertNotNil(appState.pendingQuestion(forSession: sid))
+        appState.openPendingQuestionCard(sessionId: sid)
+        XCTAssertEqual(appState.surface, .questionCard(sessionId: sid))
+        XCTAssertEqual(appState.questionDraft(for: id)?.selectedIndices, [0])
+        appState.skipQuestion(expectedSessionId: sid)
+        _ = try await awaitValue(of: task)
+    }
 }
