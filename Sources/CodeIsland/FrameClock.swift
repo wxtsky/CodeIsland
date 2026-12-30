@@ -18,8 +18,14 @@ import SwiftUI
 /// steps for that. `content` gets the time as seconds since the reference date.
 struct FrameClock<Content: View>: View {
     @Environment(\.panelContentVisibility) private var visibility
+    @Environment(\.isCollapsedBar) private var isCollapsedBar
     let interval: TimeInterval
     let content: (TimeInterval) -> Content
+
+    /// The slowest a clock ticks on the collapsed bar, where the island spends
+    /// its day: a tick costs the same however small what moves is, and a 20 pt
+    /// sprite moves smoothly at 10 frames a second.
+    static var collapsedInterval: TimeInterval { 0.10 }
 
     /// The slowest a clock ticks while the session list scrolls: every tick
     /// lays the panel out again, in the frames the scroll needs. The mascots
@@ -34,10 +40,22 @@ struct FrameClock<Content: View>: View {
     var body: some View {
         let scrolling = visibility?.isScrolling ?? false
         FrameClockFace(
-            beat: FrameTicker.shared.beat(every: scrolling ? max(interval, Self.scrollingInterval) : interval),
+            beat: FrameTicker.shared.beat(every: max(interval, isCollapsedBar ? Self.collapsedInterval : 0, scrolling ? Self.scrollingInterval : 0)),
             enabled: visibility?.isVisible ?? true,
             content: content
         )
+    }
+}
+
+private struct CollapsedBarKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// Inside the closed island's bar.
+    var isCollapsedBar: Bool {
+        get { self[CollapsedBarKey.self] }
+        set { self[CollapsedBarKey.self] = newValue }
     }
 }
 

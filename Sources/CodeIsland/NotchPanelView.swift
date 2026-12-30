@@ -354,6 +354,7 @@ struct NotchPanelView: View {
                         CompactRightWing(appState: appState, expanded: shouldShowExpanded, hasNotch: hasNotch)
                     }
                     .frame(height: notchHeight)
+                    .environment(\.isCollapsedBar, !shouldShowExpanded)
                     // Recap on hover while collapsed — shows whenever hover
                     // doesn't expand the panel (smart suppress with the
                     // terminal frontmost); expanded cards show it inline.
@@ -717,7 +718,7 @@ private struct CompactLeftWing: View {
                     SessionGroupingTabs(mode: $groupingMode)
                 }
             } else {
-                MascotView(source: displaySource, status: displayStatus, size: mascotSize, outcome: displayOutcome)
+                CollapsedMascotView(source: displaySource, status: displayStatus, size: mascotSize, outcome: displayOutcome)
                     .id(displaySource)
                     .transition(.opacity)
                     .animation(.easeInOut(duration: 0.3), value: displaySource)
@@ -990,9 +991,10 @@ private struct CompactRightWing: View {
 private struct WaitingBadgePulse: ViewModifier {
     @ObservedObject private var animationGate = MascotAnimationGate.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isCollapsedBar) private var isCollapsedBar
 
     func body(content: Content) -> some View {
-        if animationGate.animationsActive && !reduceMotion {
+        if animationGate.animationsActive && !reduceMotion && !isCollapsedBar {
             FrameClock(interval: FrameTicker.step) { now in
                 content.opacity(0.45 + 0.55 * MascotMotion.glowPulse(now))
             }
@@ -6419,6 +6421,9 @@ private struct TypingIndicator: View {
     @State private var origin = Date.timeIntervalSinceReferenceDate
     @ObservedObject private var animationGate = MascotAnimationGate.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Closed, only the mascot moves: anything else would keep the GPU
+    /// renderer and its buffers alive (MascotSprite).
+    @Environment(\.isCollapsedBar) private var isCollapsedBar
 
     private static let sweepDuration: Double = 2.5
 
@@ -6426,7 +6431,7 @@ private struct TypingIndicator: View {
         if let label {
             // Reduce Motion, or the island's animations held (hidden, asleep):
             // the label stays, the endless shimmer goes.
-            if animationGate.animationsActive && !reduceMotion {
+            if animationGate.animationsActive && !reduceMotion && !isCollapsedBar {
                 // On the island's clock: as a repeatForever animation the sweep
                 // laid the panel out on every display frame (FrameClock).
                 FrameClock(interval: FrameTicker.step) { now in
