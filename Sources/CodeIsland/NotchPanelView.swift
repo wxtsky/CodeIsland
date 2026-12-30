@@ -2649,26 +2649,27 @@ private struct QuestionBar: View {
         let action: () -> Void
     }
 
-    /// Back (later wizard steps) leading; Hide, Skip and the primary trailing
-    /// — the approval card's order, Skip standing where Deny does.
+    /// Back (later wizard steps) or Sessions leading; Hide, Skip and the
+    /// primary trailing — the approval card's order, Skip standing where Deny does.
     private func actionRow(showsBack: Bool, primary: PrimaryAction?) -> some View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 8) {
-                if showsBack { backButton(expands: false) }
+                leadingButton(showsBack: showsBack)
                 Spacer(minLength: 12)
                 trailingButtons(primary: primary, expands: false)
             }
             HStack(spacing: 6) {
-                if showsBack { backButton(expands: false) }
+                leadingButton(showsBack: showsBack)
                 trailingButtons(primary: primary, expands: true)
             }
             .frame(minWidth: 0, idealWidth: 0, maxWidth: .infinity)
         }
     }
 
-    private func backButton(expands: Bool) -> some View {
-        NotchCardButton(label: L10n.shared["card_back"], role: .quiet, fontSize: type.button,
-                        expands: expands, systemImage: "chevron.left", action: goBack)
+    private func leadingButton(showsBack: Bool) -> some View {
+        NotchCardButton(label: L10n.shared[showsBack ? "card_back" : "sessions"], role: .quiet,
+                        fontSize: type.button, systemImage: "chevron.left",
+                        action: showsBack ? goBack : { appState.leaveQuestionForSessionList(sessionId: sessionId) })
     }
 
     @ViewBuilder

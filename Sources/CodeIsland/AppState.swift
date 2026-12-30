@@ -3526,6 +3526,16 @@ final class AppState {
         refreshDerivedState()
     }
 
+    /// The question card's Sessions button: the session list, the question left
+    /// waiting. Closed like Hide closes it, or the next event of a background
+    /// subagent would put the card back over the list.
+    func leaveQuestionForSessionList(sessionId: String) {
+        if let index = questionIndex(expecting: sessionId) {
+            dismissedQuestionIds.insert(questionQueue[index].id)
+        }
+        withAnimation(NotchAnimation.open) { surface = .sessionList }
+    }
+
     func skipQuestion(expectedSessionId: String? = nil) {
         guard let index = questionIndex(expecting: expectedSessionId) else {
             if let expectedSessionId {
